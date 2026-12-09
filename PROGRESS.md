@@ -8,7 +8,7 @@
 | 模組 | 版本 |
 | --- | --- |
 | Hub | 1.0.51 |
-| Lab Control | 1.0.36 |
+| Lab Control | 1.0.37 |
 | LabLogViewer | 1.1.0 |
 | HFSS 自動化工具 | 3.9.5 |
 | QEL 流量監看 | 1.0.12 |
@@ -19,6 +19,7 @@
 
 ## 最近完成
 
+- [Lab Control] 1.0.37：EP n 次方擬合（去背＋|S|² ∝ |f − f0|ⁿ，量測監控「⟡ EP n 擬合」）；完整零點 / pole 核心在 analysis/ep 尚未接上畫面，見 `LabControl/docs/EP_FITTING.md` — @even99322
 - [Lab Control] 1.0.36：條件觸發、QC 多組合匯出、電源記住與升回、手機控制、Solara 外觀、說明；Windows 實機修正（量程、預覽重開）— @even99322
 - [LabLogViewer] 1.1.0：新分析與 EP 報告、動畫、Solara 外觀、教學；Windows 工作列圖示修正 — @even99322
 - [Hub] 原始碼含 Lab Control 1.0.36 帶來的 data_routes 載入修正、llvcore 同步到 LabLogViewer 1.1.0（尚未發佈新版 Hub）— @even99322

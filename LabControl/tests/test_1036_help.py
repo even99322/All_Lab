@@ -67,7 +67,7 @@ def test_help_window_and_copy(win):  # noqa: F811
     # 複製全部：15 章都在、用 --- 分開
     h.b_all.click()
     clip = app.clipboard().text()
-    assert clip.count("\n---\n") >= 14 and "# 快速開始" in clip and "# 1.0.36 新功能" in clip
+    assert clip.count("\n---\n") >= 14 and "# 快速開始" in clip and "新功能" in clip
 
     # 搜尋：只留下有這個字的章節
     h.search.setText("Polar 距離")

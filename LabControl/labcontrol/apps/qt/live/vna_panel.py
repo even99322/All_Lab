@@ -1140,6 +1140,12 @@ class VNAPanel(QtWidgets.QWidget):
             x, data, unit = res
             self.last = (tr, x, data, unit)
             self.plots.update_data(tr, x, data, unit)
+            try:                                      # 1.0.37：EP 即時擬合視窗開著時也送過去（只讀）
+                from ..workbench.ep_panel import feed_live_vna
+
+                feed_live_vna(name, x, data, unit)
+            except Exception:  # noqa: BLE001
+                pass
             txt = f"讀取 {dt:.2f} s"
             if cont is not None and cont == self._cont_gen and self.cont.isChecked():
                 wait = max(0.0, float(self.interval.value()) - dt)
