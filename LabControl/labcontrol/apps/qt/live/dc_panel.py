@@ -157,19 +157,20 @@ class GroupCard(QtWidgets.QFrame):
         root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(10)
 
-        mem = QtWidgets.QVBoxLayout()
+        # 1.0.36：M1–M3 改成「目前值」下面一列橫排（以前自己佔左邊一整欄）
+        mem = QtWidgets.QHBoxLayout()
         mem.setSpacing(4)
         self.mem_btns: List[QtWidgets.QPushButton] = []
         for i in range(lg.N_MEMORY):
             b = QtWidgets.QPushButton(f"M{i + 1}")
-            b.setFixedWidth(86)
+            b.setObjectName("memButton")
+            b.setMinimumWidth(74)
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             b.clicked.connect(lambda _c=False, i=i: self.recall(i))
             b.customContextMenuRequested.connect(lambda _p, i=i, b=b: self._mem_menu(i, b))
             mem.addWidget(b)
             self.mem_btns.append(b)
         mem.addStretch(1)
-        root.addLayout(mem)
 
         mid = QtWidgets.QVBoxLayout()
         mid.setSpacing(5)
@@ -179,19 +180,42 @@ class GroupCard(QtWidgets.QFrame):
         self.title.setToolTip("雙擊改名")
         self.title.mouseDoubleClickEvent = lambda _e: self.rename()
         head.addWidget(self.title)
-        n = QtWidgets.QLabel(f"{len(self.members)} 台" + ("（拖曳成員可合併 / 拆開）" if len(self.members) == 1 else ""))
+        n = QtWidgets.QLabel(f"{len(self.members)} 台")      # 1.0.36：拖曳說明只在最下面提示一次
         n.setProperty("role", "muted")
         head.addWidget(n)
         head.addStretch(1)
-        self.state = QtWidgets.QLabel("")
+        self.state = QtWidgets.QLabel("")              # 1.0.36：放到 ⏻ 那一列（窄的時候標題列會被切掉）
         self.state.setProperty("role", "muted")
-        head.addWidget(self.state)
-        self.b_out = QtWidgets.QPushButton("輸出 OFF")
-        self.b_out.setCheckable(True)
-        self.b_out.setToolTip("整組輸出開 / 關")
-        self.b_out.clicked.connect(self.toggle_output)
-        head.addWidget(self.b_out)
+        # 1.0.36：源功能（電流 / 電壓）——只在輸出關閉時能換
+        self.mode: Optional[QtWidgets.QComboBox] = None
+        funcs = {panel.sources.get(m, {}).get("func") for m in self.members}
+        if funcs and None not in funcs:
+            self.mode = QtWidgets.QComboBox()
+            self.mode.setObjectName("sourceMode")
+            for text, val in (("電流", "CURR"), ("電壓", "VOLT")):
+                self.mode.addItem(text, val)
+            self.mode.setCurrentIndex(0 if funcs == {"CURR"} else 1)
+            self.mode.setToolTip("源功能：電流 / 電壓（只在輸出關閉時能換；開啟時依目標值自動選量程）")
+            self.mode.currentIndexChanged.connect(lambda _i: self.panel.set_function(self, self.mode.currentData()))
         mid.addLayout(head)
+        prow = QtWidgets.QHBoxLayout()                  # 1.0.36：⏻ 開關、源功能、上次關閉前的值（自己一列，窄的時候也看得到）
+        prow.setSpacing(8)
+        self.b_out = QtWidgets.QPushButton("⏻ 輸出 OFF")
+        self.b_out.setObjectName("powerButton")
+        self.b_out.setCheckable(True)
+        self.b_out.setMinimumWidth(112)
+        self.b_out.clicked.connect(self.toggle_output)
+        prow.addWidget(self.b_out)
+        if self.mode is not None:
+            prow.addWidget(self.mode)
+        self.resume_note = QtWidgets.QLabel("")          # 1.0.36：上次關閉前的值
+        self.resume_note.setObjectName("resumeNote")
+        self.resume_note.setProperty("role", "muted")
+        self.resume_note.hide()
+        prow.addWidget(self.state)
+        prow.addStretch(1)
+        mid.addLayout(prow)
+        mid.addWidget(self.resume_note)
         self.chips: Dict[str, MemberChip] = {}
         for i, ref in enumerate(self.members):
             c = MemberChip(ref, panel.sources.get(ref, {}), i == 0)
@@ -248,7 +272,9 @@ class GroupCard(QtWidgets.QFrame):
             mid.addLayout(now)
         self.rate = QtWidgets.QLineEdit()
         self.rate.setPlaceholderText(f"速率 {du}/s")
-        self.rate.setToolTip("斜坡速率；空白 = instruments.yaml 的 ramp_rate")
+        self.rate.setToolTip("斜坡速率；空白：前往 = instruments.yaml 的 ramp_rate，"
+                             "開啟 / 關閉 = %g mA/s（都不超過全域最大調整速率）"
+                             % float(setting("live.power_rate_mA_s", 10.0)))
         self.rate.setMaximumWidth(110)
         self.b_go = QtWidgets.QPushButton("▶ 前往")
         self.b_go.setToolTip("以斜坡移到目標值（速率不超過全域最大調整速率）")
@@ -260,6 +286,7 @@ class GroupCard(QtWidgets.QFrame):
         for w in (self.target, self.rate, self.b_go, self.b_stop):
             ctl.addWidget(w)
         ctl.addStretch(1)
+        mid.addLayout(mem)
         mid.addLayout(ctl)
         root.addLayout(mid, 1)
 
@@ -270,7 +297,7 @@ class GroupCard(QtWidgets.QFrame):
             two = len(self.members) == 2
             for sign, text in ((+1, "＋"), (-1, "－")):
                 b = QtWidgets.QPushButton(text)
-                b.setFixedSize(92, 34)
+                b.setFixedSize(80, 32)
                 b.setToolTip(("微調：一次只動一台一步（" + ("較低的那台升一步" if sign > 0 else "較高的那台降一步") + "）")
                              if two else ("微調：升一步" if sign > 0 else "微調：降一步"))
                 b.setAutoRepeat(True)
@@ -281,13 +308,16 @@ class GroupCard(QtWidgets.QFrame):
                 self.fine.append(b)
             # 0.0.28：一步多大（像網頁版選位數）：最小步進、×10、×100…，記在這台電腦
             self.step_box = QtWidgets.QComboBox()
-            self.step_box.setFixedWidth(92)
+            self.step_box.setFixedWidth(80)
             self.step_box.setToolTip("＋ / － 一次動多少（最小步進 = 儀器的解析度）")
             res = float(panel.sources.get(self.members[0], {}).get("resolution") or 1e-6)
             sc = disp_scale(self.unit)
             for k in range(5):
                 v = res * 10 ** k
-                self.step_box.addItem(f"{v / sc:.6g} {du}", v)
+                if self.unit == "A" and v < 1e-3 - 1e-15:      # 1.0.36：小於 1 mA 用 µA（0.001 mA → 1 µA，窄欄看得完整）
+                    self.step_box.addItem(f"{v * 1e6:.6g} µA", v)
+                else:
+                    self.step_box.addItem(f"{v / sc:.6g} {du}", v)
             saved = panel.step_for(self.members)
             if saved:
                 i = min(range(self.step_box.count()), key=lambda j: abs(self.step_box.itemData(j) - saved))
@@ -308,10 +338,10 @@ class GroupCard(QtWidgets.QFrame):
     def _update_memory(self) -> None:
         for i, b in enumerate(self.mem_btns):
             v = self.g["memory"][i]
-            b.setText(f"M{i + 1}" if v is None else f"M{i + 1}\n{float(v) / disp_scale(self.unit):.4f}")
+            b.setText(f"M{i + 1}" if v is None else f"M{i + 1}  {float(v) / disp_scale(self.unit):.4f}")
             b.setToolTip("點一下：斜坡到記憶值（0.05 mA/s）；右鍵：記住目前值 / 清除" if v is not None else
                          "點一下：記住 master 目前值；右鍵：記住 / 清除")
-            b.setMinimumHeight(40 if v is not None else 28)
+            b.setMinimumHeight(28)
 
     def update_values(self, levels: Dict[str, Any], outputs: Dict[str, Any], errors: Dict[str, str]) -> None:
         for ref, c in self.chips.items():
@@ -325,8 +355,32 @@ class GroupCard(QtWidgets.QFrame):
         on = bool(outs) and all(bool(o) for o in outs)
         self.b_out.blockSignals(True)
         self.b_out.setChecked(on)
-        self.b_out.setText("輸出 ON" if on else ("輸出 部分" if any(outs) else "輸出 OFF"))
+        self.b_out.setText("⏻ 輸出 ON" if on else ("⏻ 輸出 部分" if any(outs) else "⏻ 輸出 OFF"))
+        self.b_out.setToolTip("按下：記住目前的值 → 斜坡降到 0 → 關閉輸出" if any(outs) else
+                              "按下：開啟輸出 → 斜坡升回上次關閉前的值（會先問）")
         self.b_out.blockSignals(False)
+        if self.mode is not None:
+            self.mode.setEnabled(not any(outs) and not self.panel.busy)
+            self.mode.setToolTip("源功能：電流 / 電壓" + ("（輸出開著，不能換）" if any(outs) else
+                                                       "（開啟時依目標值自動選量程）"))
+        self.show_resume(self.panel.resume.get(self.members[0]))
+
+    def show_resume(self, mem: Optional[Dict[str, Any]]) -> None:
+        """「上次關閉：+104.009 mA（電流 · 200 mA 量程 · 12-07 14:20）」。"""
+        if not mem or mem.get("level") is None:
+            self.resume_note.hide()
+            return
+        func = mem.get("func") or ""
+        unit = mem.get("unit") or ("V" if func == "VOLT" else "A")
+        parts = [{"CURR": "電流", "VOLT": "電壓"}.get(func, "")]
+        rng = mem.get("range")
+        if rng:
+            parts.append(f"{fmt_level(rng, unit).lstrip('+')} 量程")
+        when = str(mem.get("t") or "")[5:16]
+        self.resume_note.setText(f"上次關閉：{fmt_level(mem['level'], unit)}" + (f"（{when}）" if when else ""))
+        self.resume_note.setToolTip("關閉前記住的值：" + " · ".join(x for x in parts if x) +
+                                    "\n按「⏻ 輸出 OFF」開啟時會問要不要升回這個值")
+        self.resume_note.show()
 
     def set_job(self, job: Optional[Dict[str, Any]]) -> None:
         if job is None or job.get("done"):
@@ -342,7 +396,9 @@ class GroupCard(QtWidgets.QFrame):
                 want = job.get("rate")
                 if want and float(act) < 0.8 * float(want):
                     extra += "（受 max_jump / 儀器寫入速度限制）"
-            self.state.setText(f"斜坡中 → {fmt_level(job.get('target'), self.unit)}{extra}")
+            what = {"off": "降到 0 後關閉輸出", "on": "開啟並升回"}.get(job.get("then") or "", "斜坡中 →")
+            tgt = "" if job.get("then") == "off" else f" {fmt_level(job.get('target'), self.unit)}"
+            self.state.setText(f"{what}{tgt}{extra}".replace("→ ", "→"))
 
     def dial_idle(self) -> bool:
         return (not self._dial_timer.isActive() and self.index not in self.panel.jobs and self.job is None
@@ -358,7 +414,7 @@ class GroupCard(QtWidgets.QFrame):
 
     def set_enabled(self, on: bool) -> None:
         for w in [*self.mem_btns, self.b_out, self.target, self.rate, self.b_go, *self.fine,
-                  *([self.dial] if self.dial is not None else [])]:
+                  *([self.dial] if self.dial is not None else []), *([self.mode] if self.mode is not None else [])]:
             w.setEnabled(on)
         self.b_stop.setEnabled(True)
         self.setAcceptDrops(on)
@@ -410,8 +466,19 @@ class GroupCard(QtWidgets.QFrame):
     def stop(self) -> None:
         self.panel.stop(self)
 
-    def toggle_output(self, on: bool) -> None:
-        self.panel.output(self, bool(on))
+    def toggle_output(self, _checked: bool = False) -> None:
+        """1.0.36：開著（含部分）→ 記住、降到 0、關；關著 → 開啟並升回（先問）。"""
+        outs = [self.panel.outputs.get(r) for r in self.members]
+        if any(bool(o) for o in outs):
+            self.panel.power_off(self)
+        else:
+            self.panel.power_on(self)
+
+    def rate_value(self) -> Optional[float]:
+        from ....core.units import parse_quantity
+
+        du = disp_unit(self.unit)
+        return parse_quantity(self.rate.text(), f"{du}/s") if self.rate.text().strip() else None
 
     def rename(self) -> None:
         name, ok = QtWidgets.QInputDialog.getText(self, "群組名稱", "名稱：", text=self.g["name"])
@@ -449,6 +516,7 @@ class DCGroupsPanel(QtWidgets.QWidget):
         self.outputs: Dict[str, Any] = {}
         self.errors: Dict[str, str] = {}
         self.jobs: Dict[int, str] = {}          # 群組 index → 斜坡工作 id
+        self.resume: Dict[str, Dict[str, Any]] = {}   # 1.0.36：ref → 上次關閉前的值
         self.cards: List[GroupCard] = []
         self.busy = False
         self._polling = False
@@ -457,8 +525,9 @@ class DCGroupsPanel(QtWidgets.QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         top = QtWidgets.QHBoxLayout()
         top.setContentsMargins(4, 2, 6, 2)
-        lab = QtWidgets.QLabel("全域最大調整速率")
-        lab.setToolTip("即時數據裡所有電流斜坡（目標、記憶、合併）的速率上限；比儀器的 ramp_rate 快時用儀器的")
+        lab = QtWidgets.QLabel("最大速率")
+        lab.setToolTip("全域最大調整速率：即時數據裡所有電流斜坡（目標、記憶、合併、開啟 / 關閉）的速率上限；"
+                       "比儀器的 ramp_rate 快時用儀器的")
         self.max_rate = WheelLineEdit(f"{self.max_rate_mA_s():g}")
         self.max_rate.setObjectName("maxRate")
         self.max_rate.setMaximumWidth(80)
@@ -472,6 +541,18 @@ class DCGroupsPanel(QtWidgets.QWidget):
         top.addWidget(self.max_rate)
         top.addWidget(QtWidgets.QLabel("mA/s"))
         top.addStretch(1)
+        # 1.0.36：📱 手機控制——這台電腦開網頁面板、顯示內網 QR code
+        self.b_phone = QtWidgets.QPushButton("📱 手機控制")
+        self.b_phone.setObjectName("phoneToggle")
+        self.b_phone.setCheckable(True)
+        self.b_phone.setToolTip("打開：這台電腦開網頁面板，顯示 QR code，手機掃了直接控制這台的電源；關掉 = 停止網頁")
+        self.b_phone.clicked.connect(self.toggle_phone)
+        self.b_qr = QtWidgets.QPushButton("QR code")
+        self.b_qr.setToolTip("再看一次 QR code")
+        self.b_qr.clicked.connect(self.show_qr)
+        self.b_qr.hide()
+        top.addWidget(self.b_qr)
+        top.addWidget(self.b_phone)
         v.addLayout(top)
         self.scroll = QtWidgets.QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -500,6 +581,53 @@ class DCGroupsPanel(QtWidgets.QWidget):
             self.message.emit(f"全域最大調整速率：{v:g} mA/s")
 
     # ---- 資料 ---------------------------------------------------------------------
+    # ---- 1.0.36：📱 手機控制 ------------------------------------------------------------------
+    def _station(self):
+        return getattr(self.backend, "station", None) if not getattr(self.backend, "remote", False) else None
+
+    def sync_phone(self) -> None:
+        from . import phone_dialog
+
+        on = phone_dialog.server() is not None
+        self.b_phone.blockSignals(True)
+        self.b_phone.setChecked(on)
+        self.b_phone.setText("📱 手機控制：開" if on else "📱 手機控制")
+        self.b_phone.blockSignals(False)
+        self.b_qr.setVisible(on)
+        local = self._station() is not None
+        self.b_phone.setEnabled(local or on)
+        if not local:
+            self.b_phone.setToolTip("手機控制只能開在接著電源的那台電腦（現在看的是遠端節點）")
+
+    def toggle_phone(self, on: bool) -> None:
+        from . import phone_dialog
+
+        st = self._station()
+        if on:
+            if st is None:
+                self.message.emit("手機控制只能開在接著電源的那台電腦")
+                self.sync_phone()
+                return
+            try:
+                phone_dialog.start(st)
+            except OSError as e:
+                self.message.emit(f"❌ 手機控制：{e}")
+                self.sync_phone()
+                return
+            self.sync_phone()
+            self.show_qr()
+        else:
+            phone_dialog.stop(st)
+            self.sync_phone()
+            self.message.emit("📱 手機控制已關閉")
+
+    def show_qr(self) -> None:
+        from . import phone_dialog
+
+        st = self._station()
+        if st is not None:
+            self._phone_dialog = phone_dialog.show(st, self)
+
     def set_backend(self, backend, key: str) -> None:
         self.backend, self.key = backend, key
         self.sources, self.levels, self.outputs, self.jobs = {}, {}, {}, {}
@@ -507,6 +635,7 @@ class DCGroupsPanel(QtWidgets.QWidget):
         self._gen += 1
         self.render()
         self.reload()
+        self.sync_phone()
 
     def reload(self) -> None:
         be, gen = self.backend, self._gen
@@ -528,8 +657,23 @@ class DCGroupsPanel(QtWidgets.QWidget):
                     self.jobs[i] = j["id"]
             self.render()
             self.poll()
+            self.refresh_resume()
 
         run_bg(be.sources, ok, lambda m: self.message.emit(f"讀取電源失敗：{m}"))
+
+    def refresh_resume(self) -> None:
+        """1.0.36：讀「上次關閉前的值」（舊版節點沒有這個指令 → 不顯示）。"""
+        be, gen, refs = self.backend, self._gen, list(self.sources)
+        if be is None or not refs or not hasattr(be, "remembered"):
+            return
+
+        def ok(mem):
+            if gen != self._gen:
+                return
+            self.resume = dict(mem or {})
+            for c in self.cards:
+                c.show_resume(self.resume.get(c.members[0]))
+        run_bg(lambda: be.remembered(refs), ok, lambda _m: None)
 
     def _group_of(self, ref: str) -> Optional[int]:
         return lg.find(self.groups, ref)
@@ -612,8 +756,9 @@ class DCGroupsPanel(QtWidgets.QWidget):
         if be is None or self._polling or not self.sources or not self.isVisible():
             return
         refs = list(self.sources)
+        # 1.0.36：連線時輸出快取還沒讀過（None）也要讀——以前這種情況按鈕一直顯示 OFF
         outs = [r[: -len(".level")] + ".output" for r in refs if r.endswith(".level")
-                and self.sources[r].get("output") is not None]
+                and (self.sources[r].get("has_output") or self.sources[r].get("output") is not None)]
         jobs = dict(self.jobs)
         self._polling = True
 
@@ -640,6 +785,12 @@ class DCGroupsPanel(QtWidgets.QWidget):
                     self.jobs.pop(i, None)
                     if s.get("error"):
                         self.message.emit(f"❌ 斜坡失敗：{s['error']}")
+                    elif s.get("then") == "off" and not s.get("stopped"):
+                        self.message.emit("⏻ 已降到 0 並關閉輸出（數值已記住，下次開啟會問要不要升回去）")
+                    elif s.get("then") == "on" and not s.get("stopped"):
+                        self.message.emit("⏻ 已開啟並升回")
+                    if s.get("then"):
+                        self.refresh_resume()
             for c in self.cards:
                 c.update_values(self.levels, self.outputs, self.errors)
                 c.set_job(st.get(c.index) if c.index in self.jobs else None)
@@ -670,6 +821,7 @@ class DCGroupsPanel(QtWidgets.QWidget):
                 t0 = time.monotonic()
                 while time.monotonic() - t0 < 2.0 and not be.ramp_status(old).get("done"):
                     time.sleep(0.02)
+            self._prepare_range(be, refs, target)
             return be.group_ramp(refs, target, rate)
 
         def ok(jid):
@@ -775,6 +927,121 @@ class DCGroupsPanel(QtWidgets.QWidget):
             self._steps_file().write_text(json.dumps(data), encoding="utf-8")
         except OSError:
             pass
+
+    # ---- 1.0.36：關閉時記住、開啟時升回去、源功能、自動量程 ------------------------------------------
+    def _prepare_range(self, be, refs: List[str], target: float) -> None:
+        """前往之前：輸出關著且目標超過量程 → 換量程；開著又超過 → 擋下來。舊版節點沒有這個指令 → 略過。"""
+        if not hasattr(be, "prepare_range"):
+            return
+        try:
+            notes = be.prepare_range(refs, target)
+        except Exception as e:  # noqa: BLE001
+            if "不認得的指令" in str(e):
+                return
+            raise
+        if notes:
+            self.message.emit("量程：" + "、".join(notes))
+
+    def power_rate(self, card: GroupCard) -> Optional[float]:
+        from ....core.source_resume import default_rate
+
+        try:
+            r = card.rate_value()
+        except Exception as e:  # noqa: BLE001
+            self.message.emit(f"無法解析速率：{e}")
+            return None
+        return self.capped_rate(card.members, r or default_rate())
+
+    def power_off(self, card: GroupCard) -> None:
+        if self.busy:
+            return
+        be, refs, idx = self.backend, list(card.members), card.index
+        rate = self.power_rate(card)
+        if rate is None:
+            return
+        old = self.jobs.get(idx)
+
+        def work():
+            if old:
+                be.group_stop(old)
+            return be.power_off(refs, rate)
+
+        def ok(jid):
+            self.jobs[idx] = jid
+            card.job = jid
+            card.set_job({"target": 0.0, "done": False, "then": "off"})
+            self.message.emit(f"⏻ {card.g['name']}：記住目前值，以 {rate * 1e3:g} mA/s 降到 0 後關閉輸出"
+                              if card.unit == "A" else f"⏻ {card.g['name']}：記住目前值，降到 0 後關閉輸出")
+        self._run(work, ok, "關閉")
+
+    def power_on(self, card: GroupCard) -> None:
+        if self.busy:
+            return
+        be, refs = self.backend, list(card.members)
+
+        def ok(mem):
+            self.resume.update(mem or {})
+            card.show_resume(self.resume.get(refs[0]))
+            target = self.ask_resume(card, (mem or {}).get(refs[0]))
+            if target is None:
+                card.update_values(self.levels, self.outputs, self.errors)     # 取消：按鈕回到原狀
+                return
+            self._power_on(card, target)
+        run_bg(lambda: be.remembered(refs) if hasattr(be, "remembered") else {}, ok,
+               lambda m: self.message.emit(f"❌ 讀取記憶失敗：{m}"))
+
+    def ask_resume(self, card: GroupCard, mem: Optional[Dict[str, Any]]) -> Optional[float]:
+        """開啟前問：升回上次的值 / 從 0 開始 / 取消。回傳目標值（None = 取消）。"""
+        unit = card.unit
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("開啟輸出")
+        b_back = None
+        if mem and mem.get("level") is not None and abs(float(mem["level"])) > 0:
+            lv = fmt_level(mem["level"], mem.get("unit") or unit)
+            box.setText(f"{card.g['name']} 上次關閉前是 {lv}。\n\n要開啟輸出並以斜坡升回去嗎？")
+            b_back = box.addButton(f"開啟並升回 {lv}", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        else:
+            box.setText(f"{card.g['name']} 沒有記住的值。\n\n開啟輸出（從 0 開始）？")
+        b_zero = box.addButton("開啟（維持 0）", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(b_back or b_zero)
+        box.exec()
+        if b_back is not None and box.clickedButton() is b_back:
+            return float(mem["level"])
+        if box.clickedButton() is b_zero:
+            return 0.0
+        return None
+
+    def _power_on(self, card: GroupCard, target: float) -> None:
+        be, refs, idx = self.backend, list(card.members), card.index
+        rate = self.power_rate(card)
+        if rate is None:
+            return
+        func = card.mode.currentData() if card.mode is not None else None
+
+        def ok(jid):
+            self.jobs[idx] = jid
+            card.job = jid
+            card.set_job({"target": target, "done": False, "then": "on"})
+            self.message.emit(f"⏻ {card.g['name']}：開啟輸出，升到 {fmt_level(target, card.unit)}")
+        self._run(lambda: be.power_on(refs, target, rate, func), ok, "開啟")
+
+    def set_function(self, card: GroupCard, func: str) -> None:
+        """換源功能（電流 / 電壓）：只在輸出關閉時；換完重新讀電源（單位、量程跟著變）。"""
+        if any(bool(self.outputs.get(r)) for r in card.members):
+            self.message.emit("輸出開著，不能換源功能（先關閉輸出）")
+            card.update_values(self.levels, self.outputs, self.errors)
+            return
+        be, refs = self.backend, list(card.members)
+
+        def work():
+            for r in refs:
+                be.set(r[: -len(".level")] + ".function", func)
+
+        def ok(_r):
+            self.message.emit(f"{card.g['name']}：源功能 → {'電流' if func == 'CURR' else '電壓'}")
+            self.reload()
+        self._run(work, ok, "切換源功能")
 
     def output(self, card: GroupCard, on: bool) -> None:
         be, refs = self.backend, list(card.members)

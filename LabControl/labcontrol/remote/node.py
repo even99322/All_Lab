@@ -38,10 +38,11 @@ log = logging.getLogger(__name__)
 QUICK = {"ping", "status", "stop", "pause", "update", "release", "group_stop", "ramp_status"}
 #: 只讀，不檢查 allowed_users
 READ_ONLY = {"ping", "status", "get", "get_all", "describe", "sources", "ramp_status", "vnas", "vna_catalog",
-             "catalog", "templates", "check_scheme", "instruments_file", "magnets"}
+             "catalog", "templates", "check_scheme", "instruments_file", "magnets", "remembered"}
 #: 即時監控的讀取 / 控制：另一條佇列處理，不會排在「全部連線」「開始量測」這類慢指令後面而逾時
 LIVE = {"get", "describe", "get_all", "sources", "vnas", "vna_catalog", "vna_ports", "vna_trace", "vna_traces",
-        "vna_scan", "vna_set_visible", "fine_step", "output", "group_ramp", "magnets", "magnet_memory"}
+        "vna_scan", "vna_set_visible", "fine_step", "output", "group_ramp", "magnets", "magnet_memory",
+        "power_off", "power_on", "remembered", "prepare_range"}
 #: 等待上傳的即時資料上限（Hub 斷線太久時丟掉最舊的曲線，不影響量測）
 MAX_PENDING = 4000
 PREFER_LAN_S = 300.0                 # 1.0.32：連在 VPN 位址時，多久試一次改回內網
@@ -503,13 +504,31 @@ class NodeService:
         paths = list(dict.fromkeys([*paths, *written]))
         if out.raw_path is not None and Path(out.raw_path).exists():
             paths.append(Path(out.raw_path))
+        pet = self._pet_exp(ds, run_id)
+        done: List[Dict] = []
         if paths and setting("remote.upload_results", True):
             tags = exp.output_tags() if hasattr(exp, "output_tags") else []
             project = exp.output_project().get("id", "") if hasattr(exp, "output_project") else ""
-            self.upload_results(paths, root_dir, run_id, tags, getattr(exp, "name", ""), project)
+            done = self.upload_results(paths, root_dir, run_id, tags, getattr(exp, "name", ""), project, pet=pet)
+        if pet and not done:                          # 沒上傳成功也要讓發起的電腦記到經驗值
+            self.push_event({"t": "remote.files", "run_id": run_id, "files": [], "pet": pet})
+
+    def _pet_exp(self, ds, run_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        """寵物經驗值：量測的這台記 20%（只記經驗，不開視窗）；回傳給發起端用的資訊（它記 80%）。"""
+        try:
+            from ..integrations import lablogviewer
+
+            info = lablogviewer.measurement_info(ds, lablogviewer.SHARE_MEASURER, run_id=run_id)
+            if info is None:
+                return None
+            lablogviewer.notify_exp_any_thread(info)       # 1.0.36：在背景執行緒 → 交給主執行緒送（Qt 連線）
+            return {k: info[k] for k in ("run_id", "minutes", "fraction")}
+        except Exception:  # noqa: BLE001 - 寵物經驗值永遠不影響量測
+            return None
 
     def upload_results(self, paths: Sequence[Path], root_dir: Optional[Path], run_id: Optional[str],
-                       tags: Optional[List[str]] = None, scheme: str = "", project: str = "") -> List[Dict]:
+                       tags: Optional[List[str]] = None, scheme: str = "", project: str = "",
+                       pet: Optional[Dict[str, Any]] = None) -> List[Dict]:
         """量測檔上傳到 Hub（數據中轉），並通知控制端（remote.files 事件）。"""
         done: List[Dict[str, Any]] = []
         for p in paths:
@@ -526,7 +545,10 @@ class NodeService:
                 self.station.bus.log(f"⚠ 上傳 {p.name} 到 Hub 失敗：{e}（檔案仍在節點上）", "warning")
         if done:
             self.station.bus.log(f"📤 已上傳 {len(done)} 個檔到 Hub")
-            self.push_event({"t": "remote.files", "run_id": run_id, "files": done})
+            ev: Dict[str, Any] = {"t": "remote.files", "run_id": run_id, "files": done}
+            if pet:
+                ev["pet"] = pet
+            self.push_event(ev)
         return done
 
     def _runner(self):
@@ -567,6 +589,12 @@ class NodeService:
 
     def cmd_accept(self, sender, retain: bool = False) -> Dict[str, Any]:
         self._runner().accept(bool(retain))
+        return {}
+
+    def cmd_triggers(self, sender, config: Any = None) -> Dict[str, Any]:
+        """1.0.36：量測中更換條件觸發（None = 關閉）。"""
+        self._runner().set_triggers(config)
+        self.station.bus.log(f"🛰 {sender.get('user')} 從遠端更新條件觸發")
         return {}
 
     def cmd_get(self, sender, refs: List[str], connect: bool = False) -> Dict[str, Any]:
@@ -779,6 +807,30 @@ class NodeService:
         self.station.bus.log(f"🛰 {sender.get('user')} 輸出 {'ON' if on else 'OFF'}：{', '.join(refs)}")
         self._status_now.set()
         return {k: bool(v) for k, v in res.items()}
+
+    # ---- 1.0.36：關閉時記住、開啟時升回去 ----------------------------------------------------
+    def cmd_power_off(self, sender, refs: List[str], rate: Optional[float] = None) -> str:
+        self._check_set()
+        self.station.ensure_connected(list(refs))
+        jid = self._backend().power_off(list(refs), rate)
+        self.station.bus.log(f"🛰 {sender.get('user')} 關閉（記住數值）：{', '.join(refs)}")
+        return jid
+
+    def cmd_power_on(self, sender, refs: List[str], target: Optional[float] = None, rate: Optional[float] = None,
+                     func: Optional[str] = None) -> str:
+        self._check_set()
+        self.station.ensure_connected(list(refs))
+        jid = self._backend().power_on(list(refs), target, rate, func)
+        self.station.bus.log(f"🛰 {sender.get('user')} 開啟並升回：{', '.join(refs)}")
+        self._status_now.set()
+        return jid
+
+    def cmd_remembered(self, sender, refs: List[str]) -> Dict[str, Any]:
+        return self._backend().remembered(list(refs))
+
+    def cmd_prepare_range(self, sender, refs: List[str], value: float) -> List[str]:
+        self._check_set()
+        return self._backend().prepare_range(list(refs), float(value))
 
     def cmd_vnas(self, sender) -> List[Dict[str, Any]]:
         return self._backend().vnas()

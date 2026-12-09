@@ -357,6 +357,12 @@ class VNAPanel(QtWidgets.QWidget):
         self.layout_box.setCurrentIndex(max(0, self.layout_box.findData(saved.get("layout") or "auto")))
         self.layout_box.currentIndexChanged.connect(self._layout_changed)
         row.addWidget(self.layout_box)
+        sep = QtWidgets.QFrame()                     # 1.0.36：排列 | 座標軸與 marker 分兩組
+        sep.setFrameShape(QtWidgets.QFrame.Shape.VLine)
+        sep.setStyleSheet(f"color:{theme.c('border')};")
+        row.addSpacing(6)
+        row.addWidget(sep)
+        row.addSpacing(6)
         for text, tip, fn in (("自動範圍", "所有軸回到自動範圍", lambda: self.plots.auto_range()),
                               ("重設偏移", "拖曳曲線造成的上下偏移歸零", lambda: self.plots.reset_offsets()),
                               ("清除 Marker", "刪除所有 marker（單一 marker：在 marker 上按右鍵）",
@@ -365,10 +371,14 @@ class VNAPanel(QtWidgets.QWidget):
             b.setToolTip(tip)
             b.clicked.connect(fn)
             row.addWidget(b)
-        hint = QtWidgets.QLabel("點 trace 名稱 = 選它 · 拖 trace 名稱或 ⠿：放中間 = 疊圖、放邊緣 = 新的圖 · 右鍵 = 換 S 參數 / 格式 · "
-                                "雙擊 = marker · 拖曲線 = 上下移動")
+        # 1.0.36：操作說明收進「？ 操作說明」（以前一長串文字撐寬整個 VNA 區，左邊電源欄被擠到很窄）
+        row.addStretch(1)
+        hint = QtWidgets.QLabel("？ 操作說明")
+        hint.setObjectName("plotHelp")
         hint.setProperty("role", "muted")
-        row.addWidget(hint, 1)
+        hint.setToolTip("點 trace 名稱 = 選它\n拖 trace 名稱或 ⠿：放中間 = 疊圖、放邊緣 = 新的圖\n"
+                        "右鍵 = 換 S 參數 / 格式\n雙擊 = marker\n拖曲線 = 上下移動")
+        row.addWidget(hint)
         bl.addWidget(self.tool_bar)
         # 0.0.30：x / y 軸各自運算
         self.math_bar = QtWidgets.QWidget()
@@ -572,7 +582,7 @@ class VNAPanel(QtWidgets.QWidget):
                 continue
             b = QtWidgets.QPushButton(sp)
             b.setCheckable(True)
-            b.setFixedWidth(50)
+            b.setMinimumWidth(62)                    # 1.0.36：50 太窄，S21 只看得到 S2
             lv = f"，掃描時 {levels[sp]:.1f} dB" if sp in levels else ""
             if sp.upper() in have:
                 f = b.font()

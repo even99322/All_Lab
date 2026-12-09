@@ -64,6 +64,8 @@ def list_sources(station: Station, only_connected: bool = True) -> List[Dict[str
                         "resolution": getattr(src, "resolution", None) or 1e-6,
                         "limits": [_fin(src.limits.lo), _fin(src.limits.hi)],
                         "rate": rp.rate, "max_jump": rp.max_jump, "connected": bool(inst.connected),
+                        "func": getattr(src, "func", None), "range": getattr(src, "range", None),
+                        "has_output": outp is not None,
                         "lease": station.lease_holder(n)})
     return out
 
@@ -127,7 +129,7 @@ class GroupRamp:
     jobs: Dict[str, "GroupRamp"] = {}
 
     def __init__(self, station: Station, refs: List[str], target: float, rate: Optional[float] = None,
-                 dt: float = 0.1) -> None:
+                 dt: float = 0.1, then: str = "") -> None:
         if not refs:
             raise ConfigError("群組沒有成員")
         self.id = uuid.uuid4().hex[:8]
@@ -148,6 +150,7 @@ class GroupRamp:
         self.error = ""
         self.levels: Dict[str, float] = {}
         self.started = time.time()
+        self.then = then                 # 1.0.36：""、"off"（降到 0 後關輸出）、"on"（開輸出後升回去）
         GroupRamp.jobs[self.id] = self
 
     def start(self) -> "GroupRamp":
@@ -198,13 +201,15 @@ class GroupRamp:
                 wait = tick * max(scale, 0) - (time.monotonic() - now)
                 if wait > 0:
                     time.sleep(wait)
+            if self.then == "off" and not self.stop_event.is_set():
+                set_output(st, self.refs, False)
         except Exception as e:  # noqa: BLE001
             self.error = str(e) or type(e).__name__
         finally:
             self.done = True
 
     def view(self) -> Dict[str, Any]:
-        return {"id": self.id, "refs": self.refs, "target": self.target, "rate": self.rate,
+        return {"id": self.id, "refs": self.refs, "target": self.target, "rate": self.rate, "then": self.then,
                 "actual_rate": self.actual_rate, "done": self.done,
                 "stopped": self.stop_event.is_set(), "error": self.error, "levels": dict(self.levels)}
 

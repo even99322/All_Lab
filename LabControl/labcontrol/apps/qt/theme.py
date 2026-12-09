@@ -1,4 +1,10 @@
-"""淺色 / 深色外觀（0.0.6）。
+"""淺色 / 深色外觀（0.0.6）；1.0.36 起分兩種風格。
+
+風格（只能在「設定 → 外觀」換）：
+* 經典（classic）：淺色 / 深色 / 跟隨系統（settings.yaml app.theme）
+* Solara｜日影（solara）：淺色（日光，09:00）/ 深色（月光，22:30）/ 時刻變換（跟著現在的時間）
+  （settings.yaml app.solara）；介面顏色與天空光層跟著光源，**數據圖維持原本的顏色**。
+工具列按鈕在目前風格的三種模式之間輪流：深色 → 跟隨系統（Solara：時刻變換）→ 淺色 → 深色…
 
 用法
 ----
@@ -23,6 +29,13 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 MODES = ("light", "dark", "system")
 MODE_LABEL = {"light": "☀ 淺色", "dark": "🌙 深色", "system": "🖥 跟隨系統"}
+STYLES = ("classic", "solara")
+STYLE_LABEL = {"classic": "經典", "solara": "Solara｜日影"}
+SOLARA_MODES = ("moonlight", "solar", "daylight")
+SOLARA_LABEL = {"daylight": "☀ 淺色（日光）", "moonlight": "🌙 深色（月光）", "solar": "🌗 時刻變換（跟著時間）"}
+#: 工具列按鈕輪流的順序（深色 → 中間那一種 → 淺色 → 深色…）
+CYCLE = {"classic": ("dark", "system", "light"), "solara": ("moonlight", "solar", "daylight")}
+ICON = {"dark": "🌙", "system": "🖥", "light": "☀", "moonlight": "🌙", "solar": "🌗", "daylight": "☀"}
 
 #: 語意顏色（兩個表的名稱必須相同）。0.0.19 起和讀檔模塊（LabLogViewer 2.0 app/palette.py）同一套顏色
 LIGHT: Dict[str, str] = {
@@ -59,14 +72,28 @@ class _Notifier(QtCore.QObject):
 notifier: Optional[_Notifier] = None
 _mode = "light"
 _dark = False
+_style_name = "classic"
+_solara_mode = "solar"
+_cur: Dict[str, str] = {}             # Solara：現在的顏色（鍵跟 LIGHT 一樣）
+_tokens: Dict[str, str] = {}          # Solara：labmonitor.style 的 tokens
 _watchers: List[Tuple[Any, Callable[[Any], None]]] = []
 _applying = False
 
 
 # ---- 查詢 -----------------------------------------------------------------------
 def mode() -> str:
-    """目前設定的模式：light | dark | system。"""
+    """經典風格的模式：light | dark | system。"""
     return _mode
+
+
+def style() -> str:
+    """classic | solara。"""
+    return _style_name
+
+
+def current_mode() -> str:
+    """目前風格的模式（工具列按鈕顯示的那一種）。"""
+    return _solara_mode if _style_name == "solara" else _mode
 
 
 def is_dark() -> bool:
@@ -74,6 +101,8 @@ def is_dark() -> bool:
 
 
 def colors() -> Dict[str, str]:
+    if _style_name == "solara" and _cur:
+        return _cur
     return DARK if _dark else LIGHT
 
 
@@ -194,17 +223,33 @@ def _system_is_dark() -> bool:
 
 
 def _on_system_changed(*_a: Any) -> None:
-    if _mode == "system" and not _applying:
+    if _style_name == "classic" and _mode == "system" and not _applying:
         apply(mode="system")
 
 
-def apply(app: Optional[QtWidgets.QApplication] = None, mode: Optional[str] = None) -> bool:
-    """套用外觀（不寫檔）。mode 省略時讀 settings.yaml app.theme。回傳是否為深色。"""
-    global _mode, _dark, notifier, _applying
+def apply(app: Optional[QtWidgets.QApplication] = None, mode: Optional[str] = None,
+          style_name: Optional[str] = None) -> bool:
+    """套用外觀（不寫檔）。mode / style_name 省略時讀 settings.yaml（app.theme、app.style、app.solara）。
+    mode 可以是經典的 light / dark / system，也可以是 Solara 的 daylight / moonlight / solar。回傳是否為深色。"""
+    global _mode, _dark, notifier, _applying, _style_name, _solara_mode, _cur, _tokens
     from ...settings import setting
 
     app = app or QtWidgets.QApplication.instance()
-    m = str(mode or setting("app.theme", "light") or "light").lower()
+    st = str(style_name or setting("app.style", "classic") or "classic").lower()
+    if st not in STYLES:
+        log.warning("settings.yaml app.style=%r 不認得，改用 classic", st)
+        st = "classic"
+    if mode in SOLARA_MODES:
+        st = style_name or "solara"
+    if st == "solara":
+        sm = str(mode if mode in SOLARA_MODES else (setting("app.solara", "solar") or "solar")).lower()
+        if sm not in SOLARA_MODES:
+            log.warning("settings.yaml app.solara=%r 不認得，改用 solar", sm)
+            sm = "solar"
+        _solara_mode = sm
+        m = str(setting("app.theme", "light") or "light").lower()
+    else:
+        m = str(mode or setting("app.theme", "light") or "light").lower()
     if m not in MODES:
         log.warning("settings.yaml app.theme=%r 不認得，改用 light", m)
         m = "light"
@@ -218,77 +263,303 @@ def apply(app: Optional[QtWidgets.QApplication] = None, mode: Optional[str] = No
     _applying = True
     try:
         hints = QtGui.QGuiApplication.styleHints()
-        if hasattr(hints, "unsetColorScheme") and m == "system":
-            hints.unsetColorScheme()
         _mode = m
-        _dark = _system_is_dark() if m == "system" else (m == "dark")
-        if hasattr(hints, "setColorScheme") and m != "system":   # Qt 6.8：Windows 標題列也跟著變
+        _style_name = st
+        if st == "solara":
+            from .solara import colors as sol_colors
+
+            eng = _solara_engine()
+            if eng.mode != _solara_mode:
+                eng.set_mode(_solara_mode, animate=not first)
+            pal = eng.target.palette
+            # 跟讀檔程式一樣：表面（凹槽、凸起）用「已套用」的顏色畫，跟 stylesheet 永遠一致；光源滑行只改方向與影子
+            eng.applied_palette = pal
+            _dark = pal.dark
+            import time as _t
+
+            _recolor["last"], _recolor["pending"] = _t.monotonic(), None
+            _cur = sol_colors.theme_colors(pal, LIGHT, DARK)
+            _tokens = sol_colors.style_tokens(pal, _style().LIGHT, _style().DARK)
+        else:
+            if _engine is not None and _engine.mode != "off":
+                _engine.set_mode("off", animate=False)
+            if _engine is not None:
+                _engine.applied_palette = None
+            _cur, _tokens = {}, {}
+            if hasattr(hints, "unsetColorScheme") and m == "system":
+                hints.unsetColorScheme()
+            _dark = _system_is_dark() if m == "system" else (m == "dark")
+        if hasattr(hints, "setColorScheme") and (st == "solara" or m != "system"):   # Qt 6.8：Windows 標題列也跟著變
             hints.setColorScheme(QtCore.Qt.ColorScheme.Dark if _dark else QtCore.Qt.ColorScheme.Light)
         if app is not None:
-            if app.style().name().lower() != "fusion":
-                app.setStyle("Fusion")
-            app.setPalette(palette(_dark))
+            from .solara import style as solara_style
+
+            if st == "solara":
+                solara_style.install(app)          # 按鈕凸起、輸入框凹槽、G3 圓角（只有 Solara）
+            else:
+                solara_style.uninstall(app)
+                if app.style().name().lower() != "fusion":
+                    app.setStyle("Fusion")
+            app.setPalette(_style().palette(_dark, _tokens or None))
             # 重新套用 stylesheet → 所有 palette(...) 參照重新計算
             app.setStyleSheet(_app_stylesheet())
+            _sky(app)
     finally:
         _applying = False
     _notify()
     return _dark
 
 
+# ---- Solara：光源引擎與天空光層 -------------------------------------------------------------
+_engine = None
+#: 時刻變換重新上色（全程式的 stylesheet，約 1–2 秒）：跟讀檔程式一樣，至少隔 10 分鐘、等 15 秒沒有操作；
+#: 一直在操作的話最晚 45 分鐘也會換。天空光層照常每分鐘慢慢移動（很輕）。
+RECOLOR_GAP_S = 600.0
+IDLE_S = 15.0
+FORCE_S = 45 * 60.0
+_recolor = {"last": 0.0, "pending": None, "input": 0.0, "timer": None, "filter": None}
+
+
+class _InputWatch(QtCore.QObject):
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802
+        if ev.type() in (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.KeyPress,
+                         QtCore.QEvent.Type.Wheel):
+            import time as _t
+
+            _recolor["input"] = _t.monotonic()
+        return False
+
+
+def _solara_engine():
+    """第一次用到 Solara 才建立：光源移動時重畫天空光層；新的時刻到了排隊重新上色。"""
+    global _engine
+    if _engine is None:
+        from .solara.engine import engine
+
+        _engine = engine()
+        _engine.frame.connect(lambda _s: _update_sky())
+        _engine.sample.connect(_on_sample)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            _recolor["filter"] = _InputWatch(app)
+            app.installEventFilter(_recolor["filter"])
+            t = QtCore.QTimer(app)
+            t.setInterval(5000)
+            t.timeout.connect(_check_recolor)
+            _recolor["timer"] = t
+    return _engine
+
+
+def _on_sample(_state) -> None:
+    import time as _t
+
+    if _style_name != "solara" or _solara_mode != "solar":
+        return
+    if _engine is not None and _engine.simulated_hour is not None:     # 測試 / 示範：立刻換
+        apply(mode="solar", style_name="solara")
+        return
+    if _recolor["pending"] is None:
+        _recolor["pending"] = _t.monotonic()
+    if _recolor["timer"] is not None and not _recolor["timer"].isActive():
+        _recolor["timer"].start()
+
+
+def _check_recolor() -> None:
+    import time as _t
+
+    if _recolor["pending"] is None or _style_name != "solara" or _solara_mode != "solar":
+        _recolor["pending"] = None
+        if _recolor["timer"] is not None:
+            _recolor["timer"].stop()
+        return
+    now = _t.monotonic()
+    if now - _recolor["last"] < RECOLOR_GAP_S:
+        return
+    if now - _recolor["input"] >= IDLE_S or now - _recolor["pending"] >= FORCE_S:
+        if _recolor["timer"] is not None:
+            _recolor["timer"].stop()
+        _swept(lambda: apply(mode="solar", style_name="solara"), True)
+
+
+def _sky(app: QtWidgets.QApplication) -> None:
+    """Solara：每個主視窗（含即時數據、量測監控）加一層天空光；經典：拿掉。"""
+    from .solara.skywash import SkyWash, install_skywash
+
+    if _style_name == "solara":
+        install_skywash(app)
+        for w in app.topLevelWidgets():
+            if w.inherits("QMainWindow") and not w.property("solaraNoSky") and \
+                    w.findChild(SkyWash, "solaraSkyWash") is None and w.isVisible():
+                SkyWash(w)
+    _update_sky()
+
+
+def _update_sky() -> None:
+    from .solara.skywash import SkyWash
+
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return
+    for w in app.topLevelWidgets():
+        sky = w.findChild(SkyWash, "solaraSkyWash")
+        if sky is not None:
+            sky.setVisible(_style_name == "solara")
+            sky.update()
+
+
+def solara_period() -> str:
+    """Solara 現在的時段名稱（晨光、正午、夕陽…）；不是 Solara 時空字串。"""
+    if _style_name != "solara" or _engine is None:
+        return ""
+    from .solara.light import PERIOD_NAMES
+
+    return PERIOD_NAMES.get(_engine.target.period, ("", ""))[0]
+
+
 def _app_stylesheet() -> str:
-    return _style().qss(_dark)
+    return _style().qss(_dark, _tokens or None, solara=_style_name == "solara")
+
+
+def _save(key: str, value: str) -> None:
+    try:
+        from ...core import labfile
+        from ...settings import settings
+
+        st = settings()
+        st.set(key, value)
+        if st.path is not None:
+            labfile.set_value(st.path, key, value)
+    except Exception as e:  # noqa: BLE001 - 寫檔失敗不影響切換
+        log.warning("無法把外觀寫回 settings.yaml（%s）：%s", key, e)
+
+
+def _swept(fn: Callable[[], bool], involves_solara: bool) -> bool:
+    """Solara 換色：舊畫面先蓋在上面，換好之後一道柔光沿光源方向掃過去（約 1.1 秒；系統設定「減少動態效果」時直接換）。"""
+    app = QtWidgets.QApplication.instance()
+    if not involves_solara or app is None or not any(w.isVisible() for w in app.topLevelWidgets()):
+        return fn()
+    try:
+        from .solara.motion import reduce_motion
+        from .solara.transition import begin_sweep, finish_sweep
+
+        eng = _solara_engine()
+        target = eng.target
+        layers = begin_sweep(target.direction(), target.light, reduce_motion())
+    except Exception:  # noqa: BLE001 - 轉場失敗就直接換
+        log.debug("Solara 轉場失敗", exc_info=True)
+        return fn()
+    try:
+        return fn()
+    finally:
+        try:
+            finish_sweep(layers)
+        except Exception:  # noqa: BLE001
+            log.debug("Solara 轉場失敗", exc_info=True)
 
 
 def set_mode(m: str, save: bool = True) -> bool:
-    """切換外觀並（預設）寫回 LAB/settings.yaml app.theme。"""
-    dark = apply(mode=m)
+    """切換目前風格的模式並（預設）寫回 settings.yaml：經典 → app.theme，Solara → app.solara。"""
+    if m in SOLARA_MODES:
+        dark = _swept(lambda: apply(mode=m, style_name="solara"), True)
+        if save:
+            _save("app.solara", m)
+        return dark
+    dark = apply(mode=m, style_name="classic") if _style_name == "classic" else apply(mode=m)
     if save:
-        try:
-            from ...core import labfile
-            from ...settings import settings
-
-            s = settings()
-            s.set("app.theme", m)
-            if s.path is not None:
-                labfile.set_value(s.path, "app.theme", m)
-        except Exception as e:  # noqa: BLE001 - 寫檔失敗不影響切換
-            log.warning("無法把外觀寫回 settings.yaml：%s", e)
+        _save("app.theme", m)
     return dark
 
 
+def set_style(st: str, save: bool = True) -> bool:
+    """換風格（經典 / Solara），各自記得自己的模式。"""
+    if st not in STYLES:
+        raise ValueError(st)
+    involves = st == "solara" or _style_name == "solara"
+    dark = _swept(lambda: apply(style_name=st, mode=_solara_mode if st == "solara" else _mode), involves)
+    if save:
+        _save("app.style", st)
+    return dark
+
+
+def next_mode() -> str:
+    order = CYCLE[_style_name]
+    cur = current_mode()
+    return order[(order.index(cur) + 1) % len(order)] if cur in order else order[0]
+
+
+def cycle() -> bool:
+    """工具列按鈕：在目前風格的三種模式之間輪流（深色 → 跟隨系統 / 時刻變換 → 淺色 → 深色…）。"""
+    return set_mode(next_mode())
+
+
 def toggle() -> bool:
-    """淺色 ↔ 深色（跟隨系統時切到相反的固定模式）。"""
-    return set_mode("light" if _dark else "dark")
+    """舊名稱（儀器伺服器等視窗也用）：同 cycle()。"""
+    return cycle()
+
+
+def mode_label(m: str) -> str:
+    return SOLARA_LABEL.get(m) or MODE_LABEL.get(m, m)
 
 
 # ---- UI 元件 ----------------------------------------------------------------------
 def make_menu(parent: QtWidgets.QWidget, title: str = "外觀") -> QtWidgets.QMenu:
-    """「外觀」子選單：淺色 / 深色 / 跟隨系統（單選，打勾顯示目前設定）。"""
+    """「外觀」子選單：介面風格（經典 / Solara）＋這個風格的三種模式（單選，打勾顯示目前設定）。
+    風格只能在這裡換；工具列按鈕只在目前風格的模式之間輪流。"""
     menu = QtWidgets.QMenu(title, parent)
-    group = QtGui.QActionGroup(menu)
-    acts = {}
-    for m in MODES:
-        a = menu.addAction(MODE_LABEL[m])
-        a.setCheckable(True)
-        group.addAction(a)
-        a.triggered.connect(lambda _c=False, m=m: set_mode(m))
-        acts[m] = a
+    menu.setObjectName("appearanceMenu")
 
-    def sync(_m: Any) -> None:
-        acts[_mode].setChecked(True)
-    on_change(menu, sync)
+    def fill(_m: Any = None) -> None:
+        menu.clear()
+
+        def header(text: str) -> None:            # Fusion 的選單不畫 addSection 的文字：自己放一列灰色小標題
+            lab = QtWidgets.QLabel(text)
+            lab.setStyleSheet(f"color:{c('muted')}; font-size:11px; font-weight:600; padding:4px 10px 2px 10px;"
+                              "background:transparent;")
+            wa = QtWidgets.QWidgetAction(menu)
+            wa.setDefaultWidget(lab)
+            wa.setText(text)
+            wa.setEnabled(False)
+            menu.addAction(wa)
+
+        header("介面風格")
+        g1 = QtGui.QActionGroup(menu)
+        for st in STYLES:
+            a = menu.addAction(STYLE_LABEL[st])
+            a.setCheckable(True)
+            a.setChecked(st == _style_name)
+            g1.addAction(a)
+            a.triggered.connect(lambda _c=False, st=st: set_style(st))
+        menu.addSeparator()
+        header("顏色" if _style_name == "classic" else "光影")
+        g2 = QtGui.QActionGroup(menu)
+        order = ("light", "dark", "system") if _style_name == "classic" else ("daylight", "moonlight", "solar")
+        for m in order:
+            label = mode_label(m)
+            if m == "solar" and solara_period():
+                label += f"　目前：{solara_period()}"
+            a = menu.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(m == current_mode())
+            g2.addAction(a)
+            a.triggered.connect(lambda _c=False, m=m: set_mode(m))
+    menu.aboutToShow.connect(fill)
+    on_change(menu, fill)
     return menu
 
 
 def make_toggle_action(parent: QtWidgets.QWidget) -> QtGui.QAction:
-    """工具列按鈕：顯示「切到另一種」的圖示（淺色時 🌙、深色時 ☀）。"""
+    """工具列按鈕：顯示**目前**的模式；按一下換下一種（目前風格的三種輪流）。"""
     act = QtGui.QAction(parent)
-    act.triggered.connect(lambda: toggle())
+    act.setObjectName("appearanceCycle")
+    act.triggered.connect(lambda: cycle())
 
     def sync(a: QtGui.QAction) -> None:
-        a.setText("☀" if _dark else "🌙")
-        a.setToolTip(("切換為淺色模式" if _dark else "切換為深色模式")
-                     + ("（目前跟隨系統）" if _mode == "system" else ""))
+        cur = current_mode()
+        a.setText(ICON.get(cur, "🌙"))
+        now = mode_label(cur)
+        if cur == "solar" and solara_period():
+            now += f"，現在是{solara_period()}"
+        a.setToolTip(f"{STYLE_LABEL[_style_name]}：{now}\n按一下換成 {mode_label(next_mode())}"
+                     "\n（換風格：設定 → 外觀）")
     on_change(act, sync)
     return act

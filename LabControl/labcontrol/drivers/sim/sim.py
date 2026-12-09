@@ -115,8 +115,11 @@ class SimVNA(Instrument, TraceAcquirer):
                                 real_cls=real if implemented else None)
         for k, v in {"start_freq": 5.0198e9, "stop_freq": 5.0298e9, "points": 501, "power": -10.0,
                      "if_bw": 10e3, "averages": 1, "output": True, "sweep_time": self.sweep_time,
-                     "sweep_time_auto": True}.items():
-            if self._s.get(k) is None and k in self.parameters:
+                     "sweep_time_auto": True,
+                     # 與實機相同格式的只讀記錄（模擬儀器沒有設 offset）
+                     "port_delays": "P1=0 s; P2=0 s",
+                     "trace_offsets": "Trc1(S21): mag 0 dB, phase 0 deg, re 0, im 0"}.items():
+            if self._s.get(k) in (None, "") and k in self.parameters:
                 self._s[k] = v
 
     def open_transport(self):

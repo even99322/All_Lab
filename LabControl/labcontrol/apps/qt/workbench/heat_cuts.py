@@ -75,6 +75,7 @@ class HeatView(pg.GraphicsLayoutWidget):
                 a.setTextPen(fg)
         self.xcurve.setPen(pg.mkPen(theme.qc("curve"), width=1.5))
         self.readout.setAttr("color", theme.qc("plot_fg").name())
+        self.readout.setText(self.readout.text)       # LabelItem 改了顏色要重新設定文字才會重畫
 
     # ---- 相容 PlotWidget ------------------------------------------------------------------------
     def getPlotItem(self):  # noqa: N802

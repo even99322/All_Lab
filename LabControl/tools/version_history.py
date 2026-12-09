@@ -16,7 +16,19 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-REPO = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parents[1]          # 這份 LabControl（tools/ 的上一層）
+
+
+def _find_repo() -> Path:
+    """repo 根目錄：往上找有 LabLogViewer 資料夾的那一層。
+    GitHub 上是 <repo>/LabControl/tools；實驗室電腦上多一層版本資料夾（<根>/LabControl/v1.0.35-main/tools）。"""
+    for p in HERE.parents:
+        if (p / "LabLogViewer").is_dir():
+            return p
+    return HERE.parent
+
+
+REPO = _find_repo()
 APPS = {
     "labcontrol": "Lab Control（量測）",
     "hub": "Hub（NAS 平台）",
@@ -58,9 +70,29 @@ def _strip_links(t: str) -> str:
     return re.sub(r"\s*詳見\s*\[[^\]]*\]\([^)]*\)。?", "", t).strip()
 
 
+def _vkey(name: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", name))
+
+
+def _app_file(r: Path, app: str, name: str, level: str) -> Path:
+    """<repo>/<app>/<name>；裡面沒有版本段落時（實驗室電腦上那份只是總說明），改找下一層的版本資料夾：
+    main 優先，其次版本號最新的（例如 NetMeter/v1.0.12/README.md）。"""
+    flat = r / app / name
+    if _sections(_read(flat), level):
+        return flat
+    subs = sorted((d for d in (r / app).glob("*") if d.is_dir() and (d / name).is_file()),
+                  key=lambda d: (d.name == "main", _vkey(d.name)), reverse=True)
+    for d in subs:
+        if _sections(_read(d / name), level):
+            return d / name
+    return flat
+
+
 def build(repo: Optional[Path] = None) -> Dict[str, Any]:
     r = Path(repo or REPO)
     lc = r / "LabControl"
+    if repo is None and not (lc / "CHANGELOG.md").is_file() and (HERE / "CHANGELOG.md").is_file():
+        lc = HERE                                    # 實驗室電腦的資料夾結構：用這份 LabControl 自己的紀錄
     apps: Dict[str, Dict[str, Any]] = {k: {"name": v, "entries": []} for k, v in APPS.items()}
     for e in _sections(_read(lc / "CHANGELOG.md"), "##"):
         e["text"] = _strip_links(e["text"])
@@ -71,10 +103,10 @@ def build(repo: Optional[Path] = None) -> Dict[str, Any]:
         e["detail"] = _detail(lc / "docs" / "releases" / "hub" / f"v{e['version']}.md")
         apps["hub"]["entries"].append(e)
     apps["hub"]["note"] = "1.0.35 以前 Hub 跟 Lab Control 同一個版本號一起發佈，內容見 Lab Control 的紀錄。"
-    for key, path, level in (("netmeter", r / "NetMeter" / "README.md", "###"),
-                             ("hfss", r / "HFSSTool" / "README.md", "###"),
-                             ("lablogviewer", r / "LabLogViewer" / "README.md", "##")):
-        apps[key]["entries"] = _sections(_read(path), level)
+    for key, app, level in (("netmeter", "NetMeter", "###"),
+                            ("hfss", "HFSSTool", "###"),
+                            ("lablogviewer", "LabLogViewer", "##")):
+        apps[key]["entries"] = _sections(_read(_app_file(r, app, "README.md", level)), level)
     for a in apps.values():                                      # 同一版只留第一段
         seen = set()
         a["entries"] = [e for e in a["entries"] if not (e["version"] in seen or seen.add(e["version"]))]

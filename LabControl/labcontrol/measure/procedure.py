@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from ..core.capabilities import TraceAcquirer
-from ..core.errors import ConfigError
+from ..core.errors import ConfigError, InstrumentError
 from ..core.instrument import Parameter
 from ..core.units import to_si_dict
 from ..data.dataset import ChannelSpec
+from ..settings import setting
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..core.station import Station
@@ -51,14 +52,35 @@ class Procedure:
             VNA1: {start_freq: 5.0198 GHz, ...}   → VNA1.configure(**settings)
             DC1.range: 0.2                        → 參數直接設定
         """
+        self._verify: Dict[str, Dict[str, Any]] = {}
         for ref, value in self.setup_block.items():
             obj = self.station.get(ref)
             if isinstance(obj, Parameter):
                 obj.set(to_si_dict({"v": value})["v"])
             elif isinstance(value, dict) and hasattr(obj, "configure"):
                 obj.configure(**to_si_dict(value))
+                if hasattr(obj, "settings_mismatch"):
+                    self._verify[ref] = to_si_dict(value)
             else:
                 raise ConfigError(f"setup 無法套用到 {ref}")
+
+    def ensure_setup(self, ctx: RunContext) -> None:
+        """1.0.36：每次量之前確認儀器設定沒被改過（例如手動步進時在 VNA 前面板 go to local 改了點數 / 平均）。
+        不一樣 → 重新套用流程圖的設定並記一行警告；重新套用後還是不一樣 → 停止量測。"""
+        if not setting("measure.verify_instrument_settings", True):
+            return
+        for ref, settings in (getattr(self, "_verify", None) or {}).items():
+            obj = self.station.get(ref)
+            diff = obj.settings_mismatch()
+            if not diff:
+                continue
+            ctx.log(f"⚠️ {ref} 的設定被改過（{'、'.join(diff)}），已改回流程圖的設定", "warning")
+            base = getattr(obj, "_baseline", None)
+            obj.configure(**settings)
+            obj._baseline = base                     # 跟第一次套用後讀回的值比，不是跟改回後的
+            still = obj.settings_mismatch()
+            if still:
+                raise InstrumentError(f"{ref} 改回流程圖的設定後仍然不同：{'、'.join(still)}")
 
     def setup(self, ctx: RunContext) -> List[ChannelSpec]:
         """回傳這個程序會產生的資料通道。"""

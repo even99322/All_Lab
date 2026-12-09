@@ -192,6 +192,146 @@ class Experiment:
                 pass
         return paths
 
+    # ---- QC 進階：多組合匯出 ---------------------------------------------------------
+    def plan_combination_names(self, dataset: Dataset, output: OutputPlan, plan) -> Tuple[List[str], List[str]]:
+        """不分檔時每個組合的檔名主體與問題（QC 視窗預覽、匯出前檢查共用）。分檔時回傳 ([], [])。"""
+        from .combinations import plan_stems
+
+        if output.split_by:
+            return [], []
+        exts = [WRITERS.get(e["type"]).extension for e in output.exporters if WRITERS.get(e["type"])]
+        return plan_stems(output.folder, output.file_name, exts, plan, dataset)
+
+    def export_combinations(self, dataset: Dataset, output: OutputPlan, plan, notebook: bool = True) -> List[Path]:
+        """每個組合一個檔（只有保留多筆的點用的筆不同，其他完全一樣）。沒有組合 → 一般匯出。
+
+        * 背景量測只在第一個組合時做一次；之後的組合用同一個背景去背（不會再動儀器）。
+        * 實驗記錄（notebook）整次只記一筆。
+        * 匯出完把每個點的選擇還原成匯出前的樣子。
+        """
+        from .combinations import apply_row, combination_info, full_row
+
+        rows = list(getattr(plan, "rows", None) or [])
+        if not rows:
+            return self.export(dataset, output, notebook=notebook)
+        if not len(dataset):
+            self.station.bus.log("⚠️ 無有效量測數據，取消存檔", "warning")
+            return []
+        rows = [full_row(dataset, r, rows[0]) for r in rows]
+        original = {r.index: r.selected for r in dataset.records}
+        self._last_background = None
+        paths: List[Path] = []
+        try:
+            if output.split_by:
+                apply_row(dataset, rows[0])
+                dataset.metadata["qc_combination"] = combination_info(dataset, rows[0], 1, len(rows))
+                paths.extend(self.export(dataset, output, notebook=False))
+                paths.extend(self._export_segment_variants(dataset, output, rows))
+            else:
+                stems, problems = self.plan_combination_names(dataset, output, plan)
+                if problems:
+                    raise ConfigError("多組合匯出的檔名有問題：\n" + "\n".join(problems))
+                output.folder.mkdir(parents=True, exist_ok=True)
+                write_markers(output.project_dirs)
+                debg = self.config.get("debg")
+                for k, (row, stem) in enumerate(zip(rows, stems)):
+                    apply_row(dataset, row)
+                    dataset.metadata["qc_combination"] = combination_info(dataset, row, k + 1, len(rows))
+                    out_k = dataclasses.replace(output, file_name=stem + Path(output.file_name).suffix,
+                                                collision="overwrite", main_files=[], exported={}, dirty=set())
+                    for p in [out_k, *output.extras]:
+                        paths.extend(self._export_plan(dataset, p))
+                    if k == 0:
+                        paths.extend(self.run_post_stages(dataset, out_k))
+                    elif debg and self._last_background is not None:
+                        try:
+                            paths.extend(self.export_debackground(dataset, self._last_background, out_k, debg))
+                        except Exception as e:  # noqa: BLE001
+                            self.station.bus.log(f"❌ 組合 {k + 1} 去背失敗：{e}", "error")
+                    self.station.bus.log(f"✅ 組合 {k + 1} / {len(rows)}：{stem}")
+        finally:
+            dataset.metadata.pop("qc_combination", None)
+            for r in dataset.records:
+                if r.index in original:
+                    r.selected = original[r.index]
+        if notebook:
+            try:
+                from ..integrations.notebook import post_run
+
+                post_run(self, dataset, paths)
+            except Exception:  # noqa: BLE001
+                pass
+        return paths
+
+    def _export_segment_variants(self, dataset: Dataset, output: OutputPlan, rows) -> List[Path]:
+        """分檔：每一段只看段內保留多筆的點；與第一個組合不同的變化另外存檔，命名接在後面：
+        p 編號 → 接在最後一段後面（p6、p7…）；數值標籤 → 同標籤加編號（A_53mA_2…）。"""
+        from ..analysis.debackground import debackground_dataset
+        from .combinations import apply_row, combination_info, is_p_label, multi_records, p_number
+
+        multi = {r.index for r in multi_records(dataset)}
+        axes = [a.spec() for a in self.plan.axes]
+        keys = list(dict.fromkeys(segment_key(output.split_by, r, self.plan) for r in dataset.records))
+        labels = {key: segment_label(axes, output.split_by, key, by_index=True, style=output.label_style)
+                  for key in keys}
+        next_p = max([p_number(lab) for _i, lab in labels.values()] + [0]) + 1
+        stem = Path(output.file_name).stem
+        writers = []
+        for e in output.exporters:
+            e = dict(e)
+            cls = WRITERS.get(e.pop("type"))
+            writers.append((cls, e))
+        exts = [cls.extension for cls, _e in writers]
+        debg = self.config.get("debg")
+        bg = getattr(self, "_last_background", None)
+        paths: List[Path] = []
+        for key in keys:
+            seg_idx = [r.index for r in dataset.records if r.index in multi
+                       and segment_key(output.split_by, r, self.plan) == key]
+            if not seg_idx:
+                continue
+            variants: List[tuple] = []
+            for row in rows:
+                t = tuple(row[i] for i in seg_idx)
+                if t not in variants:
+                    variants.append(t)
+            index, label = labels[key]
+            for vi, t in enumerate(variants[1:], start=2):
+                row = dict(zip(seg_idx, t))
+                apply_row(dataset, row)
+                seg = segment_dataset(dataset, output.split_by, key, self.plan)
+                if is_p_label(label):
+                    new_label = f"p{next_p}"
+                    base = split_name(output.split_pattern, stem, next_p - 1, new_label)
+                    next_p += 1
+                else:
+                    n = vi
+                    base = f"{split_name(output.split_pattern, stem, index, label)}_{n}"
+                    while any((output.folder / f"{base}{x}").exists() for x in exts):
+                        n += 1
+                        base = f"{split_name(output.split_pattern, stem, index, label)}_{n}"
+                seg.metadata["qc_combination"] = combination_info(dataset, row, vi, len(variants),
+                                                                  segment=label, variant_of=split_name(
+                                                                      output.split_pattern, stem, index, label))
+                for cls, e in writers:
+                    path = output.folder / f"{base}{cls.extension}"
+                    cls(**e).export(seg, path)
+                    paths.append(path)
+                    self.station.bus.log(f"✅ 已存檔（{label} 的第 {vi} 種組合）：{path.name}")
+                    self.station.bus.publish("data.exported", path=str(path), writer=cls.registered_name,
+                                             segment=key, tags=self.output_tags(), scheme=self.name,
+                                             project=self.output_project().get("id", ""))
+                    if debg and bg is not None:
+                        try:
+                            dest = Path(os.path.expandvars(os.path.expanduser(str(debg.get("dest") or "")))) \
+                                if debg.get("dest") else output.folder
+                            target = dest / f"{base}{debg.get('suffix') or '_debg'}{cls.extension}"
+                            cls(**e).export(debackground_dataset(seg, bg), target)
+                            paths.append(target)
+                        except Exception as ex:  # noqa: BLE001
+                            self.station.bus.log(f"❌ {base} 去背失敗：{ex}", "error")
+        return paths
+
     # ---- 1.0.2：背景量測、去背 ------------------------------------------------------
     def run_post_stages(self, dataset: Dataset, output: OutputPlan) -> List[Path]:
         """主量測存好檔之後：依序量背景（config.post），再把主數據除以背景存成 *_debg（config.debg）。
@@ -220,6 +360,7 @@ class Experiment:
                 return paths
             paths.extend(exp.export(ds, out, notebook=False))
             background = background or ds
+        self._last_background = background           # 多組合匯出：後面的組合用同一個背景去背，不再量一次
         if debg and background is not None:
             try:
                 paths.extend(self.export_debackground(dataset, background, output, debg))

@@ -321,7 +321,8 @@ def test_drop_data_anywhere_applies_settings(win, tmp_path, monkeypatch):
     f = tmp_path / "x.nc"
     f.write_bytes(b"\x89HDF")
     got = []
-    monkeypatch.setattr(win.platform, "drop", lambda md: got.append([u.toLocalFile() for u in md.urls()]))
+    monkeypatch.setattr(win.platform, "drop",                     # 1.0.36：多傳「拖進哪個視窗」（寫進 drop.log）
+                        lambda md, window="主視窗": got.append([u.toLocalFile() for u in md.urls()]))
     md = QtCore.QMimeData()
     md.setUrls([QtCore.QUrl.fromLocalFile(str(f))])
     for target in (win.files.fname, win.flow.view.viewport(), win.measure_window):

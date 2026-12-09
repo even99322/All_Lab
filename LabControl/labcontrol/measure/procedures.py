@@ -51,6 +51,7 @@ class TraceSweep(Procedure):
         return specs
 
     def measure(self, ctx: RunContext) -> Dict[str, Any]:
+        self.ensure_setup(ctx)
         out: Dict[str, Any] = {}
         for r in self.readouts:
             if readout_is_trace(self.station, r):

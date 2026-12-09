@@ -122,9 +122,9 @@ def test_export_thread_opens_reader_on_gui_thread(monkeypatch):
     panel = monitor_panel.MonitorPanel(st)
     seen = []
     monkeypatch.setattr(monitor_panel, "open_in_lablogviewer",
-                        lambda station, paths, split: seen.append((threading.current_thread() is threading.main_thread(),
-                                                                   paths, split)))
-    t = threading.Thread(target=lambda: panel.open_reader.emit(["a.nc"], False))
+                        lambda station, paths, split, info=None: seen.append(
+                            (threading.current_thread() is threading.main_thread(), paths, split)))
+    t = threading.Thread(target=lambda: panel.open_reader.emit(["a.nc"], False, None))   # 第三個：寵物經驗值資訊
     t.start()
     t.join()
     assert _pump(2.0, lambda: bool(seen))

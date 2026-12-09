@@ -14,6 +14,16 @@
     INSTrument:PORT:COUNt?                  （測試 port 數 → 可量的 S 參數 S11…Snn，例如 S31、S43）
     FORMat[:DATA] ASCii | REAL,64、FORMat:BORDer SWAPped
     SYSTem:ERRor[:NEXT]?
+    [SENSe<Ch>:]CORRection:EDELay<PhyPt>[:TIME]?   （port offset 的延遲時間，只讀，記錄用）
+    DISPlay[:WINDow<Wnd>]:CATalog?、DISPlay[:WINDow<Wnd>]:TRACe<WndTr>:CATalog?
+    DISPlay[:WINDow<Wnd>]:TRACe<WndTr>:Y:OFFSet?  （trace 的 Mag/Phase/Real/Imag 響應偏移，只讀，記錄用）
+
+偏移量與存檔資料的關係（手冊 Concepts › Data flow）：
+  * port offset（含 EDELay）在 channel data flow 的 OFFSET 方塊，位於 SDATa（data access point 4）之前
+    → 已包含在我們存的複數資料裡。
+  * trace 的 Y:OFFSet（Shift Response）在 trace data flow，位於 SDATa 之後
+    → 只影響 ZNA 畫面，存的資料不含它。
+  兩者都只讀取、寫進資料檔的儀器設定（port_delays、trace_offsets），程式不會改它們。
 
 與舊 RSVNA 的差異：
   * 通道號可設定（channel，預設 1），所有指令帶通道 suffix。
@@ -77,6 +87,12 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
         ParamSpec("sweep_time_auto", label="自動掃描時間", kind="bool",
                   get=":SENS{ch}:SWE:TIME:AUTO?", set=":SENS{ch}:SWE:TIME:AUTO {value}",
                   doc="ON = 儀器依點數 / IF 頻寬自動用最短掃描時間"),
+        # 只讀、只做記錄（量測開始時寫進資料檔的儀器設定）；讀法見 _get_port_delays / _get_trace_offsets
+        ParamSpec("port_delays", label="Port 延遲（offset，已含在資料內）", kind="str", default="",
+                  doc="各 port 的 offset 延遲時間 [SENS<ch>:CORR:EDEL<port>?]。位於 SDATa 之前，已包含在存檔的複數資料裡"),
+        ParamSpec("trace_offsets", label="Trace 響應偏移（不含在資料內）", kind="str", default="",
+                  doc="各 trace 的 Mag(dB)/Phase(deg)/Real/Imag 偏移 [DISP:WIND<w>:TRAC<n>:Y:OFFS?]。"
+                      "位於 SDATa 之後，只影響 ZNA 畫面，存檔資料不含"),
     ]
 
     def __init__(self, name: str, **kw: Any) -> None:
@@ -210,6 +226,50 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
         errs = self.check_errors()
         if errs:
             raise InstrumentError(f"[{self.name}] 設定後儀器回報錯誤：{'; '.join(errs)}")
+        self._baseline = self.settings_readback()
+
+    # ---- 1.0.36：量測中途有人在 VNA 前面板改設定（go to local）→ 每次量之前比對 ----------------------
+    #: 回讀比對的項目（名稱, 查詢, 型別）；儀器會捨入的值（IF 頻寬、功率）比的是「套用後讀回」的值
+    VERIFY = (("points", ":SENS{ch}:SWE:POIN?", int), ("start_freq", ":SENS{ch}:FREQ:STAR?", float),
+              ("stop_freq", ":SENS{ch}:FREQ:STOP?", float), ("if_bw", ":SENS{ch}:BAND?", float),
+              ("power", ":SOUR{ch}:POW?", float))
+    VERIFY_LABEL = {"points": "點數", "start_freq": "起始頻率", "stop_freq": "終止頻率", "if_bw": "IF 頻寬",
+                    "power": "功率", "averages": "平均"}
+
+    def settings_readback(self) -> Dict[str, Any]:
+        """目前儀器上的點數、頻率、IF 頻寬、功率、平均（0 = 關）。"""
+        out: Dict[str, Any] = {}
+        with self.transport.lock:
+            for key, q, typ in self.VERIFY:
+                try:
+                    out[key] = typ(float(self._q(q)))
+                except Exception:  # noqa: BLE001 - 讀不到的項目不比
+                    pass
+            try:
+                on = self._q(":SENS{ch}:AVER?").strip().upper() in ("1", "ON")
+                out["averages"] = int(float(self._q(":SENS{ch}:AVER:COUN?"))) if on else 0
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+
+    def settings_mismatch(self) -> List[str]:
+        """跟這次套用設定後讀回的值比；不同的項目 → ['點數 2001 → 501', ...]（沒有基準 = 不比）。"""
+        base = getattr(self, "_baseline", None)
+        if not base:
+            return []
+        now = self.settings_readback()
+        out = []
+        for k, want in base.items():
+            got = now.get(k)
+            if got is None:
+                continue
+            if isinstance(want, float):
+                same = abs(got - want) <= max(abs(want) * 1e-9, 1e-6)
+            else:
+                same = got == want
+            if not same:
+                out.append(f"{self.VERIFY_LABEL.get(k, k)} {_fmt_setting(k, want)} → {_fmt_setting(k, got)}")
+        return out
 
     # ---- TraceAcquirer -------------------------------------------------------------
     def trace_catalog(self) -> Dict[str, List[str]]:
@@ -220,6 +280,47 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
         for i in range(0, len(items) - 1, 2):
             out.setdefault(items[i + 1].upper(), []).append(items[i])
         return out
+
+    # ---- 只讀的偏移量記錄（不寫入儀器）---------------------------------------------
+    def _port_count_for_offsets(self) -> int:
+        if self.ports and self.ports.get("ports"):
+            return int(self.ports["ports"])
+        try:
+            return int(self.known_ports()) or 2
+        except Exception:  # noqa: BLE001
+            return 2
+
+    def _get_port_delays(self) -> str:
+        """'P1=0 s; P2=4e-09 s'：各 port 的 offset 延遲（SENS<ch>:CORR:EDEL<port>?）。"""
+        with self.transport.lock:
+            parts = []
+            for port in range(1, self._port_count_for_offsets() + 1):
+                value = float(self._q(":SENS{ch}:CORR:EDEL{p}?", p=port))
+                parts.append(f"P{port}={value:.6g} s")
+        return "; ".join(parts)
+
+    @staticmethod
+    def _pairs(answer: str) -> List[tuple]:
+        """'1,Trc1,2,Trc2' → [('1','Trc1'), ('2','Trc2')]（DISP:CAT? / DISP:WIND:TRAC:CAT? 的格式）。"""
+        items = [x.strip() for x in answer.strip().strip("'\"").split(",") if x.strip()]
+        return [(items[i], items[i + 1]) for i in range(0, len(items) - 1, 2)]
+
+    def _get_trace_offsets(self) -> str:
+        """'Trc1(S21): mag 0 dB, phase 0 deg, re 0, im 0; …'：每個顯示中的 trace 的響應偏移。"""
+        with self.transport.lock:
+            try:
+                params = {n: p for p, names in self.trace_catalog().items() for n in names}
+            except Exception:  # noqa: BLE001
+                params = {}
+            parts = []
+            for wnd, _title in self._pairs(self._q("DISP:CAT?")):
+                for num, tname in self._pairs(self._q("DISP:WIND{w}:TRAC:CAT?", w=wnd)):
+                    vals = [float(x) for x in self._q("DISP:WIND{w}:TRAC{n}:Y:OFFS?", w=wnd, n=num).split(",")
+                            if x.strip()]
+                    mag, phase, re, im = (vals + [0.0] * 4)[:4]
+                    parts.append(f"{tname}({params.get(tname, '?')}): mag {mag:g} dB, phase {phase:g} deg, "
+                                 f"re {re:g}, im {im:g}")
+        return "; ".join(parts) if parts else "（沒有顯示中的 trace）"
 
     def trace_names(self) -> List[str]:
         return self.trace_list()
@@ -398,3 +499,16 @@ def _f(v: Any) -> float:
 
 # 舊設定檔相容：driver: rs.vna
 register_driver("rs.vna")(type("RohdeSchwarzVNA", (RohdeSchwarzZNA,), {"__doc__": "rs.zna 的別名（相容舊設定）"}))
+
+
+def _fmt_setting(key: str, v: Any) -> str:
+    """回讀比對訊息用：5.0198 GHz、10 kHz、-10 dBm、平均 關 / 4 次。"""
+    if key in ("start_freq", "stop_freq"):
+        return f"{v / 1e9:.9g} GHz"
+    if key == "if_bw":
+        return f"{v / 1e3:.6g} kHz"
+    if key == "power":
+        return f"{v:.4g} dBm"
+    if key == "averages":
+        return "關" if not v else f"{v} 次"
+    return str(v)

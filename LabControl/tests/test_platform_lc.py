@@ -150,6 +150,9 @@ def test_tag_picker_shows_platform_tags_and_papers(gw, win):
     w, app = win
     d = TagPickerDialog(["sample-X"], w)
     assert _wait(lambda: d.tree.topLevelItemCount() >= 2, app=app)
+    assert _wait(lambda: any(d.tree.topLevelItem(i).child(j).text(0) == "transmon"        # 1.0.36：上面多一區讀檔程式的標籤
+                             for i in range(d.tree.topLevelItemCount())
+                             for j in range(d.tree.topLevelItem(i).childCount())), app=app)
     names = []
     for i in range(d.tree.topLevelItemCount()):
         cat = d.tree.topLevelItem(i)

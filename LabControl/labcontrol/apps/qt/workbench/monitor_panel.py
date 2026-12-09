@@ -6,6 +6,7 @@
     trace / diagram——每條 trace = 通道 ＋ 格式（dB Mag、Phase、Smith、Polar、Delay…），拖 trace 名稱疊圖或放旁邊；
     影像畫「目前的 trace」（點 trace 名稱或左邊的通道換）。
   * 量測在背景執行緒；畫面只透過 EventBus 事件更新。
+  * 1.0.36：條件觸發——控制列「🎯 條件觸發」開關與「條件…」；觸發狀態列；曲線上的門檻線 / 觸發頻率、Polar 圖上的圓；提示音。
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
 
+from ....core.errors import ConfigError
 from ....core.station import Station
 from ....measure.experiment import Experiment, OutputPlan
 from ....measure.runner import Runner
@@ -23,6 +25,7 @@ from ....settings import setting
 from .. import theme
 from ..bridge import QtEventBridge
 from ..live.traces import FORMATS, FormatBar, TracePlots, is_polar, key_fmt, key_src, normalize_groups, tkey, view_data
+from ....measure.conditions import TriggerSpec
 from ..worker import start_thread
 from .heat_cuts import HeatView
 
@@ -38,12 +41,14 @@ class MonitorPanel(QtWidgets.QWidget):
     start_requested = pyqtSignal()
     finished = pyqtSignal(str)
     #: 1.0.1：匯出執行緒存好檔 → 回到主執行緒才叫讀檔程式（本機連線要在 Qt 的主執行緒）
-    open_reader = pyqtSignal(object, bool)
+    open_reader = pyqtSignal(object, bool, object)     # paths, split, 寵物經驗值資訊
+    #: 1.0.36：在監控視窗改了條件觸發（開關 / 條件…）→ 主視窗寫回方案
+    triggers_edited = pyqtSignal(object)
 
     def __init__(self, station: Station, parent=None, bus=None) -> None:
         super().__init__(parent)
         self.station = station
-        self.open_reader.connect(lambda paths, split: open_in_lablogviewer(self.station, paths, split))
+        self.open_reader.connect(lambda paths, split, info: open_in_lablogviewer(self.station, paths, split, info))
         self.runner: Optional[Runner] = None
         self.exp: Optional[Experiment] = None
         self.output: Optional[OutputPlan] = None
@@ -63,13 +68,27 @@ class MonitorPanel(QtWidgets.QWidget):
         self.bridge.on("run.progress", self._on_progress)
         self.bridge.on("run.started", self._on_started)
         self.bridge.on("point.shot", self._on_shot)
-        self.bridge.on("point.committed", lambda p: self.lbl_shots.setText("暫存 0 筆"))
+        self.bridge.on("point.committed", self._on_committed)
         self.bridge.on("point.rollback", self._on_rollback)
         self.bridge.on("manual.shots", lambda p: self.lbl_shots.setText(f"暫存 {p['count']} 筆"))
         self.bridge.on("manual.waiting", lambda p: self._show_loop(bool(p.get("loop"))))      # 1.0.10：預設循環
         self.bridge.on("manual.loop", lambda p: self._show_loop(bool(p.get("loop"))))
         self.bridge.on("run.finished", self._on_finished)
         self.bridge.on("run.ramp", self._on_ramp)
+        # 1.0.36：條件觸發
+        self.trigger_cfg: Optional[Dict[str, Any]] = None
+        self.trigger_channels: List[str] = []
+        self._trig_spec: Optional[TriggerSpec] = None
+        self._trig_x: Optional[float] = None
+        self._trig_index: Optional[int] = None
+        self._auto_end = False
+        self._manual_by_trigger = False
+        self._ovl: List[Any] = []
+        self.bridge.on("run.trigger", self._on_trigger)
+        self.bridge.on("trigger.eval", self._on_trigger_eval)
+        self.bridge.on("trigger.end", self._on_trigger_end)
+        self.bridge.on("trigger.config", self._on_trigger_config)
+        self.bridge.on("run.manual", self._on_run_manual)
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
@@ -83,11 +102,23 @@ class MonitorPanel(QtWidgets.QWidget):
             f"QPushButton:disabled{{background:{theme.c('disabled')};color:{theme.c('window')};}}"))
         self.b_pause = QtWidgets.QPushButton("⏸ 暫停")
         self.b_back = QtWidgets.QPushButton("⏪ 退回")
-        self.b_stop = QtWidgets.QPushButton("⏹ 停止")
+        # 1.0.36：結束量測放在最右邊、紅色，跟常用按鈕分開（手動步進時原本緊鄰「退回」、正下方是「停止循環」，容易按錯）
+        self.b_stop = QtWidgets.QPushButton("⏹ 結束量測")
+        self.b_stop.setObjectName("monitorStop")
+        self.b_stop.setToolTip("結束整個量測（已量到的點照常存檔）")
+        theme.on_change(self.b_stop, lambda b: b.setStyleSheet(
+            "QPushButton{background:#c92a2a;color:white;font-weight:600;padding:4px 14px;border-radius:4px;}"
+            f"QPushButton:disabled{{background:{theme.c('disabled')};color:{theme.c('window')};}}"))
         self.chk_manual = QtWidgets.QCheckBox("手動步進")
-        for w in (self.b_start, self.b_pause, self.b_back, self.b_stop, self.chk_manual):
+        for w in (self.b_start, self.b_pause, self.b_back, self.chk_manual):
             row.addWidget(w)
         row.addStretch()
+        sep = QtWidgets.QFrame()
+        sep.setFrameShape(QtWidgets.QFrame.Shape.VLine)
+        sep.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
+        row.addWidget(sep)
+        row.addWidget(self.b_stop)
+        row.addSpacing(12)
         self.state = QtWidgets.QLabel()
         row.addWidget(self.state)
         lay.addLayout(row)
@@ -113,7 +144,23 @@ class MonitorPanel(QtWidgets.QWidget):
         for w in (self.b_once, self.b_loop, self.chk_retain, self.b_accept, self.lbl_shots):
             mr.addWidget(w)
         mr.addStretch()
-        row.insertWidget(5, self.b_review)           # 控制列（手動步進或「每點重複量測」都用得到）
+        row.insertWidget(4, self.b_review)           # 控制列（手動步進或「每點重複量測」都用得到）
+        self.b_trig = QtWidgets.QPushButton("🎯 條件觸發：關")
+        self.b_trig.setObjectName("monitorTriggerToggle")
+        self.b_trig.setCheckable(True)
+        self.b_trig.setToolTip("自動掃描中符合條件 → 進入手動步進（可自動結束）/ 暫停 / 停止；量測中切換立刻生效")
+        self.b_trig_edit = QtWidgets.QPushButton("條件…")
+        self.b_trig_edit.setObjectName("monitorTriggerEdit")
+        row.insertWidget(5, self.b_trig)
+        row.insertWidget(6, self.b_trig_edit)
+        self.b_trig.toggled.connect(self._trig_toggled)
+        self.b_trig_edit.clicked.connect(self._trig_edit)
+        self.trig_bar = QtWidgets.QLabel()
+        self.trig_bar.setObjectName("monitorTriggerBar")
+        self.trig_bar.setWordWrap(True)
+        self.trig_bar.setTextFormat(Qt.TextFormat.RichText)
+        self.trig_bar.setVisible(False)
+        lay.addWidget(self.trig_bar)
         self.b_once.clicked.connect(lambda: self.runner and self.runner.measure_once())
         self.b_loop.toggled.connect(lambda on: self.runner and (self.runner.loop_start() if on else self.runner.loop_stop()))
         self.b_accept.clicked.connect(self._accept)
@@ -178,6 +225,7 @@ class MonitorPanel(QtWidgets.QWidget):
         pg.setConfigOptions(antialias=True)
         self.traces.active_changed.connect(self._active_trace)
         self.traces.groups_changed.connect(self._save_traces)
+        self.traces.groups_changed.connect(lambda _g: self._draw_overlays())   # 1.0.36：圖重建後補畫門檻線
         self.traces.message.connect(self._log)
         # 1.0.11：影像 + X / Y 截面（heat_cuts.HeatView；heat_plot 保留原本的 setTitle / setLabel 介面）
         self.heat_plot = HeatView()
@@ -243,7 +291,204 @@ class MonitorPanel(QtWidgets.QWidget):
         if self.runner is not None and self.runner.is_active:
             self.runner.stop()
 
+    # ---- 1.0.36 條件觸發 ----------------------------------------------------------------------
+    def set_trigger_config(self, cfg: Optional[Dict[str, Any]], channels: Optional[List[str]] = None) -> None:
+        """主視窗：開始量測 / 方案改了 → 監控的開關、狀態列跟著方案。"""
+        self.trigger_cfg = dict(cfg) if isinstance(cfg, dict) else None
+        if channels is not None:
+            self.trigger_channels = list(channels)
+        try:
+            spec = TriggerSpec.from_config(self.trigger_cfg) if self.trigger_cfg else None
+        except Exception:  # noqa: BLE001
+            spec = None
+        self._trig_spec = spec if spec is not None and spec.active else None
+        on = self._trig_spec is not None
+        self.b_trig.blockSignals(True)
+        self.b_trig.setChecked(on)
+        self.b_trig.blockSignals(False)
+        self.b_trig.setText(f"🎯 條件觸發：{'開' if on else '關'}")
+        if not on:
+            self.trig_bar.setVisible(False)
+        elif not self.trig_bar.isVisible() or not self.busy:
+            from ..trigger_dialog import summary
+
+            self._bar(f"🎯 等待條件：{_esc(summary(self.trigger_cfg))}", "info", faint=True)
+        self._draw_overlays()
+
+    def _send_triggers(self, cfg: Optional[Dict[str, Any]]) -> None:
+        self.set_trigger_config(cfg)
+        self.triggers_edited.emit(cfg)
+        if self.runner is not None and self.runner.is_active and hasattr(self.runner, "set_triggers"):
+            try:
+                self.runner.set_triggers(cfg)
+            except Exception as e:  # noqa: BLE001
+                self._log(f"⚠️ 條件觸發更新失敗：{e}")
+
+    def _trig_toggled(self, on: bool) -> None:
+        cfg = dict(self.trigger_cfg or {})
+        if on and not cfg.get("conditions"):
+            self.b_trig.blockSignals(True)
+            self.b_trig.setChecked(False)
+            self.b_trig.blockSignals(False)
+            self._trig_edit(enable=True)
+            return
+        cfg["enabled"] = bool(on)
+        self._send_triggers(cfg)
+
+    def _trig_edit(self, _checked: bool = False, enable: bool = False) -> None:
+        from ..trigger_dialog import edit_triggers
+
+        cfg = dict(self.trigger_cfg or {})
+        if enable:
+            cfg["enabled"] = True
+        chans = self.trigger_channels or list(self.vec_names) or ["S21"]
+        new = edit_triggers(self, cfg, chans, running=self.busy)
+        if new is not None:
+            self._send_triggers(new)
+
+    def _bar(self, html: str, kind: str = "warn", faint: bool = False) -> None:
+        self.trig_bar.setText(html)
+        self.trig_bar.setStyleSheet(theme.tint(kind, padding="5px 8px")
+                                    + ("color:palette(placeholder-text);" if faint else ""))
+        self.trig_bar.setVisible(True)
+
+    def _fmt_setpoints(self, sp: Dict[str, Any]) -> str:
+        parts = []
+        for a in getattr(self, "axes", []):
+            if a.name in sp:
+                try:
+                    parts.append(f"{a.name} = {float(sp[a.name]) * a.display_scale:.6g} {a.display_unit}")
+                except (TypeError, ValueError):
+                    pass
+        return "，".join(parts)
+
+    def _on_trigger(self, p: Dict[str, Any]) -> None:
+        from ....measure.conditions import ACTIONS
+
+        idx = int(p.get("index", 0))
+        self._trig_index = idx
+        res = p.get("result")
+        self._trig_x = None
+        if isinstance(res, dict):
+            # 觸發頻率：同一頻率點 → 那一點；否則優先用 Polar 條件（零點位置），再來是第一個有頻率的條件
+            parts = [q for q in res.get("parts", []) if isinstance(q, dict) and q.get("x") is not None]
+            parts.sort(key=lambda q: q.get("quantity") != "polar")
+            self._trig_x = res.get("x") if res.get("x") is not None else (parts[0]["x"] if parts else None)
+        act = ACTIONS.get(p.get("action"), p.get("action"))
+        auto_end = bool(p.get("auto_end"))
+        extra = "（自動結束）" if auto_end else ""
+        sp = self._fmt_setpoints(p.get("setpoints") or {})
+        self._bar(f"🎯 <b>第 {idx + 1} 點</b>{f'（{_esc(sp)}）' if sp else ''}條件成立 → <b>{_esc(act)}</b>{extra}"
+                  f"{'　🔔' if p.get('sound') else ''}<br>{_esc(p.get('text', ''))}", "warn")
+        if p.get("action") == "manual":
+            self._manual_by_trigger = True
+            if p.get("retain"):
+                self.chk_retain.setChecked(True)
+            self._show_manual(True)
+            self._auto_end = auto_end
+            self.b_once.setEnabled(not auto_end)
+            self.b_loop.setEnabled(not auto_end)
+        if p.get("sound"):
+            from ..sound import play
+
+            play(str(p.get("sound_style") or "chime"), int(p.get("sound_repeat") or 3))
+        self._draw_overlays()
+
+    def _on_trigger_eval(self, p: Dict[str, Any]) -> None:
+        if self._trig_spec is None or self._trig_index is not None:
+            return                                  # 觸發後的狀態列留著，直到這一點存好
+        self._bar(f"🎯 等待條件（第 {int(p.get('index', 0)) + 1} 點）：{_esc(p.get('text', ''))}", "info", faint=True)
+
+    def _on_trigger_end(self, p: Dict[str, Any]) -> None:
+        n = p.get("count", 0)
+        if p.get("done"):
+            self._auto_end = False
+            self.b_once.setEnabled(True)
+            self.b_loop.setEnabled(True)
+            then = p.get("then", "auto")
+            self._bar(f"🔂 第 {int(p.get('index', 0)) + 1} 點自動結束：{_esc(p.get('end', ''))}，共 {n} 筆"
+                      f"　→ {'回到自動掃描' if then == 'auto' else '保持手動'}", "ok")
+            if then == "auto":
+                self._show_manual(False)
+                self.chk_retain.setChecked(False)
+            return
+        if p.get("until") == "leave":
+            goal = f"離開目標 <b>{p.get('run', 0)} / {p.get('target', '?')}</b> 筆"
+        else:
+            goal = f"目標 <b>{p.get('target', '?')}</b> 筆"
+        tail = f"<br>離開條件：{_esc(p.get('text', ''))}" if p.get("text") else ""
+        self._bar(f"🔂 <b>第 {int(p.get('index', 0)) + 1} 點手動步進・自動結束</b>　{goal}　已量 <b>{n}</b> 筆"
+                  f"　<span style='color:palette(placeholder-text)'>按「✅ 記錄並下一點」可以提早結束</span>{tail}", "warn")
+
+    def _on_trigger_config(self, p: Dict[str, Any]) -> None:
+        cfg = p.get("config")
+        if isinstance(cfg, dict) and not any(isinstance(v, str) and v.startswith("[") for v in cfg.values()):
+            self.set_trigger_config(cfg)
+        elif not p.get("active"):
+            self.set_trigger_config({**(self.trigger_cfg or {}), "enabled": False})
+
+    def _on_run_manual(self, p: Dict[str, Any]) -> None:
+        self._show_manual(bool(p.get("enabled")))
+
+    def _show_manual(self, on: bool) -> None:
+        self.chk_manual.blockSignals(True)
+        self.chk_manual.setChecked(on)
+        self.chk_manual.blockSignals(False)
+        self.manual_row.setVisible(on)
+
+    def _draw_overlays(self) -> None:
+        """門檻線（橘色虛線）、觸發頻率（紅色虛線）、Polar / Smith 上的圓。"""
+        for vb, it in self._ovl:
+            try:
+                vb.removeItem(it)
+            except Exception:  # noqa: BLE001
+                pass
+        self._ovl = []
+        spec = self._trig_spec
+        if spec is None:
+            return
+        warn = pg.mkPen(theme.c("warn"), width=1.4, style=Qt.PenStyle.DashLine)
+        red = pg.mkPen(theme.c("err"), width=1.2, style=Qt.PenStyle.DashLine)
+        for k in self.traces.views:
+            cell = self.traces.cell_for(k)
+            if cell is None:
+                continue
+            cv = cell.canvas
+            try:
+                vb = cv.series_vb(k)
+            except Exception:  # noqa: BLE001
+                vb = cv.vb
+            src, fmt = key_src(k) or (self.show_ch or ""), key_fmt(k)
+            polar = is_polar(k)
+            for c in spec.group.conditions:
+                if c.channel != src:
+                    continue
+                if polar and c.quantity == "polar":
+                    r = c._lim[0] if c.op not in ("between", "outside") else max(c._lim)
+                    th = np.linspace(0, 2 * np.pi, 181)
+                    it = pg.PlotDataItem(c._center.real + r * np.cos(th), c._center.imag + r * np.sin(th), pen=warn)
+                    vb.addItem(it, ignoreBounds=True)
+                    self._ovl.append((vb, it))
+                elif not polar and c.quantity == fmt:
+                    for y in (c._lim if c.op in ("between", "outside") else (c._lim[0],)):
+                        it = pg.InfiniteLine(pos=float(y), angle=0, pen=warn)
+                        vb.addItem(it, ignoreBounds=True)
+                        self._ovl.append((vb, it))
+            if not polar and self._trig_x is not None:
+                it = pg.InfiniteLine(pos=float(self._trig_x), angle=90, pen=red)
+                vb.addItem(it, ignoreBounds=True)
+                self._ovl.append((vb, it))
+
+    def _on_committed(self, p: Dict[str, Any]) -> None:
+        self.lbl_shots.setText("暫存 0 筆")
+        idx = p.get("index", getattr(p.get("record"), "index", None))   # 本機：record；遠端：index
+        if self._trig_index is not None and idx == self._trig_index:
+            self._trig_index = None          # 觸發的那一點存好了：狀態列回到「等待條件」
+            self._trig_x = None
+            self._draw_overlays()
+
     def _on_manual(self, on: bool) -> None:
+        self._manual_by_trigger = False        # 使用者自己動了勾選：照使用者的
         self.manual_row.setVisible(on)
         if self.runner is not None:
             self.runner.set_manual(on)
@@ -257,7 +502,7 @@ class MonitorPanel(QtWidgets.QWidget):
             self.manual_row.setVisible(True)
         self.b_loop.blockSignals(True)
         self.b_loop.setChecked(on)
-        self.b_loop.setText("⏹ 停止循環" if on else "🔁 循環量測")
+        self.b_loop.setText("⏸ 暫停循環" if on else "🔁 循環量測")   # 1.0.36：不用「停止」兩字，避免跟「結束量測」混淆
         self.b_loop.blockSignals(False)
 
     def _accept(self) -> None:
@@ -315,6 +560,12 @@ class MonitorPanel(QtWidgets.QWidget):
         self.show_ch = vec.name if vec else None
         self._restore_traces()
         self._setup_axes(ds)
+        self._trig_index = None
+        self._trig_x = None
+        self._auto_end = False
+        if self._trig_spec is not None:
+            self.set_trigger_config(self.trigger_cfg)
+        self._draw_overlays()
 
     def _setup_axes(self, ds) -> None:
         vec = next((c for c in ds.channels if c.name == self.show_ch), None)
@@ -366,6 +617,11 @@ class MonitorPanel(QtWidgets.QWidget):
     def _on_shot(self, p: Dict[str, Any]) -> None:
         shot = p["shot"]
         self.last_shot = shot
+        from ..trigger_dialog import LATEST
+
+        LATEST["shot"] = shot                # 條件觸發設定視窗用最新一筆試算
+        LATEST["xmap"] = {c.name: c.x_values for c in getattr(getattr(self, "for_ds", None), "channels", [])
+                          if getattr(c, "x_values", None) is not None}
         self.last_index = p["index"]
         for name, it in getattr(self, "ch_rows", {}).items():
             v = shot.get(name)
@@ -389,6 +645,8 @@ class MonitorPanel(QtWidgets.QWidget):
         title = "　".join(f"{k} = {v * a.display_scale:.6g} {a.display_unit}"
                          for a in getattr(self, "axes", []) for k, v in setpoints.items() if k == a.name)
         self.traces.update_data(title, self.x, data, getattr(self, "x_unit", "Hz"))
+        if self._trig_spec is not None and not self._ovl:
+            self._draw_overlays()
         y = self._heat_fn()(np.asarray(shot[self.show_ch]))
         if self.heat is None or self.runner is None:
             return
@@ -523,6 +781,13 @@ class MonitorPanel(QtWidgets.QWidget):
                 self.heat_plot.show_heat(self.heat)
 
     def _on_finished(self, p: Dict[str, Any]) -> None:
+        if self._manual_by_trigger:            # 1.0.36：條件觸發幫忙勾的「手動步進」不帶到下一次量測
+            self._manual_by_trigger = False
+            self._show_manual(False)
+            self.chk_retain.setChecked(False)
+        self._auto_end = False
+        self.b_once.setEnabled(True)
+        self.b_loop.setEnabled(True)
         ds = p.get("dataset")
         self._log(f"結束：{STATE_TEXT.get(p['status'], (p['status'],))[0]}  {ds.summary() if ds else ''}")
         self.finished.emit(p["status"])
@@ -546,26 +811,45 @@ class MonitorPanel(QtWidgets.QWidget):
             return
         from .qc_window import QCWindow
 
-        self._qc = QCWindow(ds, final=False, parent=self.window())
+        self._qc = QCWindow(ds, final=False, parent=self.window(), **self._qc_context(ds))
         self._qc.show()
+
+    def _qc_context(self, ds) -> Dict[str, Any]:
+        """QC 視窗的多組合檔名預覽：用這次量測的輸出設定排檔名（不寫檔）。"""
+        exp, out = self.exp, self.output
+        if exp is None or out is None:
+            return {}
+        return {"name_planner": lambda plan: exp.plan_combination_names(ds, out, plan),
+                "split": bool(out.split_by)}
 
     def _final_review(self, ds, then) -> None:
         from .qc_window import QCWindow
 
-        w = QCWindow(ds, final=True, parent=self.window())
+        w = QCWindow(ds, final=True, parent=self.window(), **self._qc_context(ds))
         w.done.connect(then)
         self._qc = w
         w.show()
         w.raise_()
 
     def _export(self, exp: Experiment, ds, output) -> None:
+        plan = getattr(ds, "qc_combinations", None)          # QC 進階：多組合（沒有就是一般匯出）
         try:
-            paths = exp.export(ds, output)
+            if plan is not None and plan.active():
+                try:
+                    paths = exp.export_combinations(ds, output, plan)
+                except ConfigError as e:                       # 檔名有問題：數據照一般方式存，不會遺失
+                    self.station.bus.log(f"⚠ 多組合匯出取消（{e}）；改用目前的選擇存一個檔", "warning")
+                    paths = exp.export(ds, output)
+            else:
+                paths = exp.export(ds, output)
         except Exception as e:  # noqa: BLE001
             self.station.bus.log(f"❌ 匯出失敗：{e}", "error")
             return
         try:
-            self.open_reader.emit(list(paths or []), bool(output.split_by))
+            from ....integrations.lablogviewer import measurement_info
+
+            info = measurement_info(ds, paths=list(paths or []))           # 本機量測：100%
+            self.open_reader.emit(list(paths or []), bool(output.split_by), info)
         except RuntimeError:                       # 視窗已經關了
             pass
 
@@ -573,12 +857,13 @@ class MonitorPanel(QtWidgets.QWidget):
         self.bridge.close()
 
 
-def open_in_lablogviewer(station, paths, split: bool) -> None:
-    """0.0.31：量完存好檔 → 用讀檔程式開啟（雙層分檔不開；settings lablogviewer.open_after_measure）。"""
+def open_in_lablogviewer(station, paths, split: bool, info=None) -> None:
+    """0.0.31：量完存好檔 → 用讀檔程式開啟（雙層分檔不開；settings lablogviewer.open_after_measure）。
+    info：寵物經驗值（integrations.lablogviewer.measurement_info）；不開檔時也會只送經驗值。"""
     from ....integrations import lablogviewer
 
     try:
-        r = lablogviewer.after_measure(list(paths or []), split)
+        r = lablogviewer.after_measure(list(paths or []), split, info)
     except Exception as e:  # noqa: BLE001
         station.bus.log(f"⚠ 無法用讀檔程式開啟：{e}", "warning")
         return
@@ -593,3 +878,9 @@ def _local_runner(run_id: Optional[str]):
         if r.run_id == run_id:
             return r
     return None
+
+
+def _esc(t: Any) -> str:
+    import html
+
+    return html.escape(str(t))

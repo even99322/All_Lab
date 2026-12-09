@@ -111,6 +111,28 @@ class LocalBackend:
 
         return set_output(self.station, refs, on)
 
+    # ---- 1.0.36：關閉時記住、開啟時升回去 -----------------------------------------------------
+    def power_off(self, refs: List[str], rate: Optional[float] = None) -> str:
+        from ..core import source_resume
+
+        return source_resume.power_off(self.station, list(refs), rate)
+
+    def power_on(self, refs: List[str], target: Optional[float] = None, rate: Optional[float] = None,
+                 func: Optional[str] = None) -> str:
+        from ..core import source_resume
+
+        return source_resume.power_on(self.station, list(refs), target, rate, func)
+
+    def remembered(self, refs: List[str]) -> Dict[str, Any]:
+        from ..core import source_resume
+
+        return source_resume.remembered(self.station, list(refs))
+
+    def prepare_range(self, refs: List[str], value: float) -> List[str]:
+        from ..core import source_resume
+
+        return source_resume.prepare_range(self.station, list(refs), float(value))
+
     # ---- VNA ------------------------------------------------------------------
     def vnas(self) -> List[Dict[str, Any]]:
         from ..core.capabilities import TraceAcquirer
@@ -288,6 +310,19 @@ class RemoteBackend:
 
     def output(self, refs: List[str], on: bool) -> Dict[str, Any]:
         return self.node.call("output", refs=list(refs), on=bool(on))
+
+    def power_off(self, refs: List[str], rate: Optional[float] = None) -> str:
+        return self.node.call("power_off", refs=list(refs), rate=rate)
+
+    def power_on(self, refs: List[str], target: Optional[float] = None, rate: Optional[float] = None,
+                 func: Optional[str] = None) -> str:
+        return self.node.call("power_on", refs=list(refs), target=target, rate=rate, func=func, timeout=60)
+
+    def remembered(self, refs: List[str]) -> Dict[str, Any]:
+        return self.node.call("remembered", refs=list(refs))
+
+    def prepare_range(self, refs: List[str], value: float) -> List[str]:
+        return self.node.call("prepare_range", refs=list(refs), value=float(value))
 
     def vnas(self) -> List[Dict[str, Any]]:
         return self.node.call("vnas")

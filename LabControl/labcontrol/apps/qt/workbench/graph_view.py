@@ -7,6 +7,8 @@
   * 雙擊節點：Labber 式設定視窗。右鍵：編輯、切換掃描 / 固定、刪除…
   * Delete：刪除選取的節點或連線。Ctrl + 滾輪：縮放；中鍵拖曳：平移。
   * 掃描節點的迴圈範圍會自動畫框（框越外面 = 迴圈越外層）。
+  * ▶ 預覽執行：光點沿連線走、輪到的節點發光、迴圈旁顯示第幾圈，看出整體跑完的節奏
+    （只是動畫，不碰任何儀器、不改方案；點數多的迴圈播前 3 圈與最後 1 圈，中間快轉）。
 """
 from __future__ import annotations
 
@@ -963,6 +965,219 @@ class FlowView(QtWidgets.QGraphicsView):
         self.doc.mutate(fn)
 
 
+class FlowPreview(QtCore.QObject):
+    """▶ 預覽執行：依 scheme.preview.preview_steps 的順序播動畫。只畫額外的圖形，不改節點、不改方案。"""
+
+    status = QtCore.pyqtSignal(str)
+    running_changed = QtCore.pyqtSignal(bool)
+    SPEEDS = {"慢": 1100, "中": 550, "快": 220}           # 每一步的毫秒數
+    TICK_MS = 30
+
+    def __init__(self, view: "FlowView") -> None:
+        super().__init__(view)
+        self.view = view
+        self.steps: List[Any] = []
+        self.index = -1
+        self.elapsed = 0
+        self.step_ms = self.SPEEDS["中"]
+        self.paused = False
+        self.timer = QtCore.QTimer(self)
+        self.timer.setInterval(self.TICK_MS)
+        self.timer.timeout.connect(self._tick)
+        # 播完後停留一下再清掉；要能取消（以前用 singleShot：1.5 秒內再按 ▶，新的預覽會被它停掉）
+        self.end_timer = QtCore.QTimer(self)
+        self.end_timer.setSingleShot(True)
+        self.end_timer.setInterval(1500)
+        self.end_timer.timeout.connect(self.stop)
+        self.glows: Dict[str, QtWidgets.QGraphicsPathItem] = {}
+        self.badges: Dict[str, QtWidgets.QGraphicsSimpleTextItem] = {}
+        self.dot: Optional[QtWidgets.QGraphicsEllipseItem] = None
+        self.path: Optional[QtGui.QPainterPath] = None
+        self.lit_edge = None
+
+    @property
+    def running(self) -> bool:
+        return self.timer.isActive() or self.paused or self.end_timer.isActive()
+
+    def set_speed(self, name: str) -> None:
+        self.step_ms = self.SPEEDS.get(name, self.SPEEDS["中"])
+
+    # ---- 開始 / 暫停 / 停止 -----------------------------------------------------
+    def start(self) -> None:
+        from ....scheme.preview import preview_steps
+
+        self.stop()
+        self.steps = preview_steps(self.view.doc.graph)
+        if len(self.steps) <= 2:
+            self.status.emit("流程圖沒有接到「開始」的節點，沒有可以預覽的步驟")
+            return
+        self.index, self.elapsed, self.paused = -1, 0, False
+        self._next()
+        self.timer.start()
+        self.running_changed.emit(True)
+
+    def toggle_pause(self) -> None:
+        if not self.steps or self.end_timer.isActive():      # 已經播完、等著清掉：沒有可暫停的
+            return
+        self.paused = not self.paused
+        (self.timer.stop if self.paused else self.timer.start)()
+        self.status.emit("⏸ 已暫停" if self.paused else self.steps[self.index].text)
+
+    def stop(self) -> None:
+        """停止並清掉預覽的圖形。一定要把狀態重設完：流程圖重建（scene.clear）後光暈 / 光點 / 圈數
+        已經被 Qt 刪掉，碰到會 RuntimeError；以前在這裡中斷 → 狀態沒重設，之後每次 ▶ 都卡在這裡、無法重新開始。"""
+        was = self.running
+        self.timer.stop()
+        self.end_timer.stop()
+        self.paused = False
+        try:
+            scene = self.view.scene()
+            for it in [*self.glows.values(), *self.badges.values(), *([self.dot] if self.dot else [])]:
+                try:
+                    if it.scene() is not None:
+                        scene.removeItem(it)
+                except RuntimeError:            # 場景重建後物件已刪除
+                    pass
+        finally:
+            self.glows.clear()
+            self.badges.clear()
+            self.dot, self.path = None, None
+            try:
+                self._light_edge(None)
+            finally:
+                self.lit_edge = None
+                self.steps, self.index = [], -1
+                if was:
+                    self.running_changed.emit(False)
+
+    # ---- 動畫 -------------------------------------------------------------------
+    def _edge_item(self, src: str, port: str, dst: str):
+        return next((e for e in self.view.edges if e.src == src and e.port == port and e.dst == dst), None)
+
+    def _light_edge(self, edge) -> None:
+        if self.lit_edge is not None and self.lit_edge is not edge:
+            try:
+                self.lit_edge.set_highlight(False)
+            except RuntimeError:            # 場景重建後物件已刪除
+                pass
+        self.lit_edge = edge
+        if edge is not None:
+            edge.set_highlight(True)
+
+    def _return_path(self, src: str, dst: str) -> Optional[QtGui.QPainterPath]:
+        """迴圈內容走完 → 回到掃描節點（沒有真的連線，畫一條暫時的弧線）。"""
+        a, b = self.view.items_by_id.get(src), self.view.items_by_id.get(dst)
+        if a is None or b is None or NEXT not in a.ports or BODY not in b.ports:
+            return None
+        p1 = a.ports[NEXT].scene_center()
+        p2 = b.ports[BODY].scene_center()
+        path = QtGui.QPainterPath(p1)
+        dy = max(60.0, abs(p2.y() - p1.y()) * 0.6)
+        path.cubicTo(p1 + QPointF(0, dy), p2 + QPointF(dy, 0), p2)
+        return path
+
+    def _next(self) -> None:
+        self.index += 1
+        if self.index >= len(self.steps):
+            self.timer.stop()
+            self.status.emit("✔ 預覽完成（按 ▶ 再播一次）")
+            self.end_timer.start()                      # 1.5 秒後清掉；再按 ▶ / ⏹ 會先取消它
+            return
+        st = self.steps[self.index]
+        self.elapsed = 0
+        self.path = None
+        edge = None
+        if st.edge is not None and st.edge[2] != "end":
+            src, port, dst = st.edge
+            if port == "return":
+                self.path = self._return_path(src, dst)
+            else:
+                edge = self._edge_item(src, port, dst)
+                self.path = edge.path() if edge is not None else None
+        self._light_edge(edge)
+        self._update_badges(st)
+        self.status.emit(st.text)
+        if self.path is None:
+            self._arrive(st)
+
+    def _arrive(self, st) -> None:
+        if self.dot is not None:
+            self.dot.setVisible(False)
+        if st.node in self.view.items_by_id:
+            self._glow(st.node).setOpacity(1.0)
+
+    def _glow(self, nid: str) -> QtWidgets.QGraphicsPathItem:
+        g = self.glows.get(nid)
+        if g is None:
+            node = self.view.items_by_id[nid]
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(QRectF(-5, -5, W + 10, node.h + 10), 12, 12)
+            g = QtWidgets.QGraphicsPathItem(path, node)
+            col = theme.qc("hl")
+            pen = QtGui.QPen(col, 3.5)
+            g.setPen(pen)
+            fill = QtGui.QColor(col)
+            fill.setAlpha(45)
+            g.setBrush(fill)
+            fx = QtWidgets.QGraphicsDropShadowEffect()
+            fx.setColor(col)
+            fx.setBlurRadius(28)
+            fx.setOffset(0, 0)
+            g.setGraphicsEffect(fx)
+            g.setZValue(-1)
+            g.setOpacity(0.0)
+            self.glows[nid] = g
+        return g
+
+    def _update_badges(self, st) -> None:
+        for nid, it in list(self.badges.items()):
+            if nid not in st.counters:
+                it.setVisible(False)
+        for nid, (i, n) in st.counters.items():
+            node = self.view.items_by_id.get(nid)
+            if node is None:
+                continue
+            it = self.badges.get(nid)
+            if it is None:
+                it = QtWidgets.QGraphicsSimpleTextItem(node)
+                f = it.font()
+                f.setBold(True)
+                f.setPointSizeF(11)
+                it.setFont(f)
+                it.setBrush(theme.qc("hl"))
+                it.setZValue(5)
+                self.badges[nid] = it
+            it.setText(f"⟲ {i} / {n}")
+            it.setPos(W - it.boundingRect().width(), -24)
+            it.setVisible(True)
+
+    def _tick(self) -> None:
+        self.elapsed += self.TICK_MS
+        travel = 0.55 * self.step_ms
+        for nid, g in self.glows.items():              # 剛走過的節點慢慢暗下來，看得出軌跡
+            cur = self.steps[self.index].node if 0 <= self.index < len(self.steps) else None
+            if nid != cur and g.opacity() > 0:
+                g.setOpacity(max(0.0, g.opacity() - 0.045))
+        if self.path is not None and self.elapsed <= travel:
+            if self.dot is None:
+                self.dot = QtWidgets.QGraphicsEllipseItem(-7, -7, 14, 14)
+                self.dot.setBrush(theme.qc("hl"))
+                self.dot.setPen(QtGui.QPen(QtGui.QColor("white"), 2))
+                fx = QtWidgets.QGraphicsDropShadowEffect()
+                fx.setColor(theme.qc("hl"))
+                fx.setBlurRadius(22)
+                fx.setOffset(0, 0)
+                self.dot.setGraphicsEffect(fx)
+                self.dot.setZValue(10)
+                self.view.scene().addItem(self.dot)
+            self.dot.setVisible(True)
+            self.dot.setPos(self.path.pointAtPercent(min(1.0, self.elapsed / travel)))
+            if self.elapsed + self.TICK_MS > travel:
+                self._arrive(self.steps[self.index])
+        if self.elapsed >= self.step_ms:
+            self._next()
+
+
 class FlowPanel(QtWidgets.QWidget):
     """流程圖 + 小工具列（新增節點、自動排列、全部顯示、縮放）。"""
 
@@ -996,6 +1211,33 @@ class FlowPanel(QtWidgets.QWidget):
                                   "\n流程圖最下面只多一個精簡方塊；點它在右邊設定")
         self.bg_toggle.toggled.connect(self._toggle_background)
         bar.addWidget(self.bg_toggle)
+        # 預覽執行（動畫，不碰儀器）
+        self.preview = FlowPreview(self.view)
+        self.b_preview = QtWidgets.QToolButton()
+        self.b_preview.setObjectName("flowPreview")
+        self.b_preview.setText("▶ 預覽執行")
+        self.b_preview.setToolTip("播放流程圖的執行順序：光點沿連線走、輪到的節點發光、迴圈旁顯示第幾圈。\n"
+                                  "只是動畫，不會連接或控制任何儀器，也不會改方案。\n"
+                                  "點數多的迴圈播前 3 圈和最後 1 圈，中間快轉。")
+        self.b_preview.clicked.connect(self._preview_clicked)
+        self.b_pause = QtWidgets.QToolButton()
+        self.b_pause.setText("⏸")
+        self.b_pause.setToolTip("暫停 / 繼續預覽")
+        self.b_pause.clicked.connect(self.preview.toggle_pause)
+        self.b_pause.setEnabled(False)
+        self.speed = QtWidgets.QComboBox()
+        self.speed.addItems(list(FlowPreview.SPEEDS))
+        self.speed.setCurrentText("中")
+        self.speed.setToolTip("預覽速度")
+        self.speed.currentTextChanged.connect(self.preview.set_speed)
+        for w in (self.b_preview, self.b_pause, self.speed):
+            bar.addWidget(w)
+        self.preview_status = QtWidgets.QLabel("")
+        self.preview_status.setObjectName("flowPreviewStatus")
+        self.preview_status.setStyleSheet("color:palette(link); font-weight:600; padding-left:6px;")
+        bar.addWidget(self.preview_status)
+        self.preview.status.connect(self.preview_status.setText)
+        self.preview.running_changed.connect(self._preview_running)
         bar.addStretch()
         self.summary = QtWidgets.QLabel()
         self.summary.setStyleSheet("color:palette(text);")
@@ -1017,8 +1259,26 @@ class FlowPanel(QtWidgets.QWidget):
         lay.addWidget(hint)
         doc.changed.connect(lambda _o: self._summary())
         doc.changed.connect(lambda _o: self._sync_bg_toggle())
+        doc.changed.connect(lambda _o: self.preview.stop())          # 方案一改，預覽停止（圖形會重建）
         theme.on_change(self, lambda w: w._summary())
         self._sync_bg_toggle()
+
+    def _preview_clicked(self) -> None:
+        if self.preview.running:
+            self.preview.stop()
+            self.preview_status.setText("")
+        else:
+            self.preview.start()
+
+    def _preview_running(self, on: bool) -> None:
+        self.b_preview.setText("⏹ 停止預覽" if on else "▶ 預覽執行")
+        self.b_pause.setEnabled(on)
+        if on:
+            r = self.doc.result                     # 與工具列右邊的「預估」同一個計算
+            tip = (f"整個方案：{r.total_points:,} 點，預估 {format_duration(r.est_seconds)}\n"
+                   "預覽只播順序，不照真實時間；點數多的迴圈播前 3 圈和最後 1 圈，中間快轉")
+            self.b_preview.setToolTip(tip)
+            self.preview_status.setToolTip(tip)
 
     def _sync_bg_toggle(self) -> None:
         from ....scheme import background as bgmod

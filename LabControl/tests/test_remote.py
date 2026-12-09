@@ -286,8 +286,12 @@ def test_gui_run_on_node(hubsrv, tmp_path, monkeypatch):
     B.start_measurement()
     assert _wait(lambda: (pump(0.2) or True) and B.monitor.progress.value() == 7, 20)
     assert _wait(lambda: (pump(0.2) or True) and list((tmp_path / "downloads").rglob("remote*.h5")), 15)
-    devs = hub.state()["devices"]
-    assert len([d for d in devs if d["online"]]) >= 1 and any(d.get("role") == "node" for d in devs)
+    # 1.0.36：A、B 在同一個程式（同一個「使用者@電腦」），Hub 的裝置清單裡是同一筆、角色被兩邊的心跳輪流覆蓋；
+    # 原本只看一次 → 剛好看到 B 的心跳就失敗。改成幾秒內等到節點的心跳。
+    def node_seen():
+        devs = hub.state()["devices"]
+        return len([d for d in devs if d["online"]]) >= 1 and any(d.get("role") == "node" for d in devs)
+    assert _wait(lambda: (pump(0.2) or True) and node_seen(), 10)
     for w in (B, A):
         w.doc.dirty = False
         w.close()

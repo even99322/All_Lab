@@ -24,7 +24,27 @@ from array import array
 from collections import OrderedDict
 from typing import Any, Dict, List, Tuple
 
-from .index_routes import _allowed, _db, _send_json, norm_rel
+from . import index_routes as _ir
+
+# 1.0.36：不在載入時直接取 index_routes 的名字。先 import labhub.index_routes 時（例如 test_105 單獨跑），
+# 它會先載入 server.py，server.py 最後又載入這個檔，那時 index_routes 還沒載完 → ImportError。
+# 改成呼叫時才去拿，載入順序就不重要。
+
+
+def _allowed(*a, **k):
+    return _ir._allowed(*a, **k)
+
+
+def _db(*a, **k):
+    return _ir._db(*a, **k)
+
+
+def _send_json(*a, **k):
+    return _ir._send_json(*a, **k)
+
+
+def norm_rel(*a, **k):
+    return _ir.norm_rel(*a, **k)
 from .indexer import preview_path
 from .server import Handler, HubHTTPError, route
 

@@ -13,7 +13,10 @@ from ..data.dataset import AxisSpec, ChannelSpec
 from ..measure.sweep import Axis, SweepPlan
 
 FORWARD = ("run.state", "run.progress", "run.started", "point.shot", "point.committed", "point.rollback",
-           "manual.shots", "run.finished", "run.ramp", "run.hook", "log")
+           "manual.shots", "run.finished", "run.ramp", "run.hook", "log",
+           # 1.0.36：條件觸發（觸發後切到手動步進要讓遠端的監控畫面也勾上）
+           "run.manual", "manual.waiting", "manual.loop",
+           "run.trigger", "trigger.eval", "trigger.end", "trigger.config")
 
 
 def enc_array(a: Any) -> Any:

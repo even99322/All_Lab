@@ -204,5 +204,12 @@ class RemoteRunnerProxy:
     def accept(self, retain: bool = False) -> None:
         self.node.post("accept", retain=retain)
 
+    def set_triggers(self, config: Any) -> None:
+        """1.0.36：先在本機檢查設定（寫錯直接丟 ConfigError），再送到節點。"""
+        from ..measure.conditions import TriggerSpec
+
+        spec = TriggerSpec.from_config(config)
+        self.node.post("triggers", config=spec.to_config() if spec is not None else None)
+
     def wait(self, timeout: Optional[float] = None) -> bool:
         return True

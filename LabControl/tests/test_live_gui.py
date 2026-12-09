@@ -81,7 +81,8 @@ def test_live_tab_groups_merge_memory_fine(win, monkeypatch):
     assert len(pair.fine) == 3                                         # 兩台 → ＋、－、步進
     single = next(c for c in dc.cards if len(c.members) == 1)
     assert len(single.fine) == 3                                       # 0.0.28：一台也能微調
-    assert pair.step_box.count() == 5 and pair.step_box.itemText(0) == "0.001 mA"
+    assert pair.step_box.count() == 5 and pair.step_box.itemText(0) == "1 µA"          # 1.0.36：小於 1 mA 用 µA
+    assert pair.step_box.itemText(3) == "1 mA"
     assert pair.fine_size() is None                                    # 預設 = 最小步進
     # 微調：+ 只動一台一個最小步進
     st = win.station

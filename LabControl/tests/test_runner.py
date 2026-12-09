@@ -35,7 +35,7 @@ def test_auto_run_export_and_park(station, tmp_path):
     np.testing.assert_allclose(raw.column("S21"), ds.column("S21"))
     paths = exp.export(ds, out)
     assert paths[0].name == "0929 test.h5"
-    assert exp.export(ds, out)[0].name == "0929 test_1.h5"                  # 同名自動遞增
+    assert exp.export(ds, out)[0].name == "0929 test_2.h5"                  # 同名自動遞增（1.0.36：跳過 _1）
 
 
 def test_pause_rollback_resume(station, tmp_path):
@@ -154,3 +154,15 @@ def test_stop_parks_and_lease_blocks_others(station, tmp_path):
     assert r.state == State.ABORTED
     assert station.source("pair").get_level() == pytest.approx(0.1586)
     station.source("DC3").set_level(0.15861)      # 量測結束後 lease 釋放
+
+
+def test_snapshot_records_vna_offsets_in_file(station, tmp_path):
+    """模擬儀器：port_delays / trace_offsets 跟其他設定一起寫進資料檔（不連任何實機）。"""
+    exp = Experiment(station, experiment_cfg())
+    out = exp.plan_output(root=tmp_path)
+    ds = exp.create_runner(out).run()
+    params = ds.metadata["snapshot"]["VNA1"]["parameters"]
+    assert params["port_delays"]["value"] == "P1=0 s; P2=0 s"
+    assert "phase 0 deg" in params["trace_offsets"]["value"]
+    raw = open_dataset(out.raw_path)
+    assert raw.metadata["snapshot"]["VNA1"]["parameters"]["port_delays"]["value"] == "P1=0 s; P2=0 s"

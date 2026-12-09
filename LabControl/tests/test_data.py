@@ -41,9 +41,11 @@ def test_naming(tmp_path):
     assert stale_date_in_filename("0901 RSMEP_13.hdf5", now) == ("0901", "0929", "0929 RSMEP_13.hdf5")
     assert stale_date_in_filename("0929 x.hdf5", now) is None
     (tmp_path / "a.hdf5").touch()
-    assert unique_filename(tmp_path, "a.hdf5", "underscore") == "a_1.hdf5"
-    (tmp_path / "a_1.hdf5").touch()
-    assert unique_filename(tmp_path, "a_1.hdf5", "自動遞增 (底線)") == "a_2.hdf5"
+    assert unique_filename(tmp_path, "a.hdf5", "underscore") == "a_2.hdf5"          # 1.0.36：跳過 _1
+    (tmp_path / "a_2.hdf5").touch()
+    assert unique_filename(tmp_path, "a_2.hdf5", "自動遞增 (底線)") == "a_3.hdf5"
+    assert unique_filename(tmp_path, "a.hdf5", "paren") == "a (3).hdf5"
+    (tmp_path / "a_2.hdf5").unlink()
     assert unique_filename(tmp_path, "a.hdf5", "paren") == "a (2).hdf5"
     assert unique_filename(tmp_path, "a.hdf5", "overwrite") == "a.hdf5"
 

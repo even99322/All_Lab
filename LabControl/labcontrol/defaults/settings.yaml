@@ -7,7 +7,10 @@
 settings_version: 1
 
 app:
-  theme: dark                  # 外觀：light（淺色）| dark（深色）| system（跟隨 Windows 設定）；工具列 🌙 / ☀ 可切換
+  style: classic               # 1.0.36：介面風格 classic（經典）| solara（Solara｜日影）；只能在「設定 → 外觀」換
+  theme: dark                  # 經典風格：light（淺色）| dark（深色）| system（跟隨 Windows 設定）
+  solara: solar                # Solara 風格：daylight（淺色）| moonlight（深色）| solar（時刻變換，跟著時間）
+                               # 工具列按鈕在目前風格的三種之間輪流：深色 → 跟隨系統 / 時刻變換 → 淺色 → 深色…
   simulate: false              # true：開啟時使用模擬儀器（沒接硬體也能操作）
   sim_time_scale: 0.02         # 模擬模式下斜坡等待時間倍率（0.02 = 快 50 倍）
   instruments_file: instruments.yaml   # 儀器清單檔名（相對於 LAB 資料夾）
@@ -46,6 +49,8 @@ run_defaults:
   loop_interval: 0.01 s
   manual_loop: true            # 1.0.10：手動步進時每一點自動循環量測，直到按「記錄並下一點」
   stall_warn_s: 120            # 量測超過這麼久沒有任何進度 → 存程式狀態到 LAB/logs/stall_*.txt（0 = 關閉）
+  triggers:                    # 1.0.36：條件觸發（自動掃描中符合條件 → 手動步進 / 單點多掃 / 暫停 / 停止）
+    enabled: false             #   寫法見 labcontrol/measure/conditions.py；方案「執行」分頁的設定優先
 
 fieldcal:                      # 1.0.31：電磁鐵磁場校正（YIG 共振反推）
   unit: mT                     # 「磁場」參數的顯示單位（mT 或 Oe）
@@ -155,11 +160,16 @@ estimate:                      # 預估時間用（每點量測時間 = 點數 /
   shfqc: {overhead: 1.1, fixed_s: 0.05}
   default_s: 0.1
 
+# ---- 量測 ------------------------------------------------------------------------
+measure:
+  verify_instrument_settings: true   # 1.0.36：每次量之前回讀 VNA 設定，被改過（例如 go to local）就改回流程圖的設定
+
 # ---- 即時數據（電源群組、VNA）--------------------------------------------------------
 live:
   poll_s: 1.0                  # 每幾秒讀一次電源目前值
   memory_ramp_mA_s: 0.05       # M1/M2/M3 回到記憶值的速率
   max_ramp_mA_s: 10            # 0.0.30：全域最大調整速率（所有即時數據的電流斜坡都不超過；面板上可以改）
+  power_rate_mA_s: 10          # 1.0.36：⏻ 關閉（記住後降到 0）/ 開啟（升回去）的速率；卡片上的速率欄可以改
   dial_range_mA: 200           # 0.0.30：目標旋鈕的範圍 ±200 mA（儀器上下限更小時用儀器的）
   dial_apply_ms: 700           # 0.0.30：旋鈕停手多久後開始斜坡
   port_scan_on_connect: true   # 1.0.10：VNA 一連線就用目前設定掃全部 S 參數，即時數據只顯示有接線的 port 組合

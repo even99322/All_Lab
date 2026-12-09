@@ -71,6 +71,8 @@ class Dataset:
         self.channels = channels
         self.metadata: Dict[str, Any] = dict(metadata or {})
         self.records: List[PointRecord] = []
+        #: QC 進階：多組合匯出（measure.combinations.CombinationPlan）；None = 一般匯出
+        self.qc_combinations: Any = None
 
     # ---- 結構 -------------------------------------------------------------
     @property

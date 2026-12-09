@@ -89,9 +89,11 @@ class TagPickerDialog(QtWidgets.QDialog):
     """勾選標籤；右邊顯示被選的標籤在論文庫裡的論文（可以點擊開啟）。
 
     有指定論文庫專案時，最上面列出「這個專案的標籤」；按確定後，選了但專案還沒有的標籤會加到專案的數據標籤。
+    1.0.36：最上面多一區「讀檔程式的標籤（這台電腦）」——依讀檔程式的分類列出，Project / Level 單選；只讀。
     """
 
     PROJECT_CAT = "📁 專案"
+    VIEWER_CAT = "📘 讀檔程式的標籤（這台電腦）"
 
     def __init__(self, selected: List[str], parent=None, project: Optional[Dict[str, Any]] = None) -> None:
         super().__init__(parent)
@@ -100,8 +102,11 @@ class TagPickerDialog(QtWidgets.QDialog):
         self.project_tags: List[str] = list((p or {}).get("tags") or [])
         self.setWindowTitle("標籤與論文" + (f"（專案：{self.project.get('name') or self.project['id']}）"
                                           if self.project else ""))
-        self.resize(820, 520)
+        self.resize(940, 600)
         self.selected = list(dict.fromkeys(selected))
+        from ...integrations import llv_tags
+
+        self.viewer = llv_tags.load()
         h = QtWidgets.QHBoxLayout(self)
         left = QtWidgets.QVBoxLayout()
         self.filter = QtWidgets.QLineEdit()
@@ -110,7 +115,7 @@ class TagPickerDialog(QtWidgets.QDialog):
         left.addWidget(self.filter)
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderLabels(["標籤", "論文", "數據"])
-        self.tree.setColumnWidth(0, 200)
+        self.tree.setColumnWidth(0, 280)          # 1.0.36：「讀檔程式的標籤（這台電腦）」放得下
         self.tree.itemChanged.connect(self._changed)
         self.tree.currentItemChanged.connect(lambda cur, _p: self._show_papers(cur))
         left.addWidget(self.tree, 1)
@@ -131,11 +136,19 @@ class TagPickerDialog(QtWidgets.QDialog):
         self.chosen = QtWidgets.QLabel("")
         self.chosen.setWordWrap(True)
         right.addWidget(self.chosen)
+        self.viewer_src = QtWidgets.QLabel(
+            f"讀檔程式的標籤來源：{self.viewer.path}（只讀，不會改它）" if self.viewer.ok else self.viewer.error)
+        self.viewer_src.setObjectName("viewerTagSource")
+        self.viewer_src.setWordWrap(True)
+        self.viewer_src.setStyleSheet("color:palette(placeholder-text); font-size:11px;")
+        right.addWidget(self.viewer_src)
         self.papers = QtWidgets.QTextBrowser()
         self.papers.setOpenExternalLinks(True)
         right.addWidget(self.papers, 1)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                         QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText("確定")
+        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText("取消")
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         self.add_to_project = QtWidgets.QCheckBox("把選的標籤記到這個專案")
@@ -184,8 +197,9 @@ class TagPickerDialog(QtWidgets.QDialog):
                 hint = QtWidgets.QTreeWidgetItem(cats[self.PROJECT_CAT], ["（這個專案還沒有標籤：勾選下面的標籤或建立新標籤）"])
                 hint.setFlags(Qt.ItemFlag.ItemIsEnabled)
             rows += [dict(by_name.get(n, {"name": n}), category=self.PROJECT_CAT) for n in self.project_tags]
+        self._fill_viewer()                       # 1.0.36：論文庫專案（有選的話）之後、平台共用標籤之前
         rows += tags
-        names = set(by_name) | set(self.project_tags)
+        names = set(by_name) | set(self.project_tags) | set(self.viewer.all())
         rows += [{"name": n, "category": "（這次方案）"} for n in self.selected if n not in names]
         for t in rows:
             c = t.get("category") or "（未分類）"
@@ -201,17 +215,53 @@ class TagPickerDialog(QtWidgets.QDialog):
                 it.setForeground(0, QtGui.QBrush(QtGui.QColor(t["color"])))
         self.tree.blockSignals(False)
 
+    def _fill_viewer(self) -> None:
+        """讀檔程式的標籤：分類 → 標籤（三層）。讀不到時一列灰色說明。"""
+        from ...integrations import llv_tags
+
+        top = QtWidgets.QTreeWidgetItem(self.tree, [self.VIEWER_CAT if self.viewer.ok else "📘 讀檔程式的標籤"])
+        top.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        top.setData(0, Qt.ItemDataRole.UserRole + 1, "viewer")
+        if not self.viewer.ok:
+            hint = QtWidgets.QTreeWidgetItem(top, [f"（{self.viewer.error}）"])
+            hint.setFlags(Qt.ItemFlag.NoItemFlags)
+            top.setForeground(0, QtGui.QBrush(theme_color("disabled")))
+            top.setExpanded(True)
+            return
+        top.setExpanded(True)
+        for cat in llv_tags.CATEGORIES:
+            names = self.viewer.by_category.get(cat) or []
+            if not names:
+                continue
+            single = cat in llv_tags.SINGLE
+            ci = QtWidgets.QTreeWidgetItem(top, [f"{cat}（單選）" if single else cat])
+            ci.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            # 這次方案用到的分類、或短的分類先展開；Other 這類很長的收起來
+            ci.setExpanded(single or len(names) <= 4 or any(n in self.selected for n in names))
+            for n in names:
+                it = QtWidgets.QTreeWidgetItem(ci, [n, "", ""])
+                it.setData(0, Qt.ItemDataRole.UserRole, {"name": n, "llv_cat": cat})
+                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                it.setCheckState(0, Qt.CheckState.Checked if n in self.selected else Qt.CheckState.Unchecked)
+
     def _filter(self, text: str) -> None:
         text = text.strip().lower()
-        for i in range(self.tree.topLevelItemCount()):
-            cat = self.tree.topLevelItem(i)
+
+        def walk(item: QtWidgets.QTreeWidgetItem) -> bool:
+            if item.childCount() == 0:
+                vis = not text or text in item.text(0).lower()
+                item.setHidden(not vis)
+                return vis
             any_vis = False
-            for j in range(cat.childCount()):
-                ch = cat.child(j)
-                vis = not text or text in ch.text(0).lower()
-                ch.setHidden(not vis)
-                any_vis |= vis
-            cat.setHidden(not any_vis)
+            for j in range(item.childCount()):
+                any_vis |= walk(item.child(j))
+            item.setHidden(not any_vis and bool(text))
+            if text and any_vis:
+                item.setExpanded(True)
+            return any_vis
+
+        for i in range(self.tree.topLevelItemCount()):
+            walk(self.tree.topLevelItem(i))
 
     def _changed(self, it: QtWidgets.QTreeWidgetItem, _col: int) -> None:
         t = it.data(0, Qt.ItemDataRole.UserRole)
@@ -220,6 +270,7 @@ class TagPickerDialog(QtWidgets.QDialog):
         if it.checkState(0) == Qt.CheckState.Checked:
             if t["name"] not in self.selected:
                 self.selected.append(t["name"])
+            self._single_select(t["name"])
         else:
             self.selected = [x for x in self.selected if x != t["name"]]
         # 同一個標籤可能同時出現在「專案」與原本的分類：一起打勾
@@ -230,6 +281,24 @@ class TagPickerDialog(QtWidgets.QDialog):
                 other.setCheckState(0, state)
         self.tree.blockSignals(False)
         self._update_chosen()
+
+    def _single_select(self, name: str) -> None:
+        """讀檔程式的 Project / Level 一筆數據只能一個：勾了新的，同分類的其他標籤取消。"""
+        from ...integrations import llv_tags
+
+        cat = self.viewer.category_of(name)
+        if cat not in llv_tags.SINGLE:
+            return
+        others = [n for n in self.viewer.by_category.get(cat, []) if n != name and n in self.selected]
+        if not others:
+            return
+        self.selected = [x for x in self.selected if x not in others]
+        self.tree.blockSignals(True)
+        for n in others:
+            for item in self.tree.findItems(n, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0):
+                if item.data(0, Qt.ItemDataRole.UserRole):
+                    item.setCheckState(0, Qt.CheckState.Unchecked)
+        self.tree.blockSignals(False)
 
     def _update_chosen(self) -> None:
         self.chosen.setText("已選：" + ("、".join(self.selected) if self.selected else "（無）"))
@@ -467,68 +536,150 @@ class PlatformController(QtCore.QObject):
             self.apply_file(Path(path))
 
     @staticmethod
-    def accepts(md: QtCore.QMimeData) -> bool:
+    def reject_reason(md: QtCore.QMimeData) -> Optional[str]:
+        """拖進來的東西能不能放：None = 可以；否則是不能放的原因（寫進 LAB/logs/drop.log）。"""
         try:
+            from qelcomm import dnd
             from qelcomm import qt as qelqt
         except ImportError:
-            return bool(md.hasUrls())
-        if not qelqt.accepts(md):
-            return False
+            return None if md.hasUrls() else "沒有檔案路徑"
+        if md is None or not qelqt.accepts(md):
+            if md is not None and md.hasFormat("application/x-lablogviewer-measurement-drag"):
+                return "沒有檔案路徑（讀檔程式找不到這個檔案）"
+            return "沒有檔案路徑"
+        refs: List[str] = []
         if md.hasUrls():
             for u in md.urls():
-                s = u.toString()
-                if u.isLocalFile() and not u.toLocalFile().lower().endswith(DATA_EXT):
-                    return False
-                if not u.isLocalFile() and "/api/" not in s:
-                    return False
-        return True
+                if u.isLocalFile():
+                    refs.append(u.toLocalFile())
+                elif "/api/" not in u.toString():
+                    return "不是平台數據的網址"
+        else:
+            items = dnd.parse_payload(bytes(md.data(dnd.MIME))) if md.hasFormat(dnd.MIME) else []
+            if md.hasFormat(dnd.MIME_WEB) or any(i.get("catalog_id") or i.get("url") for i in items):
+                return None                                   # 平台數據：放下後從 Hub 下載
+            refs = [str(i["path"]) for i in items if i.get("path")]
+            if not refs and md.hasText():
+                refs = [t.strip() for t in md.text().splitlines() if t.strip()][:1]
+            if not refs:
+                if md.hasFormat("application/x-lablogviewer-measurement-drag"):
+                    return "沒有檔案路徑（讀檔程式找不到這個檔案）"
+                return "沒有檔案路徑"
+        for r in refs:
+            if not r.lower().endswith(DATA_EXT):
+                return f"副檔名不支援：{Path(r).name}（只收 {' / '.join(DATA_EXT)}）"
+        return None
 
-    def drop(self, md: QtCore.QMimeData) -> None:
-        from qelcomm import qt as qelqt
+    @classmethod
+    def accepts(cls, md: QtCore.QMimeData) -> bool:
+        return cls.reject_reason(md) is None
 
+    def drop(self, md: QtCore.QMimeData, window: str = "主視窗") -> None:
+        """放下：在這裡就把路徑、標籤取出來（跨程式拖放的資料只在放下那一刻有效），再到背景讀檔。"""
+        from qelcomm import dnd
+
+        from . import drop_log
+
+        snap = drop_log.snapshot(md)
+        urls = [u.toString() for u in md.urls()] if md.hasUrls() else []
+        data = None
+        for f in (dnd.MIME, dnd.MIME_WEB):
+            if md.hasFormat(f):
+                data = bytes(md.data(f))
+                break
+        if not urls and data is None and md.hasText():
+            urls = [t for t in md.text().splitlines() if t.strip()]
+        items = dnd.parse_payload(data) if data else []
+        tags = [str(t) for t in (items[0].get("tags") or [])] if items and isinstance(items[0].get("tags"), list) else None
+        self._drop = (window, snap)
         self.message.emit("讀取拖進來的數據檔…")
-        run_bg(lambda: qelqt.files_from(md, plat.current_session()),
-               lambda files: self.apply_file(files[0]) if files else self.message.emit("❌ 沒有可用的數據檔"),
-               lambda m: QtWidgets.QMessageBox.warning(self.w, "套用設定", m))
 
-    def apply_file(self, path: Path) -> None:
+        def ok(files):
+            if not files:
+                drop_log.write("drop", window, "失敗：找不到可用的數據檔（檔案不存在或沒辦法下載）", snap=snap)
+                self.message.emit("❌ 沒有可用的數據檔")
+                QtWidgets.QMessageBox.warning(self.w, "套用設定", "找不到可用的數據檔：檔案不存在，或沒辦法從平台下載。")
+                return
+            self.apply_file(files[0], tags=tags)
+
+        def fail(m):
+            drop_log.write("drop", window, f"失敗：{m}", snap=snap)
+            QtWidgets.QMessageBox.warning(self.w, "套用設定", m)
+
+        run_bg(lambda: dnd.resolve(urls, data, plat.current_session()), ok, fail)
+
+    def _drop_result(self, result: str, tags: Optional[List[str]] = None) -> None:
+        """拖放的結果寫進 LAB/logs/drop.log（「選檔…」打開的不記）。"""
+        if getattr(self, "_drop", None) is None:
+            return
+        from . import drop_log
+
+        window, snap = self._drop
+        self._drop = None
+        drop_log.write("drop", window, result, snap=snap, extra=f"tags={len(tags)}" if tags else "")
+
+    def _fill_tags(self, tags: List[str]) -> None:
+        """1.0.36：拖來的標籤「取代」這次量測的標籤（沒有標籤就不動）。"""
+        tags = [t for t in dict.fromkeys(str(t).strip() for t in tags) if t]
+        if not tags:
+            return
+
+        def fn(s):
+            s.output = dict(s.output or {}, tags=tags)
+        self.w.doc.mutate(fn)
+        self.w.files.load()
+
+    def apply_file(self, path: Path, tags: Optional[List[str]] = None) -> None:
+        """套用數據檔的設定。tags：讀檔程式拖來的標籤（None = 沒帶，改從檔案讀）。"""
         from ...integrations.file_settings import apply_to_scheme, read_file_settings, scheme_from_file
 
+        name = Path(path).name
         try:
             fs = read_file_settings(path)
         except Exception as e:  # noqa: BLE001
-            QtWidgets.QMessageBox.warning(self.w, "套用設定", f"讀不出 {Path(path).name} 的設定：{e}")
+            reason = _open_error(e)
+            self._drop_result(f"失敗：{reason}")
+            QtWidgets.QMessageBox.warning(self.w, "套用設定", f"讀不出 {name} 的設定：{reason}")
             return
+        use_tags = list(tags) if tags else list(fs.tags)
+        tag_text = f"\n\n標籤會換成：{', '.join(use_tags)}" if use_tags else ""
         if fs.scheme:
             sch = scheme_from_file(fs)
             q = QtWidgets.QMessageBox.question(
-                self.w, "套用設定", f"{Path(path).name}\n\n這個檔裡有完整的{fs.summary()}。\n開成目前的方案？")
+                self.w, "套用設定", f"{name}\n\n這個檔裡有完整的{fs.summary()}。\n開成目前的方案？{tag_text}")
             if q == QtWidgets.QMessageBox.StandardButton.Yes:
                 self.w._load_scheme(sch, None)
-                self.message.emit(f"✔ 已套用 {Path(path).name} 的量測方案")
+                self._fill_tags(use_tags)
+                self._drop_result(f"開成方案「{fs.scheme.get('name', '')}」", use_tags)
+                self.message.emit(f"✔ 已套用 {name} 的量測方案" + (f"；標籤：{', '.join(use_tags)}" if use_tags else ""))
+            else:
+                self._drop_result("使用者取消")
             return
         if fs.source != "labber":
-            QtWidgets.QMessageBox.information(self.w, "套用設定", f"{Path(path).name} 不是 Lab Control 或 Labber 量測檔")
+            self._drop_result("失敗：不是 Lab Control 或 Labber 量測檔")
+            QtWidgets.QMessageBox.information(self.w, "套用設定", f"{name} 不是 Lab Control 或 Labber 量測檔")
             return
         preview = self.w.doc.scheme.copy()
         changes = apply_to_scheme(preview, fs)
-        tags_note = f"\n\n檔案標籤：{', '.join(fs.tags)}（一併加到這次的標籤）" if fs.tags else ""
-        if not changes and not fs.tags:
+        if not changes and not use_tags:
+            self._drop_result("失敗：Labber 檔，目前方案裡沒有對得上的方塊")
             QtWidgets.QMessageBox.information(self.w, "套用設定", f"{fs.summary()}\n\n目前方案裡沒有對得上的方塊"
                                               "（VNA 量測方塊、軸名稱相同的掃描）。")
             return
         q = QtWidgets.QMessageBox.question(self.w, "套用設定", f"{fs.summary()}\n\n會修改：\n・" +
-                                           ("\n・".join(changes) or "（無）") + tags_note)
+                                           ("\n・".join(changes) or "（無）") + tag_text)
         if q != QtWidgets.QMessageBox.StandardButton.Yes:
+            self._drop_result("使用者取消")
             return
 
         def fn(s):
             apply_to_scheme(s, fs)
-            if fs.tags:
-                cur = list((s.output or {}).get("tags") or [])
-                s.output = dict(s.output or {}, tags=list(dict.fromkeys(cur + fs.tags)))
+            if use_tags:
+                s.output = dict(s.output or {}, tags=use_tags)
         self.w.doc.mutate(fn)
-        self.message.emit(f"✔ 已套用 {Path(path).name} 的設定（{len(changes)} 項；可以復原）")
+        self.w.files.load()
+        self._drop_result(f"套用 Labber 設定 {len(changes)} 項", use_tags)
+        self.message.emit(f"✔ 已套用 {name} 的設定（{len(changes)} 項；可以復原）")
 
     # ---- 其他模塊 / 網頁送來的指令 -----------------------------------------------------
     def start_listener(self) -> None:
@@ -634,3 +785,24 @@ class PlatformController(QtCore.QObject):
         self.stop_listener()
         if self.uploader is not None:
             self.uploader.close()
+
+
+def _open_error(e: BaseException) -> str:
+    """打不開數據檔的原因（給人看的）。"""
+    text = str(e)
+    low = text.lower()
+    if isinstance(e, FileNotFoundError) or "no such file" in low or "not found" in low:
+        return "檔案不存在"
+    if "lock" in low or "resource temporarily" in low or "being used" in low or "busy" in low:
+        return "檔案正在被其他程式使用（例如 Labber 正在寫、或讀檔程式正在寫標籤）"
+    if "permission" in low or "access" in low:
+        return "沒有權限讀這個檔"
+    if "signature" in low or "not an hdf5" in low or "unable to synchronously open file" in low:
+        return f"不是 HDF5 / NetCDF 數據檔，或檔案損壞（{text}）"
+    return text
+
+
+def theme_color(name: str) -> QtGui.QColor:
+    from . import theme
+
+    return theme.qc(name)

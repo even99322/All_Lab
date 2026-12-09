@@ -232,6 +232,7 @@ class RemoteMixin:
         mon.runner_resolver = lambda _rid: proxy
         mon.start_requested.connect(self.start_measurement)
         mon.finished.connect(lambda _s: self._refresh(preview=False))
+        mon.triggers_edited.connect(self._triggers_edited)       # 1.0.36
         box = QtWidgets.QWidget()
         v = QtWidgets.QVBoxLayout(box)
         v.setContentsMargins(0, 0, 0, 0)
@@ -271,11 +272,14 @@ class RemoteMixin:
     def _remote_files(self, node: RemoteNode, p: Dict[str, Any]) -> None:
         """節點把量測檔上傳到 Hub 後：自己開始的量測 → 自動下載到本機資料夾（保留節點上的資料夾結構）。"""
         files = p.get("files") or []
-        if not files:
-            return
-        names = "、".join(f.get("rel", "") for f in files)
-        if p.get("run_id") not in self._my_remote_runs or not setting("remote.download_results", True):
-            self.statusBar().showMessage(f"📁 節點 {node.name} 已把量測檔存到 Hub：{names}", 15000)
+        mine = p.get("run_id") in self._my_remote_runs
+        pet = self._remote_pet_info(p) if mine else None          # 寵物經驗值：發起的電腦記 80%
+        if not files or not setting("remote.download_results", True) or not mine:
+            if pet:
+                self._notify_pet(pet)
+            if files:
+                names = "、".join(f.get("rel", "") for f in files)
+                self.statusBar().showMessage(f"📁 節點 {node.name} 已把量測檔存到 Hub：{names}", 15000)
             return
         from ....data.naming import data_root
 
@@ -291,11 +295,37 @@ class RemoteMixin:
             self.statusBar().showMessage(f"📥 已從 Hub 下載 {len(paths)} 個量測檔到 {root}", 20000)
             from .monitor_panel import open_in_lablogviewer
 
-            open_in_lablogviewer(self.station, [Path(p) for p in paths], split)   # 主執行緒（本機連線）
+            if pet:
+                pet["paths"] = [str(Path(x).resolve()) for x in paths]
+            open_in_lablogviewer(self.station, [Path(p) for p in paths], split, pet)   # 主執行緒（本機連線）
             if hasattr(self.monitor, "_log"):
                 self.monitor._log(f"📥 已下載：{'、'.join(paths)}")
 
-        run_bg(work, ok, lambda m: self.statusBar().showMessage(f"⚠ 下載量測檔失敗：{m}（可在 Hub 網頁下載）", 20000))
+        def fail(m):
+            self.statusBar().showMessage(f"⚠ 下載量測檔失敗：{m}（可在 Hub 網頁下載）", 20000)
+            if pet:
+                self._notify_pet(pet)
+
+        run_bg(work, ok, fail)
+
+    @staticmethod
+    def _remote_pet_info(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        from ....integrations.lablogviewer import SHARE_INITIATOR
+
+        pet = p.get("pet")
+        if not isinstance(pet, dict) or not pet.get("run_id"):
+            return None
+        return {"run_id": str(pet["run_id"]), "minutes": float(pet.get("minutes") or 0.0),
+                "fraction": float(pet.get("fraction") or 1.0), "share": SHARE_INITIATOR, "paths": []}
+
+    @staticmethod
+    def _notify_pet(info: Dict[str, Any]) -> None:
+        try:
+            from ....integrations.lablogviewer import notify_exp
+
+            notify_exp(info)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _stop_feed(self) -> None:
         if self._feed_stop is not None:

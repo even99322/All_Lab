@@ -121,6 +121,7 @@ def pyinstaller(extra, work: Path) -> None:
         (runtime_file(work), "."),                                           # 執行環境指紋（功能更新包要相同）
         (ROOT / "labcontrol" / "defaults", "labcontrol/defaults"),          # 第一次啟動複製到 LAB 資料夾
         (ROOT / "labcontrol" / "apps" / "web" / "templates", "labcontrol/apps/web/templates"),
+        (ROOT / "labcontrol" / "help", "labcontrol/help"),                  # 1.0.36：說明（設定 ▾ → 📖 說明）
         (ROOT / "labcontrol" / "data" / "writers" / "labber_export_script.py", "labcontrol/data/writers"),
         (ROOT / "assets", "assets"),
         (ROOT / "labhub" / "static", "labhub/static"),                      # 「在這台電腦執行 Hub」
