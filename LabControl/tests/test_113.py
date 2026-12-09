@@ -11,7 +11,7 @@ import pytest
 from tests.test_publish import zbytes
 
 
-def _fake_github(assets: dict, tag_assets: dict):
+def _fake_github(assets: dict, tag_assets: dict, bodies: dict = None):
     """假的 GitHub：/repos/o/r/releases 與檔案下載（下載先 302 轉到另一個網址，像真的 GitHub）。"""
     hits = []
 
@@ -24,6 +24,7 @@ def _fake_github(assets: dict, tag_assets: dict):
             base = f"http://127.0.0.1:{self.server.server_address[1]}"
             if self.path.startswith("/repos/o/r/releases"):
                 rel = [{"tag_name": tag, "name": tag.replace("-v", " "), "draft": False, "prerelease": False,
+                        "body": (bodies or {}).get(tag, ""),
                         "published_at": "2026-10-21T00:00:00Z", "html_url": f"{base}/r/{tag}",
                         "assets": [{"name": n, "size": len(assets[n]),
                                     "browser_download_url": f"{base}/download/{tag}/{n}"} for n in names]}

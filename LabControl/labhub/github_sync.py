@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .packages import PackageError, identify_binary
+from .packages import PackageError, binary_prefixes, identify_binary
 
 PREFIXES = ("labcontrol-v", "hub-v", "lablogviewer-v", "hfss-v", "netmeter-v")   # 1.0.17 模擬工具；1.0.30 流量監看；1.0.36 Hub 分開發佈
 CACHE_S = 60.0
@@ -30,6 +30,7 @@ AUTO_EVERY_S = 30 * 60.0
 RETRY_FAILED_S = 24 * 3600.0          # 1.0.32：自動模式下載 / 暫存失敗的檔，24 小時內不再自動重抓（避免每 30 分鐘重下載同一個大檔）
 _ZIP = re.compile(r"^(?P<name>LabControlHub|LabControlMonitor|LabControl|LabLogViewerPets|LabLogViewer|paperlib)"
                   r"[_-]v?(?P<ver>\d+(?:\.\d+){0,3})(?P<upd>[_-]update)?\.zip$", re.I)
+_REG_ZIP = re.compile(r"^(?P<name>[A-Za-z]+)[_-]v?(?P<ver>\d+(?:\.\d+){0,3})\.zip$", re.I)   # 1.0.50 登記的程式
 _ZIP_TARGET = {"labcontrolhub": "hub", "labcontrolmonitor": "monitor", "labcontrol": "labcontrol",
                "lablogviewerpets": "llvpets", "lablogviewer": "lablogviewer",
                "paperlib": "paperlib"}
@@ -50,6 +51,9 @@ def guess(name: str) -> Optional[Dict[str, Any]]:
         tid = _ZIP_TARGET.get(m.group("name").lower())
         if tid:
             return {"target": tid, "version": m.group("ver"), "file": name, "partial": bool(m.group("upd"))}
+    m = _REG_ZIP.match(name)
+    if m and m.group("name").lower() in binary_prefixes():
+        return {"target": binary_prefixes()[m.group("name").lower()], "version": m.group("ver"), "file": name}
     try:
         b = identify_binary(name)
     except PackageError:
@@ -118,7 +122,12 @@ class GithubSync:
         out = []
         raw = [r for r in self._releases_raw(force) if not r.get("draft") and not r.get("prerelease")]
         staged = {(it.get("file"), it.get("version")) for it in self.console.items() if not it.get("done")}
-        for prefix in PREFIXES:
+        extra = []
+        try:                                     # 1.0.50：「發佈程式」頁登記的 GitHub 標籤前綴
+            extra = self.console.hub.platform.github_prefixes()
+        except Exception:  # noqa: BLE001
+            pass
+        for prefix in tuple(PREFIXES) + tuple(p for p in extra if p not in PREFIXES):
             rels = [r for r in raw if str(r.get("tag_name", "")).startswith(prefix)]
             if not rels:
                 continue
@@ -132,7 +141,8 @@ class GithubSync:
                 files.append({"name": a["name"], "size": a.get("size", 0), "url": a.get("browser_download_url", ""),
                               "target": g["target"], "version": g["version"], "platform": g.get("platform"),
                               "online": bool(item.get("online")), "older": bool(item.get("older")),
-                              "current": item.get("current"), "staged": (a["name"], g["version"]) in staged})
+                              "current": item.get("current"), "staged": (a["name"], g["version"]) in staged,
+                              "body": str(rel.get("body") or "").strip()[:4000]})
             out.append({"tag": rel["tag_name"], "name": rel.get("name") or rel["tag_name"],
                         "date": rel.get("published_at"), "url": rel.get("html_url"), "files": files})
         return out
@@ -213,7 +223,8 @@ class GithubSync:
                 self._download(f["url"], dst, lambda got, i=i: self._set(job, i, got=got))
                 if f["size"] and dst.stat().st_size != f["size"]:
                     raise GithubError(f"下載不完整（{dst.stat().st_size:,} / {f['size']:,} bytes）")
-                it = self.console.stage_path(dst, f["name"], f"{job['by']}（GitHub）")
+                kw = {"notes": f["body"]} if f.get("body") else {}       # 1.0.50：Release 說明當更新說明
+                it = self.console.stage_path(dst, f["name"], f"{job['by']}（GitHub）", **kw)
                 staged.append(it)
                 self._set(job, i, status="已下載", item=it["id"], got=f["size"])
             except Exception as e:  # noqa: BLE001 - 一個檔失敗不影響其他的

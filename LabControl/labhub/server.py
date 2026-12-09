@@ -1352,6 +1352,7 @@ from . import gptexport  # noqa: E402,F401  （1.0.42 論文庫匯出給 GPT：/
 from . import netsites  # noqa: E402,F401  （1.0.43 網路用量：改名、封鎖、另一間實驗室、沒裝流量監看的提醒）
 from . import netreg  # noqa: E402,F401  （1.0.46 設備登記）
 from . import netanalysis  # noqa: E402,F401  （1.0.46 流量分析）
+from . import publish_routes  # noqa: E402,F401  （1.0.50 發佈程式：指定帳號上傳、程式登記）
 
 
 # ---------------------------------------------------------------------------

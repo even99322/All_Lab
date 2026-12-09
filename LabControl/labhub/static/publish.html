@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>發佈程式</title>
+<style>
+  :root { --bg:#f3f4f6; --card:#fff; --text:#1c1f24; --muted:#6b7280; --line:#e2e5e9; --soft:#eef0f3;
+          --accent:#1971c2; --accent-soft:#e7f1fb; --ok:#2b8a3e; --warn:#e67700; --err:#e03131; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0e1116; --card:#151a21; --text:#e9ecef; --muted:#8b939d; --line:#2a313b; --soft:#1c222b;
+            --accent:#4dabf7; --accent-soft:#16283a; --ok:#40c057; --warn:#ffa94d; --err:#ff6b6b; }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); }
+  body { font:14px/1.55 -apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:12px 16px 48px; }
+  h1 { font-size:20px; margin:4px 0 10px; }
+  h2 { font-size:16px; margin:0 0 8px; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .tabs { display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; margin-bottom:12px; }
+  .tab { flex:none; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:999px;
+         padding:5px 14px; font:inherit; font-weight:600; cursor:pointer; }
+  .tab.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
+  .btn { border:1px solid var(--line); background:var(--soft); color:var(--text); border-radius:8px; padding:5px 12px;
+         font:inherit; cursor:pointer; }
+  .btn.pri { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .btn.dan { color:var(--err); }
+  .btn:disabled { opacity:.5; cursor:default; }
+  input[type=text], textarea, select { font:inherit; padding:6px 9px; border:1px solid var(--line); border-radius:8px;
+         background:var(--card); color:var(--text); width:100%; }
+  textarea { min-height:84px; resize:vertical; }
+  label.f { display:block; margin:6px 0; } label.f > span { display:block; font-size:12px; color:var(--muted); margin-bottom:2px; }
+  .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:4px 14px; }
+  .drop { display:block; border:2px dashed var(--line); border-radius:12px; padding:26px 14px; text-align:center; cursor:pointer;
+          background:var(--card); }
+  .drop.on { border-color:var(--accent); background:var(--accent-soft); }
+  .pill { display:inline-block; padding:0 8px; border-radius:999px; font-size:12px; font-weight:700; background:var(--soft);
+          color:var(--muted); margin-right:4px; }
+  .pill.ok { background:#d3f9d8; color:#2b8a3e; } .pill.warn { background:#fff3bf; color:#8f5d00; }
+  .pill.acc { background:var(--accent-soft); color:var(--accent); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .sp { flex:1; }
+  .err { color:var(--err); } .ok { color:var(--ok); }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  code { background:var(--soft); border-radius:5px; padding:0 4px; font-size:12.5px; }
+  details summary { cursor:pointer; color:var(--accent); font-size:13px; }
+  .vers { margin:6px 0 0; padding:0; list-style:none; }
+  .vers li { padding:4px 0; border-top:1px dashed var(--line); }
+  .md h1 { font-size:20px; } .md h2 { font-size:17px; margin-top:18px; } .md h3 { font-size:14px; margin-top:12px; }
+  .md pre { background:var(--soft); border-radius:8px; padding:8px 10px; overflow-x:auto; font-size:12.5px; }
+  .md table { display:block; overflow-x:auto; margin:6px 0; } .md td, .md th { border:1px solid var(--line); }
+  .checks label { display:inline-flex; gap:4px; align-items:center; margin:2px 10px 2px 0; }
+  .hide { display:none; }
+</style>
+</head>
+<body>
+<!--QEL-NAV-->
+<main>
+  <h1>發佈程式</h1>
+  <div id="nope" class="card hide"></div>
+  <div class="tabs" id="tabs">
+    <button class="tab on" data-t="up">上傳發佈</button>
+    <button class="tab" data-t="progs">程式</button>
+    <button class="tab hide" data-t="pubs" id="tab-pubs">發佈者</button>
+    <button class="tab" data-t="spec">公開規範</button>
+  </div>
+
+  <section id="t-up">
+    <div class="card small muted" id="mine"></div>
+    <label class="drop" id="drop">
+      <input type="file" id="file" multiple hidden>
+      <b>把安裝檔或 zip 拖到這裡</b>，或點一下選擇檔案<br>
+      <span class="small muted">檔名：<code>&lt;檔名前綴&gt;_v&lt;版本&gt;_&lt;windows|macos&gt;….exe/.dmg</code>；zip 裡放 <code>qel-module.json</code>。看「公開規範」。</span>
+    </label>
+    <div id="upmsg" class="small" style="margin:8px 2px"></div>
+    <div id="items"></div>
+  </section>
+
+  <section id="t-progs" class="hide">
+    <div class="row" style="margin-bottom:8px"><span class="muted small" id="progsnote"></span><span class="sp"></span>
+      <button class="btn pri hide" id="addprog">＋ 新增程式</button></div>
+    <div id="progform" class="card hide"></div>
+    <div id="progs"></div>
+  </section>
+
+  <section id="t-pubs" class="hide">
+    <div class="card">
+      <h2>指定發佈者</h2>
+      <p class="small muted">發佈者用自己的論文庫帳號登入 Hub，就能在這一頁上傳指定程式的新版；看不到、也不能更新 Hub 與論文庫。</p>
+      <div class="grid2">
+        <label class="f"><span>帳號</span><input type="text" id="pubuser" list="userlist" placeholder="論文庫帳號"></label>
+        <label class="f"><span>&nbsp;</span><label><input type="checkbox" id="pubreg"> 可以新增程式（登記新程式）</label></label>
+      </div>
+      <datalist id="userlist"></datalist>
+      <div class="f"><span class="small muted">能發佈的程式</span>
+        <div class="checks" id="pubprogs"></div></div>
+      <div class="row" style="margin-top:8px"><button class="btn pri" id="pubsave">儲存</button><span id="pubmsg" class="small"></span></div>
+    </div>
+    <div id="pubs"></div>
+  </section>
+
+  <section id="t-spec" class="hide"><div class="card md" id="spec">讀取中…</div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round((n || 0) / 1024)) + " KB";
+const when = t => t ? new Date(t * 1000).toLocaleString("zh-TW", {hour12: false}) : "";
+let S = {me: {}, programs: [], items: []};
+let pubData = null;
+
+async function api(method, url, body, raw) {
+  const opt = {method, credentials: "same-origin", headers: {}};
+  if (raw !== undefined) { opt.body = raw; opt.headers["Content-Type"] = "application/octet-stream"; }
+  else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(url, opt);
+  let d = {};
+  try { d = await r.json(); } catch (e) {}
+  if (!r.ok || d.ok === false) throw new Error(d.error || ("HTTP " + r.status));
+  return d;
+}
+
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b));
+  for (const t of ["up", "progs", "pubs", "spec"]) $("t-" + t).classList.toggle("hide", t !== b.dataset.t);
+  if (b.dataset.t === "pubs") loadPubs();
+  if (b.dataset.t === "spec") loadSpec();
+});
+
+async function load() {
+  S = await api("GET", "/api/platform/publish");
+  const me = S.me;
+  if (!me.publisher) {
+    $("nope").classList.remove("hide");
+    $("nope").innerHTML = `<b>你還不是發佈者。</b> 請站長在這一頁的「發佈者」把你的帳號（<code>${esc(me.username)}</code>）加進去。
+      <br><span class="small muted">「公開規範」說明程式要怎麼打包、怎麼發佈。</span>`;
+    $("t-up").classList.add("hide");
+    document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.t === "spec"));
+    $("t-spec").classList.remove("hide"); loadSpec();
+    return;
+  }
+  $("tab-pubs").classList.toggle("hide", !me.owner);
+  $("addprog").classList.toggle("hide", !me.can_register);
+  const names = S.programs.map(p => p.name).join("、") || "（還沒有）";
+  $("mine").innerHTML = me.owner ? "站長：可以發佈所有程式（Hub、論文庫請到控制台）。"
+    : `你可以發佈：${esc(me.programs.includes("*") ? "全部程式" : names)}${me.can_register ? "；也可以新增程式" : ""}。`;
+  $("progsnote").textContent = me.owner ? "所有可發佈的程式" : "你能發佈的程式";
+  renderItems(); renderProgs();
+}
+
+// ---- 上傳 --------------------------------------------------------------------------------
+const drop = $("drop");
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("on"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("on"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("on"); upload([...e.dataTransfer.files]); });
+$("file").onchange = e => { upload([...e.target.files]); e.target.value = ""; };
+
+async function upload(files) {
+  for (const f of files) {
+    let ver = "";
+    for (;;) {
+      $("upmsg").innerHTML = `上傳 ${esc(f.name)}（${mb(f.size)}）…`;
+      try {
+        const q = new URLSearchParams({filename: f.name, size: String(f.size), version: ver});
+        await api("POST", "/api/platform/publish/stage?" + q, undefined, f);
+        $("upmsg").innerHTML = `<span class="ok">✔ ${esc(f.name)} 已放進暫存，確認下面的內容後按「發佈」。</span>`;
+      } catch (e) {
+        if (/需要版本號/.test(e.message) && !ver) {
+          ver = (prompt(e.message + "\n\n版本號：") || "").trim();
+          if (ver) continue;
+        }
+        $("upmsg").innerHTML = `<span class="err">✖ ${esc(f.name)}：${esc(e.message)}</span>`;
+      }
+      break;
+    }
+  }
+  await load();
+}
+
+function renderItems() {
+  const box = $("items");
+  if (!S.items.length) { box.innerHTML = ""; return; }
+  box.innerHTML = S.items.map(it => {
+    const plat = it.platform ? (it.platform === "windows" ? "Windows" : "macOS") : (it.partial ? "更新包" : "Python zip");
+    const warn = it.online ? `<span class="pill warn">線上已經有這個檔</span>` : it.older ? `<span class="pill warn">比線上（${esc(it.current)}）舊</span>` : "";
+    const done = it.done;
+    return `<div class="card" data-id="${esc(it.id)}">
+      <div class="row"><b>${esc(it.name)}</b><span class="pill acc">${esc(it.version)}</span><span class="pill">${esc(plat)}</span>${warn}
+        <span class="sp"></span><span class="small muted">線上：${esc(it.current || "（無）")}</span></div>
+      <div class="small muted">${esc(it.file)} · ${mb(it.size)} · ${esc(when(it.time))}</div>
+      ${done ? `<div class="ok" style="margin-top:6px">${esc(it.status)}</div>` : `
+      <label class="f"><span>更新說明（使用者更新時會看到）</span><textarea class="notes">${esc(it.notes || "")}</textarea></label>
+      <div class="row"><button class="btn pri pub">發佈</button><button class="btn dan del">刪除</button>
+        <span class="small msg"></span></div>`}
+      ${done ? `<div class="row" style="margin-top:6px"><button class="btn del">從清單移除</button></div>` : ""}
+    </div>`;
+  }).join("");
+  box.querySelectorAll(".card").forEach(c => {
+    const id = c.dataset.id;
+    const pub = c.querySelector(".pub"), del = c.querySelector(".del"), msg = c.querySelector(".msg");
+    if (pub) pub.onclick = async () => {
+      pub.disabled = true; msg.textContent = "發佈中…";
+      try { await api("POST", "/api/platform/publish/items/" + id, {notes: c.querySelector(".notes").value}); await load(); }
+      catch (e) { msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; pub.disabled = false; }
+    };
+    if (del) del.onclick = async () => { await api("DELETE", "/api/platform/publish/items/" + id); await load(); };
+  });
+}
+
+// ---- 程式 --------------------------------------------------------------------------------
+function renderProgs() {
+  const me = S.me;
+  $("progs").innerHTML = S.programs.map(p => {
+    const editable = p.registered && (me.owner || (me.can_register && p.can_publish));
+    const vers = p.versions.map(v => `<li><div class="row"><b>${esc(v.version)}</b>
+        <span class="small muted">${esc(when(v.time))}${v.by ? " · " + esc(v.by) : ""}</span>
+        ${v.files.map(f => `<span class="pill">${esc(f.platform ? (f.platform === "windows" ? "Windows" : "macOS" + (f.arch ? " " + f.arch : "")) : "zip")}</span>`).join("")}
+        <span class="sp"></span>${me.owner ? `<button class="btn dan small unrel" data-v="${esc(v.version)}">下架</button>` : ""}</div>
+        ${v.notes ? `<div class="small" style="white-space:pre-wrap">${esc(v.notes)}</div>` : ""}</li>`).join("");
+    return `<div class="card" data-id="${esc(p.id)}">
+      <div class="row"><b>${esc(p.name)}</b><code>${esc(p.id)}</code>${p.app ? `<span class="muted">${esc(p.app)}</span>` : ""}
+        ${p.builtin ? `<span class="pill">內建</span>` : `<span class="pill acc">登記</span>`}
+        ${p.hidden ? `<span class="pill">不顯示在下載頁</span>` : ""}
+        <span class="sp"></span><span class="pill ok">${esc(p.latest || "尚未發佈")}</span>
+        ${editable ? `<button class="btn edit">修改</button>` : ""}
+        ${me.owner && p.registered && !p.versions.length ? `<button class="btn dan rm">刪除登記</button>` : ""}</div>
+      ${p.description ? `<div class="small muted">${esc(p.description)}</div>` : ""}
+      ${p.prefixes.length ? `<div class="small">檔名前綴：${p.prefixes.map(x => `<code>${esc(x)}</code>`).join(" ")}
+        ${p.github ? ` · GitHub 標籤：<code>${esc(p.github)}&lt;版本&gt;</code>` : ""}${p.by ? ` · 登記：${esc(p.by)}` : ""}</div>` : ""}
+      ${p.versions.length ? `<details><summary>最近 ${p.versions.length} 版</summary><ul class="vers">${vers}</ul></details>` : ""}
+    </div>`;
+  }).join("") || `<div class="card muted">還沒有可以發佈的程式。</div>`;
+  $("progs").querySelectorAll(".card[data-id]").forEach(c => {
+    const p = S.programs.find(x => x.id === c.dataset.id);
+    const e = c.querySelector(".edit"); if (e) e.onclick = () => progForm(p);
+    const r = c.querySelector(".rm"); if (r) r.onclick = async () => {
+      if (!confirm(`刪除「${p.name}」的登記？`)) return;
+      try { await api("DELETE", "/api/platform/programs/" + p.id); await load(); } catch (x) { alert(x.message); }
+    };
+    c.querySelectorAll(".unrel").forEach(b => b.onclick = async () => {
+      if (!confirm(`下架 ${p.name} ${b.dataset.v}？\n下載頁與自動更新會回到上一個仍在線上的版本（檔案移到 modules_removed，不會刪除）。`)) return;
+      try { await api("DELETE", `/api/platform/modules/${p.id}/${b.dataset.v}`); await load(); } catch (x) { alert(x.message); }
+    });
+  });
+}
+$("addprog").onclick = () => progForm(null);
+
+function progForm(p) {
+  const box = $("progform");
+  box.classList.remove("hide");
+  const v = p || {id: "", name: "", app: "", description: "", note: "", prefixes: [], github: "", hidden: false};
+  box.innerHTML = `<h2>${p ? "修改「" + esc(p.name) + "」" : "新增程式"}</h2>
+    <div class="grid2">
+      <label class="f"><span>代號（小寫英數、_、-；登記後不能改）</span><input type="text" id="pf-id" value="${esc(v.id)}" ${p ? "disabled" : ""} placeholder="specfit"></label>
+      <label class="f"><span>名稱（下載頁與通知顯示）</span><input type="text" id="pf-name" value="${esc(v.name)}" placeholder="光譜擬合"></label>
+      <label class="f"><span>程式名稱</span><input type="text" id="pf-app" value="${esc(v.app)}" placeholder="SpecFit"></label>
+      <label class="f"><span>檔名前綴（安裝檔檔名開頭的英文字，多個用逗號分開）</span><input type="text" id="pf-pre" value="${esc(v.prefixes.join(", "))}" placeholder="SpecFit"></label>
+      <label class="f"><span>GitHub 標籤前綴（選填，例如 specfit-v）</span><input type="text" id="pf-gh" value="${esc(v.github)}"></label>
+      <label class="f"><span>&nbsp;</span><label><input type="checkbox" id="pf-show" ${v.hidden ? "" : "checked"}> 顯示在下載頁</label></label>
+    </div>
+    <label class="f"><span>說明（一句話：做什麼、給誰用）</span><input type="text" id="pf-desc" value="${esc(v.description)}"></label>
+    <label class="f"><span>安裝說明（下載頁上的提示）</span><input type="text" id="pf-note" value="${esc(v.note)}"></label>
+    <div class="row"><button class="btn pri" id="pf-save">${p ? "儲存" : "登記"}</button><button class="btn" id="pf-cancel">取消</button>
+      <span id="pf-msg" class="small"></span></div>`;
+  $("pf-cancel").onclick = () => box.classList.add("hide");
+  $("pf-save").onclick = async () => {
+    const body = {name: $("pf-name").value, app: $("pf-app").value, prefixes: $("pf-pre").value, github: $("pf-gh").value,
+                  description: $("pf-desc").value, note: $("pf-note").value, hidden: !$("pf-show").checked};
+    try {
+      if (p) await api("PUT", "/api/platform/programs/" + p.id, body);
+      else await api("POST", "/api/platform/programs", Object.assign({id: $("pf-id").value.trim()}, body));
+      box.classList.add("hide"); await load();
+    } catch (e) { $("pf-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  };
+  box.scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+// ---- 發佈者（站長） -------------------------------------------------------------------------
+async function loadPubs() {
+  pubData = await api("GET", "/api/platform/publishers");
+  $("userlist").innerHTML = pubData.users.filter(u => !u.owner).map(u =>
+    `<option value="${esc(u.username)}">${esc(u.display_name)}</option>`).join("");
+  drawChecks([]);
+  const names = Object.fromEntries(pubData.programs.map(p => [p.id, p.name]));
+  const disp = Object.fromEntries(pubData.users.map(u => [u.username, u.display_name]));
+  $("pubs").innerHTML = pubData.publishers.length ? `<div class="card"><table><tr><th>發佈者</th><th>能發佈</th><th>新增程式</th><th>設定者</th><th></th></tr>
+    ${pubData.publishers.map(p => `<tr data-u="${esc(p.username)}"><td><b>${esc(p.username)}</b> <span class="muted">${esc(disp[p.username] || "")}</span></td>
+      <td>${p.programs.includes("*") ? `<span class="pill acc">全部程式</span>` : (p.programs.map(m => `<span class="pill">${esc(names[m] || m)}</span>`).join("") || `<span class="muted">（無）</span>`)}</td>
+      <td>${p.can_register ? "可以" : "—"}</td><td class="small muted">${esc(p.by || "")}<br>${esc(when(p.time))}</td>
+      <td><button class="btn ed">修改</button> <button class="btn dan rm">移除</button></td></tr>`).join("")}</table></div>`
+    : `<div class="card muted">還沒有發佈者。</div>`;
+  $("pubs").querySelectorAll("tr[data-u]").forEach(tr => {
+    const p = pubData.publishers.find(x => x.username === tr.dataset.u);
+    tr.querySelector(".ed").onclick = () => { $("pubuser").value = p.username; $("pubreg").checked = p.can_register; drawChecks(p.programs);
+      window.scrollTo({top: 0, behavior: "smooth"}); };
+    tr.querySelector(".rm").onclick = async () => {
+      if (!confirm(`取消 ${p.username} 的發佈權限？`)) return;
+      await api("DELETE", "/api/platform/publishers/" + encodeURIComponent(p.username)); loadPubs();
+    };
+  });
+}
+function drawChecks(sel) {
+  const all = sel.includes("*");
+  $("pubprogs").innerHTML = `<label><input type="checkbox" value="*" ${all ? "checked" : ""}> <b>全部程式</b>（含之後新增的）</label>` +
+    pubData.programs.map(p => `<label><input type="checkbox" value="${esc(p.id)}" ${all || sel.includes(p.id) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(p.name)}</label>`).join("");
+  const star = $("pubprogs").querySelector('input[value="*"]');
+  star.onchange = () => $("pubprogs").querySelectorAll('input:not([value="*"])').forEach(x => { x.disabled = star.checked; if (star.checked) x.checked = true; });
+}
+$("pubsave").onclick = async () => {
+  const u = $("pubuser").value.trim();
+  if (!u) { $("pubmsg").innerHTML = `<span class="err">請填帳號</span>`; return; }
+  const star = $("pubprogs").querySelector('input[value="*"]').checked;
+  const progs = star ? "*" : [...$("pubprogs").querySelectorAll('input:checked')].map(x => x.value).filter(x => x !== "*");
+  try {
+    await api("PUT", "/api/platform/publishers/" + encodeURIComponent(u), {programs: progs, can_register: $("pubreg").checked});
+    $("pubmsg").innerHTML = `<span class="ok">✔ 已儲存 ${esc(u)}</span>`; $("pubuser").value = ""; $("pubreg").checked = false;
+    loadPubs();
+  } catch (e) { $("pubmsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+
+// ---- 公開規範（docs/PUBLISHING.md，簡單的 Markdown 轉 HTML） -----------------------------------
+let specLoaded = false;
+async function loadSpec() {
+  if (specLoaded) return;
+  const r = await fetch("/publish/spec.md", {credentials: "same-origin"});
+  $("spec").innerHTML = r.ok ? md(await r.text()) : "讀不到規範";
+  specLoaded = r.ok;
+}
+function inline(s) {
+  return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => /^(https?:|\/)/.test(u) ? `<a href="${u}">${t}</a>` : t);
+}
+function md(text) {
+  const L = text.replace(/\r/g, "").split("\n"), out = [];
+  for (let i = 0; i < L.length; i++) {
+    const l = L[i];
+    if (/^```/.test(l)) { const b = []; while (++i < L.length && !/^```/.test(L[i])) b.push(L[i]); out.push(`<pre>${esc(b.join("\n"))}</pre>`); continue; }
+    let m = l.match(/^(#{1,4})\s+(.*)$/);
+    if (m) { out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); continue; }
+    if (/^\|/.test(l)) {
+      const rows = []; while (i < L.length && /^\|/.test(L[i])) rows.push(L[i++]); i--;
+      const cells = r => r.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      const body = rows.filter((r, k) => k !== 1 || !/^\|[\s:|-]+\|?$/.test(r));
+      out.push("<table>" + body.map((r, k) => "<tr>" + cells(r).map(c => k ? `<td>${inline(c)}</td>` : `<th>${inline(c)}</th>`).join("") + "</tr>").join("") + "</table>");
+      continue;
+    }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+      const ord = /^\s*\d+\./.test(l), items = [];
+      while (i < L.length && /^\s*([-*]|\d+\.)\s+/.test(L[i])) items.push(L[i++].replace(/^\s*([-*]|\d+\.)\s+(\[ \]\s*)?/, "")); i--;
+      out.push(`<${ord ? "ol" : "ul"}>${items.map(x => `<li>${inline(x)}</li>`).join("")}</${ord ? "ol" : "ul"}>`);
+      continue;
+    }
+    if (l.trim()) out.push(`<p>${inline(l)}</p>`);
+  }
+  return out.join("\n");
+}
+
+load().catch(e => { $("nope").classList.remove("hide"); $("nope").innerHTML = `<span class="err">${esc(e.message)}</span>`; });
+</script>
+</body>
+</html>

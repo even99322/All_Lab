@@ -76,6 +76,11 @@ DEFAULT_MODULES: Dict[str, Dict[str, Any]] = {
 }
 #: 下載頁 /get 列出、不用登入就能下載的獨立程式
 APPS = ("labcontrol", "lablogviewer", "hfss", "netmeter")     # 1.0.18：模擬工具；1.0.30：流量監看
+#: 1.0.50：內建的可發佈程式（發佈者可以被指定）；不用登入就能下載的內建代號；不能拿來登記的代號
+BUILTIN_PROGRAMS = ("labcontrol", "lablogviewer", "hfss", "netmeter", "setup", "llvpets")
+PUBLIC_BUILTIN = ("labcontrol", "lablogviewer", "setup", "llvpets", "hfss", "netmeter")
+PROTECTED_IDS = ("hub", "paperlib", "papers", "monitor", "launcher", "catalog", "nodes", "console", "admin",
+                 "get", "api", "info", "watch", "feed", "mac", "publish")
 
 
 
@@ -271,6 +276,8 @@ class Platform:
             CREATE TABLE IF NOT EXISTS projects_cache (id TEXT PRIMARY KEY, info TEXT, seen REAL);
             CREATE TABLE IF NOT EXISTS view_files (path TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS audit (time REAL, user TEXT, action TEXT, detail TEXT);
+            CREATE TABLE IF NOT EXISTS publishers (username TEXT PRIMARY KEY, programs TEXT, can_register INTEGER,
+                by TEXT, time REAL);
             """)
             cols = {r[1] for r in con.execute("PRAGMA table_info(catalog)")}
             if "project" not in cols:                      # 0.0.16：數據屬於論文庫的哪個專案
@@ -292,6 +299,8 @@ class Platform:
                 self.service_user, self._service_password = str(d.get("user") or ""), str(d.get("password") or "")
             except (OSError, ValueError):
                 pass
+
+        self._sync_registry()
 
     @property
     def paperlib_public(self) -> str:
@@ -471,6 +480,220 @@ class Platform:
             cur.update(keep)
             con.execute("INSERT OR REPLACE INTO modules VALUES (?,?)", (mid, json.dumps(cur, ensure_ascii=False)))
         return self.modules()[mid]
+
+    # ---- 1.0.50 程式登記（資料，不用改 Hub）與發佈者 ------------------------------------------
+    def programs(self) -> Dict[str, Dict[str, Any]]:
+        """可以發佈的程式：內建的獨立程式＋登記的程式（不含 Hub、論文庫、網頁模塊）。"""
+        out = {}
+        for mid, m in self.modules().items():
+            if mid in PROTECTED_IDS or m.get("kind") == "web" or m.get("owner_only"):
+                continue
+            if m.get("program") or mid in BUILTIN_PROGRAMS:
+                out[mid] = m
+        return out
+
+    def _program_rows(self) -> Dict[str, Dict[str, Any]]:
+        with self._con() as con:
+            rows = {r["id"]: json.loads(r["info"]) for r in con.execute("SELECT id, info FROM modules")}
+        return {k: v for k, v in rows.items() if v.get("program")}
+
+    def _sync_registry(self) -> None:
+        from . import packages
+
+        prefixes, names = {}, {}
+        for mid, info in self._program_rows().items():
+            names[mid] = info.get("name") or mid
+            for pf in info.get("prefixes") or []:
+                prefixes[str(pf).lower()] = mid
+        packages.set_registry(prefixes, names)
+
+    def _check_program(self, mid: str, info: Dict[str, Any], new: bool) -> Dict[str, Any]:
+        from .packages import BINARY_PREFIX
+
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,39}", mid or ""):
+            raise PlatformError(400, "代號只能用小寫英文、數字、_、-（2–40 字，英數開頭）")
+        if new and (mid in DEFAULT_MODULES or mid in PROTECTED_IDS or mid in self.modules()):
+            raise PlatformError(409, f"代號「{mid}」已經被用了")
+        out: Dict[str, Any] = {}
+        for k, n in (("name", 40), ("app", 60), ("description", 300), ("note", 600)):
+            if k in info:
+                out[k] = str(info.get(k) or "").strip()[:n]
+        if new and not out.get("name"):
+            raise PlatformError(400, "請填名稱")
+        if "prefixes" in info:
+            raw = info.get("prefixes")
+            items = raw if isinstance(raw, list) else re.split(r"[\s,、，]+", str(raw or ""))
+            pfs = []
+            for pf in items:
+                pf = str(pf).strip()
+                if not pf:
+                    continue
+                if not re.fullmatch(r"[A-Za-z]{2,40}", pf):
+                    raise PlatformError(400, f"檔名前綴「{pf}」只能是英文字母（2–40 字）")
+                low = pf.lower()
+                if low in BINARY_PREFIX:
+                    raise PlatformError(409, f"檔名前綴「{pf}」是內建程式在用的")
+                for other, oinfo in self._program_rows().items():
+                    if other != mid and low in [str(x).lower() for x in oinfo.get("prefixes") or []]:
+                        raise PlatformError(409, f"檔名前綴「{pf}」已經登記給「{oinfo.get('name') or other}」")
+                if low not in [x.lower() for x in pfs]:
+                    pfs.append(pf)
+            if len(pfs) > 5:
+                raise PlatformError(400, "檔名前綴最多 5 個")
+            out["prefixes"] = pfs
+        if new and not out.get("prefixes"):
+            raise PlatformError(400, "請至少填一個檔名前綴（安裝檔檔名的開頭，例如 SpecFit）")
+        if "github" in info:
+            gh = str(info.get("github") or "").strip()
+            if gh:
+                from .github_sync import PREFIXES
+
+                if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,38}-v", gh):
+                    raise PlatformError(400, "GitHub 標籤前綴要是小寫英數，以 -v 結尾（例如 specfit-v）")
+                taken = set(PREFIXES) | {str(o.get("github")) for k, o in self._program_rows().items()
+                                         if k != mid and o.get("github")}
+                if gh in taken:
+                    raise PlatformError(409, f"GitHub 標籤前綴「{gh}」已經被用了")
+            out["github"] = gh
+        if "hidden" in info:
+            out["hidden"] = bool(info.get("hidden"))
+        if "order" in info:
+            try:
+                out["order"] = max(0, min(int(info["order"]), 89))
+            except (TypeError, ValueError):
+                raise PlatformError(400, "排序要是數字") from None
+        return out
+
+    def register_program(self, mid: str, info: Dict[str, Any], by: str) -> Dict[str, Any]:
+        mid = str(mid or "").strip()
+        clean = self._check_program(mid, info, new=True)
+        clean = dict({"kind": "app", "program": True, "order": 20, "hidden": False, "by": by, "created": time.time()},
+                     **clean)
+        with self._con() as con:
+            con.execute("INSERT INTO modules VALUES (?,?)", (mid, json.dumps(clean, ensure_ascii=False)))
+        self._sync_registry()
+        self.audit(by, "program", f"登記 {mid}（{clean.get('name')}）前綴 {','.join(clean['prefixes'])}")
+        return self.modules()[mid]
+
+    def update_program(self, mid: str, info: Dict[str, Any], by: str) -> Dict[str, Any]:
+        rows = self._program_rows()
+        if mid not in rows:
+            raise PlatformError(404, "沒有這個登記的程式（內建程式在控制台修改）")
+        clean = self._check_program(mid, info, new=False)
+        if "name" in clean and not clean["name"]:
+            raise PlatformError(400, "名稱不能空白")
+        if "prefixes" in clean and not clean["prefixes"]:
+            raise PlatformError(400, "至少要一個檔名前綴")
+        cur = dict(rows[mid], **clean)
+        with self._con() as con:
+            con.execute("INSERT OR REPLACE INTO modules VALUES (?,?)", (mid, json.dumps(cur, ensure_ascii=False)))
+        self._sync_registry()
+        self.audit(by, "program", f"修改 {mid} {sorted(clean)}")
+        return self.modules()[mid]
+
+    def delete_program(self, mid: str, by: str) -> None:
+        if mid not in self._program_rows():
+            raise PlatformError(404, "沒有這個登記的程式")
+        if self.module_versions(mid):
+            raise PlatformError(409, "這個程式還有線上的版本：先把各版本下架，才能刪除登記")
+        with self._con() as con:
+            con.execute("DELETE FROM modules WHERE id=?", (mid,))
+            con.execute("DELETE FROM perms WHERE module=?", (mid,))
+        self._sync_registry()
+        self.audit(by, "program", f"刪除登記 {mid}")
+
+    def apps(self) -> List[str]:
+        """下載頁 /get 與 /get/info 列出的程式：內建 APPS ＋ 登記且「顯示在下載頁」的程式。"""
+        extra = [mid for mid, m in self.modules().items()
+                 if m.get("program") and not m.get("hidden") and mid not in APPS]
+        return list(APPS) + extra
+
+    def public_ids(self) -> set:
+        """/get/<代號>/<版本>/<檔> 與 /get/watch 接受的代號（不用登入）。"""
+        return set(PUBLIC_BUILTIN) | set(self._program_rows())
+
+    def github_prefixes(self) -> List[str]:
+        return [str(v["github"]) for v in self._program_rows().values() if v.get("github")]
+
+    def github_target(self, prefix: str) -> Optional[str]:
+        return next((k for k, v in self._program_rows().items() if v.get("github") == prefix), None)
+
+    # 發佈者：站長指定的帳號，可以上傳 / 發佈指定的程式（不含 Hub、論文庫）
+    def publishers(self) -> List[Dict[str, Any]]:
+        with self._con() as con:
+            rows = con.execute("SELECT * FROM publishers ORDER BY username").fetchall()
+        return [{"username": r["username"], "programs": json.loads(r["programs"] or "[]"),
+                 "can_register": bool(r["can_register"]), "by": r["by"], "time": r["time"]} for r in rows]
+
+    def publisher(self, username: str) -> Optional[Dict[str, Any]]:
+        return next((p for p in self.publishers() if p["username"] == username), None) if username else None
+
+    def set_publisher(self, by: str, username: str, programs: Any, can_register: bool) -> Dict[str, Any]:
+        username = str(username or "").strip()
+        if not username or len(username) > 80:
+            raise PlatformError(400, "請填帳號")
+        if programs == "*" or programs == ["*"]:
+            progs: List[str] = ["*"]
+        else:
+            if not isinstance(programs, list):
+                raise PlatformError(400, "programs 要是程式代號的清單，或 \"*\"（全部程式）")
+            known = self.programs()
+            progs = []
+            for mid in programs:
+                mid = str(mid)
+                if mid not in known:
+                    raise PlatformError(400, f"沒有「{mid}」這個可以發佈的程式")
+                if mid not in progs:
+                    progs.append(mid)
+        with self._con() as con:
+            con.execute("INSERT OR REPLACE INTO publishers VALUES (?,?,?,?,?)",
+                        (username, json.dumps(progs), 1 if can_register else 0, by, time.time()))
+        self.audit(by, "publisher", f"{username} → {','.join(progs) or '（無）'}{'，可新增程式' if can_register else ''}")
+        return self.publisher(username) or {}
+
+    def remove_publisher(self, by: str, username: str) -> None:
+        with self._con() as con:
+            con.execute("DELETE FROM publishers WHERE username=?", (username,))
+        self.audit(by, "publisher", f"{username} 取消發佈者")
+
+    def is_publisher(self, user: Dict[str, Any]) -> bool:
+        return bool(user.get("owner")) or self.publisher(str(user.get("username") or "")) is not None
+
+    def can_register(self, user: Dict[str, Any]) -> bool:
+        if user.get("owner"):
+            return True
+        p = self.publisher(str(user.get("username") or ""))
+        return bool(p and p["can_register"])
+
+    def can_publish(self, user: Dict[str, Any], mid: str) -> bool:
+        """站長：全部（Hub、論文庫在控制台）；發佈者：指定的程式（"*" = 全部可發佈的程式）。"""
+        from .packages import OWNER_ONLY_TARGETS
+
+        if user.get("owner"):
+            return True
+        if mid in OWNER_ONLY_TARGETS or mid not in self.programs():
+            return False
+        p = self.publisher(str(user.get("username") or ""))
+        if not p:
+            return False
+        if "*" in p["programs"] or mid in p["programs"]:
+            return True
+        # 自己登記的程式：登記的人可以發佈
+        return (self._program_rows().get(mid) or {}).get("by") == user.get("username")
+
+    def remove_release(self, mid: str, version: str, by: str) -> Dict[str, Any]:
+        """下架某一版（搬到 modules_removed/，不刪檔）：下載頁與自動更新回到上一個仍在線上的版本。"""
+        d = self.modules_dir / mid / version
+        if not re.fullmatch(r"[a-z0-9_-]+", mid) or not re.fullmatch(r"\d+(\.\d+){0,3}", version) or not d.is_dir():
+            raise PlatformError(404, "沒有這一版")
+        dest = self.data_dir / "modules_removed" / mid / f"{version}-{time.strftime('%Y%m%d-%H%M%S')}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(d), str(dest))
+        self.audit(by, "unrelease", f"{mid} {version}")
+        with self.release_cond:
+            self.release_seq += 1
+            self.release_cond.notify_all()
+        return {"module": mid, "version": version, "moved_to": str(dest.relative_to(self.data_dir))}
 
     def allowed(self, user: Dict[str, Any], module: str) -> bool:
         """站長全部可用；其他人預設可用，站長可以個別關閉；owner_only 的模塊只有站長。"""
