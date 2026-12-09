@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .platform import APPS, file_platform
+from .platform import file_platform
 
 _REQ_CACHE: Dict[Tuple[str, float], Dict[str, str]] = {}
 
@@ -85,13 +85,14 @@ def app_info(plat, mid: str) -> Dict[str, Any]:
     vers = [f["version"] for f in dl] + ([code["version"]] if code else [])
     latest = max(vers, key=_pv, default=None)
     return {"id": mid, "name": m.get("name", mid), "app": m.get("app", mid), "description": m.get("description", ""),
+            "note": m.get("note", ""),
             "downloads": dl, "code": code, "version": latest,
             "installer_version": max((f["version"] for f in dl), key=_pv, default=None),
             "notes": notes.get(latest or "", ""), "time": times.get(latest or "")}
 
 
 def all_apps(plat) -> List[Dict[str, Any]]:
-    return [app_info(plat, mid) for mid in APPS]
+    return [app_info(plat, mid) for mid in plat.apps()]      # 1.0.50：含「發佈程式」頁登記的程式
 
 
 def watch(plat, mid: str, version: str, wait: float) -> Dict[str, Any]:

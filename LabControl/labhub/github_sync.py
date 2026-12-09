@@ -5,6 +5,7 @@
     POST /api/platform/console/github/fetch      {publish: bool} → 下載線上還沒有的檔案到暫存（跟上傳的一樣列在「發佈更新」），
                                                    publish = true 時下載完直接發佈（Hub 最後才更新）
     PUT  /api/platform/console/github/auto       {auto: bool} → 每 30 分鐘檢查一次，有新版自動下載並發佈
+                                                   （1.0.51：Hub、論文庫只下載到暫存，不自動發佈）
 
 GitHub repo 是公開的，不需要 token（每小時 60 次 API 查詢；結果快取 60 秒）。``LABHUB_GITHUB_TOKEN`` 可以給 token，
 ``LABHUB_GITHUB_REPO`` / ``LABHUB_GITHUB_API`` 改 repo / API 位址（測試用）。只用標準函式庫。
@@ -22,7 +23,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .packages import PackageError, identify_binary
+from .packages import PackageError, binary_prefixes, identify_binary
 
 PREFIXES = ("labcontrol-v", "hub-v", "lablogviewer-v", "hfss-v", "netmeter-v")   # 1.0.17 模擬工具；1.0.30 流量監看；1.0.36 Hub 分開發佈
 CACHE_S = 60.0
@@ -30,6 +31,7 @@ AUTO_EVERY_S = 30 * 60.0
 RETRY_FAILED_S = 24 * 3600.0          # 1.0.32：自動模式下載 / 暫存失敗的檔，24 小時內不再自動重抓（避免每 30 分鐘重下載同一個大檔）
 _ZIP = re.compile(r"^(?P<name>LabControlHub|LabControlMonitor|LabControl|LabLogViewerPets|LabLogViewer|paperlib)"
                   r"[_-]v?(?P<ver>\d+(?:\.\d+){0,3})(?P<upd>[_-]update)?\.zip$", re.I)
+_REG_ZIP = re.compile(r"^(?P<name>[A-Za-z]+)[_-]v?(?P<ver>\d+(?:\.\d+){0,3})\.zip$", re.I)   # 1.0.50 登記的程式
 _ZIP_TARGET = {"labcontrolhub": "hub", "labcontrolmonitor": "monitor", "labcontrol": "labcontrol",
                "lablogviewerpets": "llvpets", "lablogviewer": "lablogviewer",
                "paperlib": "paperlib"}
@@ -50,6 +52,9 @@ def guess(name: str) -> Optional[Dict[str, Any]]:
         tid = _ZIP_TARGET.get(m.group("name").lower())
         if tid:
             return {"target": tid, "version": m.group("ver"), "file": name, "partial": bool(m.group("upd"))}
+    m = _REG_ZIP.match(name)
+    if m and m.group("name").lower() in binary_prefixes():
+        return {"target": binary_prefixes()[m.group("name").lower()], "version": m.group("ver"), "file": name}
     try:
         b = identify_binary(name)
     except PackageError:
@@ -118,7 +123,12 @@ class GithubSync:
         out = []
         raw = [r for r in self._releases_raw(force) if not r.get("draft") and not r.get("prerelease")]
         staged = {(it.get("file"), it.get("version")) for it in self.console.items() if not it.get("done")}
-        for prefix in PREFIXES:
+        extra = []
+        try:                                     # 1.0.50：「發佈程式」頁登記的 GitHub 標籤前綴
+            extra = self.console.hub.platform.github_prefixes()
+        except Exception:  # noqa: BLE001
+            pass
+        for prefix in tuple(PREFIXES) + tuple(p for p in extra if p not in PREFIXES):
             rels = [r for r in raw if str(r.get("tag_name", "")).startswith(prefix)]
             if not rels:
                 continue
@@ -132,7 +142,8 @@ class GithubSync:
                 files.append({"name": a["name"], "size": a.get("size", 0), "url": a.get("browser_download_url", ""),
                               "target": g["target"], "version": g["version"], "platform": g.get("platform"),
                               "online": bool(item.get("online")), "older": bool(item.get("older")),
-                              "current": item.get("current"), "staged": (a["name"], g["version"]) in staged})
+                              "current": item.get("current"), "staged": (a["name"], g["version"]) in staged,
+                              "body": str(rel.get("body") or "").strip()[:4000]})
             out.append({"tag": rel["tag_name"], "name": rel.get("name") or rel["tag_name"],
                         "date": rel.get("published_at"), "url": rel.get("html_url"), "files": files})
         return out
@@ -168,7 +179,7 @@ class GithubSync:
         if auto:
             failed = self.config().get("failed") or {}
             files = [f for f in files if time.time() - float(failed.get(f["name"], 0)) > RETRY_FAILED_S]
-        job = {"id": secrets.token_hex(4), "by": by, "publish": bool(publish), "started": time.time(),
+        job = {"id": secrets.token_hex(4), "by": by, "publish": bool(publish), "auto": bool(auto), "started": time.time(),
                "done": not files, "files": [{"name": f["name"], "size": f["size"], "got": 0, "status": "等待",
                                             "item": None} for f in files], "message": "" if files else "線上都是最新版"}
         with self.lock:
@@ -213,7 +224,8 @@ class GithubSync:
                 self._download(f["url"], dst, lambda got, i=i: self._set(job, i, got=got))
                 if f["size"] and dst.stat().st_size != f["size"]:
                     raise GithubError(f"下載不完整（{dst.stat().st_size:,} / {f['size']:,} bytes）")
-                it = self.console.stage_path(dst, f["name"], f"{job['by']}（GitHub）")
+                kw = {"notes": f["body"]} if f.get("body") else {}       # 1.0.50：Release 說明當更新說明
+                it = self.console.stage_path(dst, f["name"], f"{job['by']}（GitHub）", **kw)
                 staged.append(it)
                 self._set(job, i, status="已下載", item=it["id"], got=f["size"])
             except Exception as e:  # noqa: BLE001 - 一個檔失敗不影響其他的
@@ -229,6 +241,10 @@ class GithubSync:
             # Hub 最後才更新（它會重新啟動）
             for it in sorted(staged, key=lambda x: x.get("target") == "hub"):
                 idx = next(k for k, x in enumerate(job["files"]) if x.get("item") == it["id"])
+                if job.get("auto") and it.get("kind") == "web":
+                    # 1.0.51：repo 有其他協作者時，GitHub 上的 Hub / 論文庫更新不自動套用，等站長在控制台按發佈
+                    self._set(job, idx, status="已下載：Hub / 論文庫要站長在「發佈更新」按發佈")
+                    continue
                 self._set(job, idx, status="發佈中")
                 try:
                     r = self.console.publish(it["id"], f"{job['by']}（GitHub）")

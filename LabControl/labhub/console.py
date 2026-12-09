@@ -104,7 +104,20 @@ class Console:
             except OSError:
                 pass
 
-    def stage(self, filename: str, data: bytes, by: str, version: str = "") -> Dict[str, Any]:
+    def _check_user(self, user: Optional[Dict[str, Any]], info: Dict[str, Any]) -> None:
+        """1.0.50：發佈者（不是站長）只能上傳被指定的程式；Hub、論文庫、沒登記的程式都不行。"""
+        if user is None or user.get("owner"):
+            return
+        tid = info.get("target") or ""
+        if info.get("kind") == "web":
+            raise ConsoleError(403, f"{info.get('name') or tid} 只有站長能在控制台更新")
+        if tid not in self.hub.platform.programs():
+            raise ConsoleError(403, f"「{tid}」還沒有登記：請先在「發佈程式」頁新增程式（或請站長登記）")
+        if not self.hub.platform.can_publish(user, tid):
+            raise ConsoleError(403, f"你沒有權限發佈「{info.get('name') or tid}」：請站長在「發佈程式」頁的發佈者設定加上這個程式")
+
+    def stage(self, filename: str, data: bytes, by: str, version: str = "",
+              user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         name = Path(filename or "").name
         if not name or "/" in name or "\\" in name or len(name) > 120:
             raise ConsoleError(400, "檔名不合法")
@@ -112,6 +125,7 @@ class Console:
             info = identify(data, name, version=(version or "").strip())
         except PackageError as e:
             raise ConsoleError(400, str(e)) from None
+        self._check_user(user, info)
         self._cleanup()
         sid = secrets.token_hex(6)
         d = self.dir / sid
@@ -124,7 +138,8 @@ class Console:
         self._meta(sid).write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
         return self.decorate([item])[0]
 
-    def stage_path(self, path: Path, filename: str, by: str, version: str = "") -> Dict[str, Any]:
+    def stage_path(self, path: Path, filename: str, by: str, version: str = "", notes: str = "",
+                   user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """1.0.13：已經在 NAS 上的檔案（從 GitHub 下載的）放進暫存——不整個讀進記憶體（安裝檔可能幾百 MB）。"""
         import hashlib
 
@@ -134,6 +149,9 @@ class Console:
             info = identify(path, name, version=(version or "").strip())
         except PackageError as e:
             raise ConsoleError(400, str(e)) from None
+        self._check_user(user, info)
+        if notes and not info.get("notes"):
+            info["notes"] = notes
         self._cleanup()
         sid = secrets.token_hex(6)
         d = self.dir / sid
@@ -236,9 +254,21 @@ class Console:
         return items
 
     # ---- 發佈 ---------------------------------------------------------------
-    def publish(self, sid: str, by: str, notes: Optional[str] = None) -> Dict[str, Any]:
+    def publish(self, sid: str, by: str, notes: Optional[str] = None,
+                user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         with self.lock:
             it = self.get(sid)
+            if user is not None and not user.get("owner"):
+                if it.get("by") != by:
+                    raise ConsoleError(404, "沒有這個上傳的檔案")
+                self._check_user(user, it)
+                if it.get("done"):
+                    raise ConsoleError(409, "這個檔案已經發佈過了")
+                if self._exists(it):
+                    raise ConsoleError(409, f"{it['version']} 已經有 {it['file']}：請改發下一個版本號")
+                vers = (self.hub.platform.modules().get(it["target"]) or {}).get("versions") or []
+                if vers and _older(it["version"], vers[0]["version"]):
+                    raise ConsoleError(409, f"{it['version']} 比線上的版本（{vers[0]['version']}）舊：請改發更高的版本號")
             if notes is not None:
                 it["notes"] = notes
             path = self.dir / sid / it["file"]
@@ -264,6 +294,22 @@ class Console:
             it.update(status="✔ " + msg, done=True)
             self._save(it)
             return it
+
+    def _exists(self, it: Dict[str, Any]) -> bool:
+        d = self.hub.platform.modules_dir / it["target"] / it["version"]
+        if not d.is_dir():
+            return False
+        if it.get("partial"):
+            return any(not p.name.startswith(".") for p in d.iterdir())
+        if (d / it["file"]).exists():
+            return True
+        from .platform import file_platform
+
+        return not it.get("platform") and any(p.suffix.lower() == ".zip" and not file_platform(p.name)
+                                              for p in d.iterdir())
+
+    def items_by(self, by: str) -> List[Dict[str, Any]]:
+        return [it for it in self.items() if it.get("by") == by]
 
     def _merge_patch(self, it: Dict[str, Any], patch: Path) -> Path:
         """更新包 + 平台上 base 版的完整 zip → 新版完整 zip（更新包的檔案覆蓋同路徑的檔案）。"""

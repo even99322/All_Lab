@@ -97,6 +97,11 @@ def items(h: Handler) -> List[Tuple[str, str, str, bool]]:
     if paper:
         out.append(("paper", "論文庫 ↗", paper, True))
     u = h.user()
+    try:                                                # 1.0.50：站長與發佈者
+        if plat is not None and u.get("username") and plat.is_publisher(u):
+            out.append(("publish", "發佈程式", "/publish", False))
+    except Exception:  # noqa: BLE001
+        pass
     if u.get("owner"):
         out += [("console", "控制台", "/portal#/console", False), ("admin", "帳號與權限", "/portal#/admin", False)]
     return out

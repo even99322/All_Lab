@@ -576,11 +576,10 @@ def _get_setup(h: Handler) -> None:
 def _get_watch(h: Handler) -> None:
     """程式內推播（長輪詢）：?app=labcontrol&version=0.0.26&wait=60 → Hub 一發佈更新的版本就回應。"""
     from .appupdates import watch
-    from .platform import APPS
 
     q = h._query()
     app = q.get("app", "")
-    if app not in APPS:
+    if app not in _plat(h).public_ids():              # 1.0.50：含登記的程式
         raise HubHTTPError(404, "沒有這個程式")
     try:
         wait = float(q.get("wait", "30"))
@@ -597,11 +596,13 @@ def _get_feed(h: Handler, mid: str) -> None:
     h._json(lablogviewer_feed(_plat(h), mid))
 
 
-@route("GET", r"/get/(labcontrol|lablogviewer|setup|llvpets|hfss|netmeter)/([0-9.]+)/([^/]+)", auth=False)
+@route("GET", r"/get/([a-z0-9_-]+)/([0-9.]+)/([^/]+)", auth=False)
 def _get_app_file(h: Handler, mid: str, version: str, filename: str) -> None:
-    """量測 / 讀檔程式的安裝檔（.exe、.dmg…）與功能更新包（Python zip）：不用登入就能下載。"""
+    """量測 / 讀檔 / 登記的程式的安裝檔（.exe、.dmg…）與功能更新包（Python zip）：不用登入就能下載。"""
     from .appupdates import public_file
 
+    if mid not in _plat(h).public_ids():
+        raise HubHTTPError(404, "沒有這個程式")
     name = urllib.parse.unquote(filename)
     if not public_file(name):
         raise HubHTTPError(404, "沒有這個檔案")

@@ -56,6 +56,26 @@ _BIN_NOVER = re.compile(r"^(?P<name>[A-Za-z]+)[_-](?P<plat>windows|win64|win|mac
                         r"(?: \(\d+\))?\.(?:exe|msi|dmg|pkg|zip)$", re.I)
 
 
+#: 1.0.50：Hub「發佈程式」頁登記的程式（資料，不用改 Hub）：{"prefixes": {檔名前綴小寫: 代號}, "names": {代號: 名稱}}
+_REGISTRY: Dict[str, Dict[str, str]] = {"prefixes": {}, "names": {}}
+#: 只有站長能發佈的目標（發佈者上傳會被拒絕）
+OWNER_ONLY_TARGETS = ("hub", "paperlib", "monitor", "launcher")
+
+
+def set_registry(prefixes: Dict[str, str], names: Dict[str, str]) -> None:
+    """Platform 啟動與程式登記變更時呼叫：之後辨識安裝檔 / zip 時認得這些程式。"""
+    _REGISTRY["prefixes"] = {k.lower(): v for k, v in (prefixes or {}).items() if k.lower() not in BINARY_PREFIX}
+    _REGISTRY["names"] = dict(names or {})
+
+
+def binary_prefixes() -> Dict[str, str]:
+    return {**_REGISTRY["prefixes"], **BINARY_PREFIX}
+
+
+def target_name(tid: str) -> str:
+    return TARGETS[tid][1] if tid in TARGETS else (_REGISTRY["names"].get(tid) or tid)
+
+
 class PackageError(ValueError):
     pass
 
@@ -144,15 +164,16 @@ def identify_binary(filename: str, data: Optional[bytes] = None, version: str = 
     （控制台會請站長輸入），否則丟 NeedVersion。
     """
     name = Path(filename or "").name
+    known = binary_prefixes()
     m = _BIN.match(name)
     ver = version or (m.group("ver") if m else "")
     if not m:
         m = _BIN_NOVER.match(name)
-        if not m or m.group("name").lower() not in BINARY_PREFIX:
+        if not m or m.group("name").lower() not in known:
             return None
-    if m.group("name").lower() not in BINARY_PREFIX:
+    if m.group("name").lower() not in known:
         return None
-    tid = BINARY_PREFIX[m.group("name").lower()]
+    tid = known[m.group("name").lower()]
     plat = "windows" if m.group("plat").lower().startswith("win") else "macos"
     label = {"windows": "Windows 執行檔", "macos": "macOS 安裝檔"}[plat]
     if not ver and data is not None and plat == "windows":
@@ -162,7 +183,7 @@ def identify_binary(filename: str, data: Optional[bytes] = None, version: str = 
                           "請輸入這個安裝檔的版本號")
     if not re.fullmatch(r"\d+(?:\.\d+){0,3}", ver):
         raise PackageError(f"版本號「{ver}」不對：只能是數字與點，例如 2.1.1")
-    return {"target": tid, "kind": "module", "name": f"{TARGETS[tid][1]}（{label}）", "version": ver,
+    return {"target": tid, "kind": "module", "name": f"{target_name(tid)}（{label}）", "version": ver,
             "notes": "", "file": filename, "platform": plat}
 
 
@@ -173,8 +194,9 @@ def identify(src: Union[str, Path, bytes], filename: str = "", version: str = ""
         data = src if isinstance(src, bytes) else (Path(src).read_bytes() if Path(str(src)).is_file() else None)
         b = identify_binary(fname, data, version)
         if b is None:
-            raise PackageError("認不出這個安裝檔：檔名要像 LabControl_v0.0.26_windows.exe、"
-                               "LabLogViewer_v2.1.1_macos-universal.dmg")
+            raise PackageError("認不出這個安裝檔：檔名要是「<登記的檔名前綴>_v<版本>_<windows|macos>…」，"
+                               "例如 LabControl_v0.0.26_windows.exe、LabLogViewer_v2.1.1_macos-universal.dmg；"
+                               "新程式要先在「發佈程式」頁登記")
         return b
     try:
         return _identify_zip(src, filename)
@@ -207,14 +229,15 @@ def _identify_zip(src: Union[str, Path, bytes], filename: str = "") -> Dict[str,
                 # 模塊的更新包（只有改過的檔案）：Hub 拿平台上的 base 版完整 zip 合併成新版
                 # （id 用 "<模塊>-patch"，舊版 Hub 不會把它誤當成完整的新版）
                 tid = str(d["target"])
-                if tid not in TARGETS or TARGETS[tid][0] != "module" or not ver:
+                ok = TARGETS[tid][0] == "module" if tid in TARGETS else tid in _REGISTRY["names"]
+                if not ok or not ver:
                     raise PackageError(f"{MANIFEST} 的 target / version 不對")
-                return {"target": tid, "kind": "module", "name": f"{TARGETS[tid][1]}（更新包，基底 {d['base']}）",
+                return {"target": tid, "kind": "module", "name": f"{target_name(tid)}（更新包，基底 {d['base']}）",
                         "version": ver, "base": str(d["base"]), "partial": True,
                         "notes": str(d.get("notes") or ""), "file": filename}
             if not re.fullmatch(r"[a-z0-9_-]{2,40}", tid) or not ver:
                 raise PackageError(f"{MANIFEST} 需要 id 與 version")
-            kind, name = TARGETS.get(tid, (d.get("kind") or "module", d.get("name") or tid))
+            kind, name = TARGETS.get(tid, ("module", _REGISTRY["names"].get(tid) or d.get("name") or tid))
             return {"target": tid, "kind": kind, "name": d.get("name") or name, "version": ver,
                     "notes": str(d.get("notes") or "") or _notes(z, names, ver), "file": filename}
 
