@@ -51,10 +51,10 @@ def test_templates_compile_like_the_sketches(cat):
     assert [lp.axis_name for lp in r["02_2d"].loops] == ["Average Current"]
     # 單張：沒有迴圈，量一次
     assert not r["01_single_shot"].loops and r["01_single_shot"].total_points == 1
-    # 2D 電流異步：平均每點走一半（每台步進 0.01 mA → 0.005 mA，150→152 共 401 點），setup 設交錯網格
+    # 2D 電流異步：平均每點走一半（1.0.36 每台步進 0.001 mA → 0.0005 mA，150→152 共 4001 點），setup 設交錯網格
     a = r["03_2d_async"]
-    assert a.loops[0].n == 401 and a.config["sweep"][0]["step"] == pytest.approx(0.005)
-    assert a.config["setup"]["magnet_A.interleave_step"] == pytest.approx(1e-5)
+    assert a.loops[0].n == 4001 and a.config["sweep"][0]["step"] == pytest.approx(0.0005)
+    assert a.config["setup"]["magnet_A.interleave_step"] == pytest.approx(1e-6)
     assert a.config["setup"]["magnet_A.interleave_origin"] == pytest.approx(0.150)
     assert r["02_2d"].config["setup"]["magnet_A.interleave_step"] == 0.0           # 一般 2D：兩台同步
     assert r["05_two_layer_one_file"].split_depth == 0 and r["05_two_layer_one_file"].n_files == 1
@@ -62,7 +62,7 @@ def test_templates_compile_like_the_sketches(cat):
     assert r["04_two_layer_split"].config["output"]["split_by"] == ["磁鐵 A 電流"]
     # 0.0.31：只留 6 個範本，名稱固定
     assert [lab for lab, _ in TEMPLATES.values()] == ["單張", "2D", "2D電流異步", "雙層分檔", "雙層單檔", "flux"]
-    assert r["06_flux"].loops[0].n == 201 and r["06_flux"].config["setup"]["VNA1"]["points"] == 2001
+    assert r["06_flux"].loops[0].n == 2001 and r["06_flux"].config["setup"]["VNA1"]["points"] == 2001
     assert all(TEMPLATES[k][1]().template == k for k in TEMPLATES)
     # 2D 內圈每次回起點的斜坡時間有算進估時（0.0.31 起斜坡預設 10 mA/s）
     assert r["05_two_layer_one_file"].est_breakdown["內圈回到起點（斜坡）"] == pytest.approx(50 * 0.05 / 1e-2)

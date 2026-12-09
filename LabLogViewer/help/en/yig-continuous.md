@@ -41,3 +41,9 @@
 - **"Tracking parameter … has non-frequency unit"**: fix the tracking parameter's **Unit** in the table.
 - **"Too few points in the fit window"**: the window left the measured band, or too many points are excluded.
 - **Repeated failures near Nodes**: the signal physically vanishes there; use **Skip slices near Nodes** or the phase-linked fit in *Phase / Node*.
+
+## Frequently asked questions
+- **Is a sudden jump in a parameter curve physical?** Usually not: the window most often jumped to a neighbouring mode or to noise. Preview that slice; if the fit caught the wrong feature, narrow the window, set Stride to 1 or start from the other end.
+- **Do failed slices affect the following ones?** A failed slice (R² below the threshold, too few points, or a failed fit) does not move the window and is not used as the next start; the next slice continues from the last successful one. With Stop on failure the run stops at the first failure.
+- **Are large kappa / phi errors near a Node normal?** Yes. Near a Node the effective coupling κ_eff → 0 and the signal nearly vanishes, so the data cannot fix the parameters. Use the phase-linked fit or skip the slices near Nodes to cross it.
+- **Which initial-guess source should I use?** Previous Fit is the most stable and gives the smoothest curves; Table Initial Guess starts every slice from the same values (shifted with the window) so errors do not accumulate; Auto Guess per Slice suits very different slices but is more likely to be discontinuous.

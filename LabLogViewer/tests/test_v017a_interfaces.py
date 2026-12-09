@@ -13,10 +13,7 @@ from app.gui import browser_window as browser_module
 from app.gui.browser_window import BrowserWindow
 from app.interfaces import InterfaceContext, InterfaceResult, InterfaceStatus
 from app.interfaces.measurement.interface import MeasurementInterface
-from app.interfaces.online_paper_library import (
-    ONLINE_PAPER_LIBRARY_URL,
-    open_online_paper_library,
-)
+from app.interfaces import online_paper_library as paper
 from app.interfaces.time_domain.interface import TimeDomainInterface
 from app.localization import LocalizationManager
 from app.settings import SettingsStore
@@ -58,9 +55,9 @@ def test_database_browser_menu_order_labels_and_language_switch(browser):
     window, localizer = browser
     labels = [action.text().replace("&", "") for action in window.menuBar().actions()]
     assert labels.index("Interfaces") == labels.index("Processing") + 1
-    # v0.19A: Network Workspace sits between Interfaces and Settings.
+    # v0.19A: Network Workspace follows Interfaces; v2.2: Settings is first, before File.
     assert labels.index("Network Workspace") == labels.index("Interfaces") + 1
-    assert labels.index("Settings") == labels.index("Network Workspace") + 1
+    assert labels.index("Settings") == 0 and labels.index("File") == 1
     assert [action.text() for action in window.interfaces_menu.actions()] == [
         "Measurement", "Time Domain", "Online Paper Library", "Lab LaTeX",
     ]
@@ -149,30 +146,93 @@ def test_browser_passes_only_known_context_and_shows_localized_placeholders(brow
     assert messages[-1][2] == "Time Domain 介面尚未設定。"
 
 
-def test_paper_library_action_uses_mocked_external_launcher_only(browser, monkeypatch):
-    window, _localizer = browser
-    assert ONLINE_PAPER_LIBRARY_URL == "http://100.114.33.20:8080/"
-    launch_calls = []
-    opened = []
+def test_paper_library_addresses():
+    assert paper.INTERNAL_URL == "http://192.168.50.2:8080/"
+    assert paper.EXTERNAL_URL == "http://100.114.33.20:8080/"
+    assert paper.CANDIDATES == (paper.INTERNAL_URL, paper.EXTERNAL_URL)
 
-    def fake_open_url(url: QUrl) -> bool:
-        opened.append(url.toString())
+
+@pytest.mark.parametrize("up, expected", [
+    ({"http://192.168.50.2:8080/", "http://100.114.33.20:8080/"}, "http://192.168.50.2:8080/"),
+    ({"http://192.168.50.2:8080/"}, "http://192.168.50.2:8080/"),
+    ({"http://100.114.33.20:8080/"}, "http://100.114.33.20:8080/"),
+    (set(), None),
+])
+def test_paper_library_picks_internal_first_then_vpn(up, expected):
+    tried = []
+
+    def fake_probe(url, timeout):
+        tried.append(url)
+        return url in up
+    assert paper.find_url(fake_probe, timeout=0.2) == expected
+    assert sorted(tried) == sorted(paper.CANDIDATES)      # both tried, in parallel
+
+
+def test_paper_library_probe_error_counts_as_unreachable():
+    def broken(url, timeout):
+        if url == paper.INTERNAL_URL:
+            raise RuntimeError("boom")
         return True
+    assert paper.find_url(broken, timeout=0.2) == paper.EXTERNAL_URL
 
-    def mocked_browser_launcher():
-        launch_calls.append(True)
-        return open_online_paper_library(fake_open_url)
 
-    monkeypatch.setattr(browser_module, "open_online_paper_library", mocked_browser_launcher)
+def test_paper_library_internal_answer_does_not_wait_for_vpn():
+    import time
+
+    def slow_vpn(url, timeout):
+        if url == paper.EXTERNAL_URL:
+            time.sleep(1.0)
+            return False
+        return True
+    start = time.perf_counter()
+    assert paper.find_url(slow_vpn, timeout=1.0) == paper.INTERNAL_URL
+    assert time.perf_counter() - start < 0.5
+
+
+def _wait_for(qapp, condition, seconds=3.0):
+    import time
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("found, status_key", [
+    ("http://192.168.50.2:8080/", "interfaces.paper_library_internal"),
+    ("http://100.114.33.20:8080/", "interfaces.paper_library_external"),
+])
+def test_paper_library_action_opens_found_address_with_mocked_launcher(browser, qapp, monkeypatch, found, status_key):
+    window, localizer = browser
+    opened = []
+    monkeypatch.setattr(paper, "find_url", lambda: found)
+    monkeypatch.setattr(paper, "open_url", lambda url: opened.append(url) or True)
     window.online_paper_library_action.trigger()
-    assert launch_calls == [True]
-    assert opened == ["http://100.114.33.20:8080/"]
+    _wait_for(qapp, lambda: opened)
+    assert opened == [found]
+    assert window.statusBar().currentMessage() == localizer.text(status_key)
 
 
-def test_paper_library_failed_open_shows_warning_without_network(browser, monkeypatch):
-    window, _localizer = browser
+def test_paper_library_unreachable_shows_warning_without_network(browser, qapp, monkeypatch):
+    window, localizer = browser
     messages = []
-    monkeypatch.setattr(browser_module, "open_online_paper_library", lambda: False)
+    monkeypatch.setattr(paper, "find_url", lambda: None)
+    monkeypatch.setattr(paper, "open_url", lambda url: pytest.fail("must not open"))
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: messages.append(args))
     window.online_paper_library_action.trigger()
+    _wait_for(qapp, lambda: messages)
+    assert messages[-1][2].startswith("Cannot reach the Online Paper Library")
+    localizer.set_language("zh_TW")
+    window.online_paper_library_action.trigger()
+    _wait_for(qapp, lambda: len(messages) > 1)
+    assert messages[-1][2].startswith("實驗室網路和 VPN 都連不到線上論文庫")
+
+
+def test_paper_library_failed_open_shows_warning_without_network(browser, qapp, monkeypatch):
+    window, _localizer = browser
+    messages = []
+    monkeypatch.setattr(paper, "find_url", lambda: paper.INTERNAL_URL)
+    monkeypatch.setattr(paper, "open_url", lambda url: False)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: messages.append(args))
+    window.online_paper_library_action.trigger()
+    _wait_for(qapp, lambda: messages)
     assert messages[-1][2] == "The Online Paper Library could not be opened in the default browser."

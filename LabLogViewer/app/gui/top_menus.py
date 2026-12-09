@@ -9,13 +9,18 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu
 
 
-def direct_menu(window, title: str, item_text: str, callback: Callable[[], None]) -> QMenu:
-    menu = window.menuBar().addMenu(title)
+def direct_menu(window, title: str, item_text: str, callback: Callable[[], None], first: bool = False) -> QMenu:
+    bar = window.menuBar()
+    if first and bar.actions():
+        menu = QMenu(title, bar)
+        bar.insertMenu(bar.actions()[0], menu)            # before "File"
+    else:
+        menu = bar.addMenu(title)
     menu.menuAction().setMenuRole(QAction.MenuRole.NoRole)
     action = QAction(item_text, window)
     action.setMenuRole(QAction.MenuRole.NoRole)
@@ -35,7 +40,12 @@ def install_top_menus(window, *, settings: Callable[[], None], network: Callable
                       help: Callable[[], None] | None = None) -> QMenu:
     """Network Workspace, Settings, then Help (returns the Settings menu)."""
     window.network_menu = direct_menu(window, "Network Workspace", "Network Workspace...", network)
-    menu = direct_menu(window, "&Settings", "Settings...", settings)
+    menu = direct_menu(window, "&Settings", "Settings...", settings, first=True)   # before File (v2.2)
+    from PySide6.QtGui import QKeySequence, QShortcut
+
+    window.settings_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Preferences), window)
+    window.settings_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+    window.settings_shortcut.activated.connect(settings)  # ⌘, on macOS (Ctrl+, elsewhere)
     if help is not None:
         window.help_menu = direct_menu(window, "Help", "LabLogViewer Help...", help)
     return menu

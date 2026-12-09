@@ -263,7 +263,10 @@ class TrackpadGestures(QObject):
             return False
         if kind == QEvent.Type.NativeGesture:
             if event.gestureType() == Qt.NativeGestureType.SmartZoomNativeGesture:
-                box.enableAutoRange()          # two-finger double-tap: fit the whole plot
+                if hasattr(view.window(), "plot_interaction_controls"):
+                    box.autoRange()            # Viewer: same one-shot fit as the View All menu
+                else:
+                    box.enableAutoRange()
                 return True
             if event.gestureType() != Qt.NativeGestureType.ZoomNativeGesture:
                 return False

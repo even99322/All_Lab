@@ -4,6 +4,8 @@
     暫停 / 繼續 / 中斷          pause() resume() stop()
     退回上一點                  rollback()
     手動步進模式                set_manual(True) → measure_once() / loop_start() / loop_stop() / accept(retain)
+    條件觸發（1.0.36）          RunOptions.triggers：自動掃描中符合條件 → 手動步進（可自動結束）/ 暫停 / 停止
+                                set_triggers(dict | None) 量測中更換條件
     斜坡到起點、結束後停靠      RunOptions.approach_rate / park / park_rate
     吸收峰型態變化自動暫停      hooks（dip_shape_pause）
 新增：
@@ -32,6 +34,7 @@ from ..core.instrument import Parameter, acting_as
 from ..core.station import Station
 from ..core.units import parse_quantity
 from ..data.dataset import Dataset, PointRecord
+from .conditions import GroupResult, TriggerSpec, channel_x, format_result
 from .hooks import Hook
 from .procedure import Procedure, RunContext
 from .sweep import SweepPlan
@@ -60,6 +63,7 @@ class Cmd(str, Enum):
     LOOP_START = "loop_start"
     LOOP_STOP = "loop_stop"
     ACCEPT = "accept"
+    TRIGGERS = "triggers"
 
 
 _MANUAL_CMDS = {Cmd.MEASURE_ONCE, Cmd.LOOP_START, Cmd.LOOP_STOP, Cmd.ACCEPT}
@@ -78,6 +82,7 @@ class RunOptions:
     repeat_shots: int = 1                   # 1.0.7：自動模式每點量幾次（> 1 → 全部保留，量完在 QC 視窗挑）
     loop_interval: float = 0.01
     manual_loop: bool = True                # 1.0.10：手動步進時每一點一進來就循環量測（按「循環量測」可以停）
+    triggers: Optional[Dict[str, Any]] = None   # 1.0.36：條件觸發（寫法見 measure/conditions.py）
 
     @classmethod
     def from_config(cls, d: Optional[Dict[str, Any]]) -> "RunOptions":
@@ -139,6 +144,10 @@ class Runner:
         self.error: Optional[BaseException] = None
         self.manual = self.options.manual
         self.index = 0
+        #: 1.0.36：條件觸發；設定寫錯在這裡就報錯（開始量測前）
+        self.trigger: Optional[TriggerSpec] = TriggerSpec.from_config(self.options.triggers)
+        self._xmap: Dict[str, Any] = {}
+        self._after: Optional[str] = None       # 觸發動作 pause / stop：這一點存檔後執行
 
         self._cmds: "queue.Queue[Tuple[Cmd, Any]]" = queue.Queue()
         self._stop = threading.Event()
@@ -159,10 +168,16 @@ class Runner:
     def measure_once(self) -> None: self._send(Cmd.MEASURE_ONCE)
     def loop_start(self) -> None: self._send(Cmd.LOOP_START)
     def loop_stop(self) -> None: self._send(Cmd.LOOP_STOP)
-    def accept(self, retain: bool = False) -> None: self._send(Cmd.ACCEPT, retain)
+    def accept(self, retain: Optional[bool] = None) -> None:
+        """retain=None：用預設（條件觸發設定的「保留此點所有暫存」，沒有就不保留）。"""
+        self._send(Cmd.ACCEPT, retain)
 
     def set_manual(self, enabled: bool) -> None:
         self._send(Cmd.MANUAL_ON if enabled else Cmd.MANUAL_OFF)
+
+    def set_triggers(self, config: Any) -> None:
+        """量測中更換條件觸發（None / {} = 關閉）。設定寫錯會在呼叫端直接丟 ConfigError。"""
+        self._send(Cmd.TRIGGERS, TriggerSpec.from_config(config))
 
     def toggle_pause(self) -> None:
         self.resume() if self.state == State.PAUSED else self.pause()
@@ -240,6 +255,9 @@ class Runner:
         }
         self.dataset = Dataset(self.name, [a.spec() for a in self.plan.axes], channels, meta)
         ctx.dataset = self.dataset
+        self._xmap = channel_x(channels)
+        if self.trigger is not None and self.trigger.active:
+            self.bus.log(f"🎯 條件觸發：{self.trigger.describe()}")
         for w in self.writers:
             w.open(self.dataset)
         for h in self.hooks:
@@ -277,6 +295,9 @@ class Runner:
                     continue
                 self._commit(rec)
                 action = self._run_hooks(ctx, rec)
+                after, self._after = self._after, None
+                if after == "stop" or (after == "pause" and action != "stop"):
+                    action = after
                 i += 1
                 if action == "stop":
                     self._stop.set()
@@ -316,6 +337,12 @@ class Runner:
         elif cmd in (Cmd.MANUAL_ON, Cmd.MANUAL_OFF):
             self.manual = cmd == Cmd.MANUAL_ON
             self.bus.publish("run.manual", run_id=self.run_id, enabled=self.manual)
+        elif cmd == Cmd.TRIGGERS:
+            self.trigger = arg
+            on = arg is not None and arg.active
+            self.bus.log(f"🎯 條件觸發已更新：{arg.describe()}" if on else "🎯 條件觸發已關閉")
+            self.bus.publish("trigger.config", run_id=self.run_id,
+                             config=arg.to_config() if arg is not None else None, active=on)
         else:
             return False
         return True
@@ -330,12 +357,20 @@ class Runner:
                 log.debug("忽略指令 %s（目前非手動模式）", cmd)
 
     def _wait_while_paused(self) -> None:
-        while self.state == State.PAUSED and not self._stop.is_set() and not self._rollback:
-            try:
-                cmd, arg = self._cmds.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            self._handle_global(cmd, arg)
+        t0 = time.monotonic()
+        try:
+            while self.state == State.PAUSED and not self._stop.is_set() and not self._rollback:
+                try:
+                    cmd, arg = self._cmds.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                self._handle_global(cmd, arg)
+        finally:
+            # 暫停的總時間記進 metadata（寵物經驗值算「量測時間」時扣掉；不影響數據）
+            ds = getattr(self, "dataset", None)
+            if ds is not None:
+                ds.metadata["paused_seconds"] = round(float(ds.metadata.get("paused_seconds", 0.0))
+                                                      + time.monotonic() - t0, 3)
 
     def _sleep(self, seconds: float) -> bool:
         """可被中斷的等待；被 stop / rollback 打斷回傳 False。"""
@@ -405,14 +440,134 @@ class Runner:
             shots.append(shot)
             if n > 1:
                 self.bus.publish("manual.shots", run_id=self.run_id, index=i, count=len(shots))
+        tr = self.trigger
+        if tr is not None and tr.active and not self.manual:
+            return self._check_trigger(i, ctx, tr, shots)
         return PointRecord(index=i, setpoints=dict(ctx.setpoints), shots=shots, selected=len(shots) - 1,
                            retained=n > 1)
 
-    def _acquire_manual(self, i: int, ctx: RunContext) -> Optional[PointRecord]:
-        shots: List[Dict[str, Any]] = []
+    # ---- 1.0.36 條件觸發 ------------------------------------------------------------------
+    def _check_trigger(self, i: int, ctx: RunContext, tr: TriggerSpec,
+                       shots: List[Dict[str, Any]]) -> Optional[PointRecord]:
+        res = self._eval(i, tr, shots[-1])
+        for _ in range(tr.confirm - 1):           # 連續 N 筆都成立才算（在同一點再量，全部保留）
+            if not res.ok:
+                break
+            s = self._shot(i, ctx)
+            if s is None:
+                return None
+            shots.append(s)
+            res = self._eval(i, tr, s)
+        if not res.ok:
+            return PointRecord(index=i, setpoints=dict(ctx.setpoints), shots=shots, selected=len(shots) - 1,
+                               retained=len(shots) > 1)
+        text = format_result(res)
+        note = {"action": tr.action, "conditions": tr.group.describe(), "result": text,
+                "values": res.summary(), "time": _dt.datetime.now().isoformat(timespec="seconds")}
+        self.bus.log(f"🎯 第 {i + 1} 點 {self._fmt_sp(ctx.setpoints)} 條件成立 → {tr.describe()}｜{text}", "warning")
+        self.bus.publish("run.trigger", run_id=self.run_id, index=i, setpoints=dict(ctx.setpoints),
+                         action=tr.action, text=text, sound=tr.sound, result=res.summary(),
+                         retain=tr.retain, auto_end=tr.auto_end and tr.action == "manual",
+                         sound_style=tr.sound_style, sound_repeat=tr.sound_repeat)
+        if tr.action == "manual" and tr.auto_end:
+            rec, end = self._acquire_auto_end(i, ctx, tr, shots)
+            if rec is not None and tr.then == "manual":
+                self._enter_manual()
+        elif tr.action == "manual":
+            self._enter_manual()
+            rec = self._acquire_manual(i, ctx, seed=shots, retain_default=tr.retain)
+            end = "手動"
+        else:
+            self._after = tr.action
+            rec, end = PointRecord(index=i, setpoints=dict(ctx.setpoints), shots=shots,
+                                   selected=len(shots) - 1, retained=len(shots) > 1), tr.action
+        if rec is not None:
+            rec.notes["trigger"] = {**note, "end": end, "shots": len(rec.shots)}
+        return rec
+
+    def _eval(self, i: int, tr: TriggerSpec, shot: Dict[str, Any]) -> GroupResult:
+        try:
+            res = tr.group.evaluate(shot, self._xmap)
+        except Exception as e:  # noqa: BLE001  —— 條件算不出來不影響量測
+            self.bus.log(f"⚠️ 條件觸發計算失敗：{e}", "warning")
+            return GroupResult(False, [])
+        self.bus.publish("trigger.eval", run_id=self.run_id, index=i, ok=res.ok, text=format_result(res))
+        return res
+
+    def _enter_manual(self) -> None:
+        self.manual = True
+        self.bus.publish("run.manual", run_id=self.run_id, enabled=True, trigger=True)
+
+    def _acquire_auto_end(self, i: int, ctx: RunContext, tr: TriggerSpec,
+                          shots: List[Dict[str, Any]]) -> Tuple[Optional[PointRecord], str]:
+        """手動步進＋自動結束（原「單點多掃」）：量滿 N 筆，或連續 M 筆「離開目標」；上限 max_shots / max_seconds；
+        按「記錄並下一點」提早結束。保留此點所有暫存 → 全部存；沒勾 → 只存最後一筆。"""
+        shots = list(shots)
+        t0 = time.monotonic()
+        run = 0
+        self.bus.log(f"🔂 第 {i + 1} 點手動步進：{tr.end_text()}（最多 {tr.max_shots} 筆）")
+        self.bus.publish("trigger.end", run_id=self.run_id, index=i, count=len(shots), until=tr.end_until,
+                         target=tr.end_count if tr.end_until == "count" else tr.leave_confirm, done=False)
+        end = ""
+        while not end:
+            while True:                      # 指令：暫停 / 停止 / 退回照常；「記錄並下一點」= 提早結束
+                try:
+                    cmd, arg = self._cmds.get_nowait()
+                except queue.Empty:
+                    break
+                if cmd == Cmd.ACCEPT:
+                    end = "手動結束"
+                elif not self._handle_global(cmd, arg):
+                    log.debug("自動結束中忽略指令 %s", cmd)
+            if self._stop.is_set() or self._rollback:
+                return None, ""
+            if end:
+                break
+            if self.state == State.PAUSED:
+                self._wait_while_paused()
+                continue
+            if tr.end_until == "count" and len(shots) >= tr.end_count:
+                end = f"量滿 {tr.end_count} 筆"
+                break
+            if len(shots) >= tr.max_shots:
+                end = f"達上限 {tr.max_shots} 筆"
+                break
+            if tr.max_seconds and time.monotonic() - t0 >= tr.max_seconds:
+                end = f"達上限 {tr.max_seconds:g} 秒"
+                break
+            s = self._shot(i, ctx)
+            if s is None:
+                return None, ""
+            shots.append(s)
+            self.bus.publish("manual.shots", run_id=self.run_id, index=i, count=len(shots))
+            if tr.end_until == "leave":
+                try:
+                    r = tr.left(s, self._xmap)
+                except Exception as e:  # noqa: BLE001
+                    self.bus.log(f"⚠️ 離開條件計算失敗：{e}", "warning")
+                    r = GroupResult(False, [])
+                run = run + 1 if r.ok else 0
+                self.bus.publish("trigger.end", run_id=self.run_id, index=i, count=len(shots),
+                                 until="leave", target=tr.leave_confirm, run=run, text=format_result(r), done=False)
+                if run >= tr.leave_confirm:
+                    end = f"離開目標（連續 {run} 筆）"
+            elif self.options.loop_interval:
+                time.sleep(self.options.loop_interval)
+        kept = shots if tr.retain else shots[-1:]
+        self.bus.log(f"🔂 自動結束：{end}，" + (f"保留 {len(kept)} 筆" if tr.retain else f"共量 {len(shots)} 筆，存最後一筆"))
+        self.bus.publish("trigger.end", run_id=self.run_id, index=i, count=len(shots), done=True, end=end,
+                         then=tr.then)
+        return PointRecord(index=i, setpoints=dict(ctx.setpoints), shots=kept, selected=len(kept) - 1,
+                           retained=tr.retain and len(kept) > 1), end
+
+    def _acquire_manual(self, i: int, ctx: RunContext, seed: Sequence[Dict[str, Any]] = (),
+                        retain_default: bool = False) -> Optional[PointRecord]:
+        shots: List[Dict[str, Any]] = list(seed)     # 1.0.36：條件觸發的那幾筆也留在暫存裡
         looping = bool(self.options.manual_loop)
         self.bus.publish("manual.waiting", run_id=self.run_id, index=i, setpoints=dict(ctx.setpoints), loop=looping)
         self.bus.log(f"🖐️ [手動模式] 第 {i + 1} 點" + ("循環量測中，按「記錄並下一點」繼續…" if looping else "等待指令…"))
+        if shots:
+            self.bus.publish("manual.shots", run_id=self.run_id, index=i, count=len(shots))
 
         def take() -> bool:
             s = self._shot(i, ctx)
@@ -458,7 +613,7 @@ class Runner:
                     if not shots:
                         self.bus.log("⚠️ 尚未量測任何數據，請先量測再確認", "warning")
                         continue
-                    retain = bool(arg)
+                    retain = retain_default if arg is None else bool(arg)
                     kept = list(shots) if retain else [shots[-1]]
                     if retain:
                         self.bus.log(f"📌 已保留 {len(kept)} 筆備選數據，進入下一點")

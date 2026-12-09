@@ -391,12 +391,42 @@ def inspect_nc(file, source, project_override=""):
         warnings.append("Point layout: entries are in measurement order with their actual setpoints.")
     tags_value = plain(file.attrs.get("tags", ""))
     tags = [v.strip() for v in tags_value.split(",") if v.strip()] if isinstance(tags_value, str) else names(tags_value)
-    return dict(created=created, meta=meta, trace_specs=trace_specs, axis_key=axis_key,
+    star = bool(scalar(file.attrs["star"])) if "star" in file.attrs else False
+    return dict(star=star, created=created, meta=meta, trace_specs=trace_specs, axis_key=axis_key,
                 axis_name=axis_name, axis_unit=axis_unit, axis_all=axis_all, layout="single" if single else layout,
                 axis=axis_all[:count], count=count, planned=planned, declared=declared, readers=readers,
                 complete=complete, warnings=warnings, timestamps=timestamps, retained=retained,
                 project=project_override or text(file.attrs.get("project", "")),
                 user=text(file.attrs.get("user", "")), tags=tags, source=source.label)
+
+
+def merge_marks(file_tags, file_star, marks=None):
+    """The tags and star a converted file gets: the source file's own, merged with the ones the Browser
+    shows for it (``marks``, may hold changes not yet written into the source):
+      tags     the file's (minus those the Browser removed and has not written yet) + the Browser's
+      star     a star change still waiting to be written wins; else starred in the file or the Browser
+    ``marks`` = {"tags": [...], "removed": [...], "star": bool, "star_pending": bool | None}."""
+    tags = [str(t) for t in (file_tags or []) if str(t).strip()]
+    star = bool(file_star)
+    if not marks:
+        return tags, star
+    removed = {str(t) for t in marks.get("removed") or ()}
+    merged = [t for t in tags if t not in removed]
+    for name in marks.get("tags") or ():
+        if str(name) not in merged:
+            merged.append(str(name))
+    pending = marks.get("star_pending")
+    star = bool(pending) if pending is not None else (star or bool(marks.get("star")))
+    return merged, star
+
+
+def _marks_for(marks, source):
+    if not marks or source.member is not None:
+        return None
+    try:
+        return marks.get(str(Path(source.path).resolve()))
+    except OSError:
+        return None
 
 
 def dataset(group, name, values, **kwargs):
@@ -412,7 +442,8 @@ def write_nc(file, out, source, info):
                              "comment": text(file.attrs.get("comment", "")),
                              "Step dimensions": dimensions, "arm_trig_mode": False,
                              "hardware_loop": False, "log_parallel": True, "logger_mode": False,
-                             "time_per_point": 0., "trig_channel": "", "wait_between": 0.})
+                             "time_per_point": 0., "trig_channel": "", "wait_between": 0.,
+                             "star": bool(info.get("star", False))})
         write_configuration(target, info["axis_name"], info["axis_unit"], axis, specs)
         data = target.create_group("Data")
         data.attrs.update({"Completed": info["complete"], "Entries, last trace": np.int32(1),
@@ -890,7 +921,7 @@ def publish_output(temp, destination, root, labels, replace, policy=RetryPolicy(
 
 
 def convert_one(source, root, project, on_conflict, preserve_folders=True, *, read_source=None,
-                workdir=None, before_publish=None, prepared=None, policy=RetryPolicy(), notify=None):
+                workdir=None, before_publish=None, prepared=None, policy=RetryPolicy(), notify=None, marks=None):
     record = {"source": source.label}
     temp = None
     try:
@@ -901,6 +932,7 @@ def convert_one(source, root, project, on_conflict, preserve_folders=True, *, re
                 info = None
             else:
                 info = inspect_nc(file, source, "" if preserve_folders else project)
+                info["tags"], info["star"] = merge_marks(info["tags"], info["star"], marks)
                 created = info["created"]
             folder = output_folder(root,source,created,preserve_folders)
             retry_io(lambda:folder.mkdir(parents=True,exist_ok=True),"output folder creation",policy,notify=notify)
@@ -1003,7 +1035,8 @@ class ProgressLedger:
 
 
 def convert_batch(inputs, output, *, project="", progress=None, cancel=None, on_conflict="keep", preserve_folders=True,
-                  local_cache=True, resume=False, activity=None, retry_policy=RetryPolicy()):
+                  local_cache=True, resume=False, activity=None, retry_policy=RetryPolicy(), marks=None):
+    """``marks``: {resolved source path: Browser tags / star} merged into the .nc outputs (merge_marks)."""
     root = Path(output).expanduser().resolve()
     sources = discover(inputs)
     # NC/ZIP inputs can live in the chosen database. Avoid re-importing HDF5
@@ -1055,7 +1088,8 @@ def convert_batch(inputs, output, *, project="", progress=None, cancel=None, on_
                     record = convert_one(source, root, project, on_conflict,preserve_folders,
                         read_source=read_source,workdir=Path(work),policy=retry_policy,notify=notify,
                         before_publish=lambda:confirm_source(source,signature,retry_policy,notify),
-                        prepared=lambda record:ledger.save(key,record,signature))
+                        prepared=lambda record:ledger.save(key,record,signature),
+                        marks=_marks_for(marks, source))
                 ledger.save(key,record,signature)
             except Cancelled:
                 report["cancelled"] = True

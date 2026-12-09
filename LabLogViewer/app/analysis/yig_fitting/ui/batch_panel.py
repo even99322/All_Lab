@@ -22,7 +22,12 @@ class BatchPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
 
-        bar = QHBoxLayout()
+        # v1.1.0: the plot toolbar wraps to a new line in a narrow window instead of cutting its labels off.
+        from PySide6.QtWidgets import QWidget
+        from app.gui.flow_layout import WrapRow
+        bar_host = WrapRow(self, spacing=6)
+        lay.addWidget(bar_host)
+        bar = bar_host.flow
         self.cmb_param = QComboBox()
         self.cmb_param.setMinimumWidth(140)
         self.cmb_x = QComboBox()
@@ -42,21 +47,40 @@ class BatchPanel(QWidget):
         self.btn_export = QPushButton("Export CSV")
         self.btn_import = QPushButton("Load CSV")
         self.btn_clear = QPushButton("Clear")
-        bar.addWidget(QLabel("Y:"))
-        bar.addWidget(self.cmb_param)
-        bar.addWidget(QLabel("X:"))
-        bar.addWidget(self.cmb_x)
+        for label, combo in (("Y:", self.cmb_param), ("X:", self.cmb_x)):
+            pair = QWidget(bar_host)
+            pair_layout = QHBoxLayout(pair)
+            pair_layout.setContentsMargins(0, 0, 0, 0)
+            pair_layout.setSpacing(4)
+            pair_layout.addWidget(QLabel(label))
+            pair_layout.addWidget(combo)
+            bar.addWidget(pair)
         for wdg in (self.chk_err, self.chk_ok_only, self.chk_skip_fixed, self.chk_track, self.chk_live):
             bar.addWidget(wdg)
         bar.addStretch()
-        lay.addLayout(bar)
+        from PySide6.QtWidgets import QToolButton
+        from app.gui.plot_interaction import PlotInteractionControls
+        from app.icons import make_icon_only
+        from app.theme import ANALYSIS_ICON_SIZE
+        self.plot_controls = PlotInteractionControls(self, ANALYSIS_ICON_SIZE, zoom=True)
+        for wdg in (self.plot_controls.btn_share, self.plot_controls.scope_label, self.plot_controls.scope_combo):
+            wdg.hide()
+        bar.addWidget(self.plot_controls)
+        self.plot_tools_row = bar
+        self.plot_buttons = []
+        for name, text, method in (("view_all", "View All", "view_all"), ("copy", "Copy Plot", "copy_plot"),
+                                   ("save", "Save Plot...", "save_plot_dialog")):
+            button = make_icon_only(QToolButton(self), name, text, ANALYSIS_ICON_SIZE, flat=True)
+            button.clicked.connect(lambda _c=False, m=method: getattr(self._active_plot(), m)())
+            bar.addWidget(button)
+            self.plot_buttons.append(button)
         # Buttons on their own row so their labels are never cut off in a narrow window.
         buttons = QHBoxLayout()
+        lay.addLayout(buttons)  # attach first: widgets added to a loose layout are owned by it in the bindings, and moving them later crashes
         for wdg in (self.btn_to_p0, self.btn_goto, self.btn_export, self.btn_import, self.btn_clear):
             wdg.setMinimumWidth(wdg.sizeHint().width())
             buttons.addWidget(wdg)
         buttons.addStretch()
-        lay.addLayout(buttons)
 
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels(COLS)
@@ -73,6 +97,15 @@ class BatchPanel(QWidget):
         self.fit_plot = FitPlotWidget(min_height=460)
         self.param_plot.pointClicked.connect(self.select_row)
         self.all_plot.pointClicked.connect(self.select_row)
+        from .plots import wire_navigation
+        self._last_plot = self.fit_plot
+        for plot in (self.all_plot, self.param_plot, self.fit_plot):
+            plot.canvas.mpl_connect("button_press_event", lambda _e, p=plot: setattr(self, "_last_plot", p))
+        wire_navigation(self.plot_controls, lambda: [p.toolbar for p in (self.all_plot, self.param_plot, self.fit_plot)])
+        from .plots import attach_readout, readout_label
+        self.readout = readout_label(self)
+        attach_readout(self.readout, [p.canvas for p in (self.all_plot, self.param_plot, self.fit_plot)])
+        self.plot_tools_row.addWidget(self.readout)
 
         # 參數圖：全部參數（小圖陣列）/ 單一參數
         self.plot_tabs = QTabWidget()
@@ -92,6 +125,10 @@ class BatchPanel(QWidget):
         main.setStretchFactor(1, 3)
         main.setSizes([380, 1000])
         lay.addWidget(main)
+
+    def _active_plot(self):
+        """The plot the toolbar buttons act on: the last one clicked (the result fit by default)."""
+        return getattr(self, "_last_plot", None) or self.fit_plot
 
     # ------------------------------------------------------------------
     def set_params(self, names, units):

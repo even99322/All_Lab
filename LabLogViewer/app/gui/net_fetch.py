@@ -56,6 +56,9 @@ def fetch(parent, path: str, max_bytes: int = net_cache.VIEWER_MAX_BYTES) -> boo
             dialog.setLabelText(f"Copying from the network drive…\n{Path(path).name}\n"
                                 f"{state['done'] / (1 << 20):.0f} / {total / (1 << 20):.0f} MB  ·  {rate:.1f} MB/s")
         worker.join(0.05)
+    # Closing a QProgressDialog emits canceled(): disconnect first, or a finished copy counted as cancelled and
+    # the file only opened on a second click (fixed 2026-12-05).
+    dialog.canceled.disconnect()
     dialog.close()
     dialog.deleteLater()
     return not state["cancel"]

@@ -3,6 +3,7 @@
 # flux：大範圍掃電流（磁場）、VNA 寬頻，看整體的 flux map（模式隨磁場的變化），掃完存一個檔。
 scheme: 1
 name: flux
+template_rev: 1                 # 1.0.36：步進 0.1 mA
 blocks:
 - kind: set
   id: a6set001
@@ -10,7 +11,7 @@ blocks:
   mode: sweep
   start: 0
   stop: 200
-  step: 1
+  step: 0.1
   unit: mA
   settle: 0.1
   axis_name: Average Current

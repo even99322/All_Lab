@@ -63,10 +63,13 @@ class LivePanel(QtWidgets.QWidget):
         self.dcw, self.vw = dcw, vw
         split.addWidget(dcw)
         split.addWidget(vw)
-        split.setStretchFactor(0, 4)
-        split.setStretchFactor(1, 6)
-        split.setSizes([420, 600])
+        split.setStretchFactor(0, 0)                 # 1.0.36：視窗變寬時多出來的給 VNA；電源欄維持記住的寬度
+        split.setStretchFactor(1, 1)
+        dcw.setMinimumWidth(460)
         split.setChildrenCollapsible(False)
+        self._dc_width = self._saved_dc_width()
+        split.splitterMoved.connect(lambda _pos, _i: self._save_dc_width())
+        self._split_done = False
         v.addWidget(split, 1)
         self.msg = QtWidgets.QLabel("")
         self.msg.setProperty("role", "muted")
@@ -78,6 +81,48 @@ class LivePanel(QtWidgets.QWidget):
         self.refresh_timer.timeout.connect(self._maybe_reload)
         self.refresh_timer.start(5000)
         self._last_conn: Optional[frozenset] = None
+
+    # ---- 1.0.36：電源欄的寬度記在這台電腦（LAB/live_prefs.json dc_width，預設 500）-------------------------
+    def _saved_dc_width(self) -> int:
+        import json
+
+        from ....paths import lab_path
+        try:
+            return int(json.loads(lab_path("live_prefs.json").read_text(encoding="utf-8")).get("dc_width") or 500)
+        except (OSError, ValueError, TypeError):
+            return 500
+
+    def _save_dc_width(self) -> None:
+        import json
+
+        from ....paths import lab_path
+        w = self.split.sizes()[0]
+        if w <= 0:
+            return
+        self._dc_width = w
+        f = lab_path("live_prefs.json")
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            d = d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            d = {}
+        d["dc_width"] = int(w)
+        try:
+            f.write_text(json.dumps(d), encoding="utf-8")
+        except OSError:
+            pass
+
+    def resizeEvent(self, ev) -> None:
+        """第一次大到放得下記住的寬度時套用一次（太早套用會被版面縮回去）。"""
+        super().resizeEvent(ev)
+        if not self._split_done and not self.dcw.isHidden() and self.split.width() >= self._dc_width + 300:
+            self._split_done = True
+            QtCore.QTimer.singleShot(0, self._apply_dc_width)
+
+    def _apply_dc_width(self) -> None:
+        total = sum(self.split.sizes()) or self.split.width()
+        w = max(self.dcw.minimumWidth(), min(self._dc_width, total - 300))
+        self.split.setSizes([w, max(300, total - w)])
 
     def set_compact(self, on: bool) -> None:
         """嵌在主視窗：只顯示 VNA 的 dB 曲線與「量測 / 循環」；電源群組、VNA 參數等在「⧉ 獨立視窗」。"""

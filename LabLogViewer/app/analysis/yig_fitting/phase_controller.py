@@ -618,10 +618,11 @@ class PhaseController(QObject):
         identity = (self.c.data or {}).get("identity") or ""
         module = self.c.module
         default_name = safe_stem(os.path.basename((self.c.data or {}).get("path", "YIG_analysis")))
-        path, _ = QFileDialog.getSaveFileName(
-            self.w, "Export location results", f"{default_name}_locations.csv", "CSV (*.csv)")
-        if not path:
+        name = f"{default_name}_locations.csv"
+        if self.c.ask_export(name, title="Export location results") is None:
             return
+        from .controller import unique_path
+        path = unique_path(self.c.out_path(name))
         fields = ("data_identity", "model_id", "model_version", "type", "method",
                   "trace_identity", "sweep_value", "frequency_hz", "frequency_ghz",
                   "phase_rad", "kappa_hz", "status", "origin")
@@ -897,6 +898,12 @@ class PhaseController(QObject):
             p.spin_kb.setValue(abs(res["shared"][kap]))
         p.lbl_gprog.setText(f"Complete: {res['message']} ({res['elapsed']:.1f} s)")
         p.txt.setPlainText(self.global_report())
+        if getattr(self.c, "source_path", None):
+            from app.pet.hooks import fit_done
+
+            recs = g.get("recs") or []
+            fit_done("global", self.c.source_path, len(recs),
+                     f"{g.get('meta', {}).get('func', '')}#{len(recs)}")   # 1.1.0: EXP by slices fitted
         self.update_fix_label()
         self.update_nodes()
         self.redraw()
@@ -987,7 +994,7 @@ class PhaseController(QObject):
             return
         meta, recs = self.global_records()
         c = self.c
-        path = os.path.join(c.output_dir(), f"{safe_stem(meta['file'])}_{meta['func']}_global_autosave.csv")
+        path = c.out_path(f"{safe_stem(meta['file'])}_{meta['func']}_global_autosave.csv")
         c.batch.set_records(meta, recs, dirty=True, autosave_path=path)
         self.w.tabs.setCurrentWidget(self.w.batch_panel)
         c.status("Global Linked Fit results sent to Continuous Fit for per-slice review")
@@ -996,12 +1003,11 @@ class PhaseController(QObject):
         if self.gres is None:
             return
         meta, recs = self.global_records()
-        path, _ = QFileDialog.getSaveFileName(
-            self.w, "Export Global Linked Fit Results",
-            os.path.join(self.c.output_dir(), f"{safe_stem(meta['file'])}_{meta['func']}_global.csv"),
-            "CSV (*.csv)")
-        if not path:
+        name = f"{safe_stem(meta['file'])}_{meta['func']}_global.csv"
+        if self.c.ask_export(name, title="Export Global Linked Fit Results") is None:
             return
+        from .controller import unique_path
+        path = unique_path(self.c.out_path(name))
         try:
             self.write_global(path, meta, recs)
         except Exception as e:
@@ -1016,7 +1022,20 @@ class PhaseController(QObject):
         self.p.plot.save_all_to(base + "_phase.png")
         with open(base + "_report.txt", "w", encoding="utf-8") as fh:
             fh.write(self.global_report())
+            fh.write(phase_faq_text())                     # v1.1.0: the questions people ask
         self.c.status(f"Exported {path} with _phase.png and _report.txt")
+
+
+def phase_faq_text() -> str:
+    """The phase / Node questions as plain text, in the program language (end of the global-fit report)."""
+    from .faq import phase_faq
+    from .report_lang import T, program_language, report_language
+
+    with report_language(program_language()):
+        lines = ["", "", T("常見問題", "Frequently asked questions"), "=" * 24]
+        for question, answer in phase_faq():
+            lines += ["", T("問：", "Q: ") + question, answer]
+    return "\n".join(lines) + "\n"
 
 
 def parse_ranges_points(text):

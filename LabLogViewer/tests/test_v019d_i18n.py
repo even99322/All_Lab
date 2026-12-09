@@ -13,6 +13,8 @@ import pytest
 APP = Path(__file__).resolve().parents[1] / "app"
 # Technical values that are shown as they are (solver names, icon ids, log messages, symbols ...)
 NOT_INTERFACE_TEXT = {
+    # data keys of drop-down items and pure format strings (EP fitting, figure builder)
+    "manual", "viewer", "fixed", "surface", "ZNA {}", "Port {}", "§4 · Trace {} · n = {} · {}", "DXF {}",
     # pet: developer-only menus (LLV_PET_DEV=1) and pure format strings around translated parts
     "LabLogViewer", "Test pet events", "Level (now {})", "Lv.{}", "{} · Lv.{}", "✓ {} · Lv.{}",
     "3D Surface — {}", "AND", "OR", "Magnitude |S|", "S_ideal =", "T_avg |S|", "Trace {} / {}{}", "Trace —", "__chi2",

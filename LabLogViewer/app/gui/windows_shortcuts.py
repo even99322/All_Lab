@@ -87,8 +87,79 @@ def update_shortcut_icons(number: int, folders: list[Path] | None = None, progra
     return changed
 
 
+# WScript.Shell cannot write a shortcut's AppUserModelID (the property that lets Windows file the
+# shortcut and the running program under one taskbar button), so a little C# does it through
+# IPropertyStore. Kept apart from the f-strings below because of its braces.
+_APP_ID_TYPE = r"""
+if (-not ('LabLogViewerLnk' -as [type])) { Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("00021401-0000-0000-C000-000000000046")] class LlvShellLink {}
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("0000010b-0000-0000-C000-000000000046")]
+interface LlvPersistFile {
+    void GetClassID(out Guid id);
+    [PreserveSig] int IsDirty();
+    void Load([MarshalAs(UnmanagedType.LPWStr)] string file, uint mode);
+    void Save([MarshalAs(UnmanagedType.LPWStr)] string file, bool remember);
+    void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string file);
+    void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string file);
+}
+[StructLayout(LayoutKind.Sequential, Pack = 4)] struct LlvPropertyKey { public Guid fmtid; public uint pid; }
+[StructLayout(LayoutKind.Explicit, Size = 24)] struct LlvPropVariant { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; }
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+interface LlvPropertyStore {
+    void GetCount(out uint count);
+    void GetAt(uint index, out LlvPropertyKey key);
+    void GetValue(ref LlvPropertyKey key, out LlvPropVariant value);
+    void SetValue(ref LlvPropertyKey key, ref LlvPropVariant value);
+    void Commit();
+}
+public static class LabLogViewerLnk {
+    static LlvPropertyKey Key() {
+        LlvPropertyKey key = new LlvPropertyKey();
+        key.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); key.pid = 5;   // PKEY_AppUserModel_ID
+        return key;
+    }
+    public static void SetAppId(string path, string appId) {
+        object link = new LlvShellLink();
+        ((LlvPersistFile)link).Load(path, 2);                                           // STGM_READWRITE
+        LlvPropertyKey key = Key();
+        LlvPropVariant value = new LlvPropVariant();
+        value.vt = 31; value.p = Marshal.StringToCoTaskMemUni(appId);                   // VT_LPWSTR
+        try { ((LlvPropertyStore)link).SetValue(ref key, ref value); ((LlvPropertyStore)link).Commit(); }
+        finally { Marshal.FreeCoTaskMem(value.p); }
+        ((LlvPersistFile)link).Save(path, true);
+    }
+    public static string GetAppId(string path) {
+        object link = new LlvShellLink();
+        ((LlvPersistFile)link).Load(path, 0);
+        LlvPropertyKey key = Key();
+        LlvPropVariant value;
+        ((LlvPropertyStore)link).GetValue(ref key, out value);
+        return value.vt == 31 ? Marshal.PtrToStringUni(value.p) : "";
+    }
+}
+'@ }
+"""
+
+
+def set_shortcut_app_id(link: str | Path, app_id: str | None = None) -> None:
+    """Give a shortcut the program's AppUserModelID (see app_icon.set_windows_app_id)."""
+    app_id = app_id or app_icon.WINDOWS_APP_IDS["main"]
+    _powershell(_APP_ID_TYPE + f"[LabLogViewerLnk]::SetAppId({_quote(str(link))},{_quote(app_id)})")
+
+
+def shortcut_app_id(link: str | Path) -> str:
+    """The AppUserModelID stored in a shortcut ('' when it has none)."""
+    return _powershell(_APP_ID_TYPE + f"[LabLogViewerLnk]::GetAppId({_quote(str(link))})").strip()
+
+
 def create_desktop_shortcut(number: int) -> str:
-    """Create (or replace) the Desktop shortcut with icon ``number``; returns its path."""
+    """Create (or replace) the Desktop shortcut with icon ``number``; returns its path.
+
+    The shortcut carries the same AppUserModelID as the running program, so it and the open
+    window share one taskbar button (and pinning the window pins this shortcut).
+    """
     program = Path(sys.executable)
     link = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / SHORTCUT_NAME
     script = (
@@ -97,6 +168,10 @@ def create_desktop_shortcut(number: int) -> str:
         f"$s.IconLocation={_quote(str(icon_file(number)) + ',0')};$s.Save()"
     )
     _powershell(script)
+    try:
+        set_shortcut_app_id(link)
+    except (OSError, subprocess.SubprocessError):
+        pass                                    # the shortcut still works, just without the shared ID
     refresh_shell()
     return str(link)
 

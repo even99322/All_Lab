@@ -14,4 +14,6 @@ cryptography>=43        # tested 48.0.1 - Network Workspace encryption
 ezdxf>=1.3              # tested 1.4.4 - Scientific Figure Builder reads DXF
 shapely>=2.0            # tested 2.1.2 - polygon operations for figures
 python-pptx>=1.0        # tested 1.0.2 - PowerPoint export
+reportlab>=4.4.9        # EP report layout and embedded fonts
+pypdf>=6.21.4           # EP report attachments
 pytest>=7.4             # tested 9.1.1 - only needed to run the tests

@@ -21,7 +21,7 @@ from mpl_toolkits.mplot3d import proj3d
 
 from app.palette import SURFACE_3D
 from app.localization import get_localization_manager
-from app.gui.plot_2d_widget import get_colormap, robust_color_limits
+from app.gui.plot_2d_widget import get_colormap, is_db_magnitude, robust_color_limits
 from app.visualization3d.data import prepare_surface_grid, normalize_axis_for_scene
 from app.visualization3d.policy import RenderingPolicy, RenderingDecision
 from app.visualization3d.state import CameraState3D
@@ -146,7 +146,8 @@ class TransparentSurfaceRenderer(QWidget):
         self._source_height_grid = grid
         self._source_color_grid = color if color is not None else grid
         self._colormap_name = cmap
-        self._color_range = limits or robust_color_limits(self._source_color_grid.z_values)
+        self._color_range = limits or robust_color_limits(self._source_color_grid.z_values,
+                                                          keep_low=is_db_magnitude(self._source_color_grid))
         self._policy = policy
 
     def set_grid_async(self, grid, *, color_grid=None, colormap="LabLog BWR", color_range=None,
@@ -311,7 +312,8 @@ class TransparentSurfaceRenderer(QWidget):
         if colormap is not None:
             self._colormap_name = colormap
         if self._source_color_grid is not None:
-            limits = color_range or robust_color_limits(self._source_color_grid.z_values)
+            limits = color_range or robust_color_limits(self._source_color_grid.z_values,
+                                                        keep_low=is_db_magnitude(self._source_color_grid))
             if not np.isfinite(limits).all() or limits[0] >= limits[1]:
                 raise ValueError("Color minimum must be less than maximum.")
             self._color_range = limits

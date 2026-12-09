@@ -116,6 +116,9 @@ class FitController(QObject):
         w.btn_outdir.clicked.connect(self.browse_output_dir)
         w.btn_outdir_open.clicked.connect(self.open_output_dir)
         w.txt_outdir.textChanged.connect(lambda _: self.update_outdir_label())
+        w.txt_out_name.textChanged.connect(lambda _: self.update_outdir_label())
+        for button in getattr(w, "report_buttons", ()):
+            button.clicked.connect(self.export_summary_report)
         w.cmb_func.currentIndexChanged.connect(lambda _: self.on_func_changed())
         w.table.itemChanged.connect(lambda _: self.batch.on_window2_changed())
 
@@ -607,7 +610,59 @@ class FitController(QObject):
         d = self.w.txt_outdir.text().strip()
         if not d:
             d = default_output_dir(self.data["path"] if self.data else None)
+        name = self.common_name()
+        if name:                                    # v1.1.0: everything goes in a folder of the common name
+            d = os.path.join(d, name)
         return ensure_dir(d) if create else d
+
+    def ask_export(self, sample_file, *, report=False, title="Export"):
+        """The export window (folder, common name, report language); None when cancelled (v1.1.0).
+
+        ``sample_file`` is the file name to preview, or a function of the report language giving it.
+        """
+        from .cpaep.report import prefixed
+
+        default = default_output_dir(self.data["path"] if self.data else None)
+
+        def preview(folder, name, language):
+            base = os.path.join(folder or default, name) if name else (folder or default)
+            sample = sample_file(language) if callable(sample_file) else sample_file
+            return os.path.join(base, prefixed(sample, name)) if sample else base
+
+        return self.w.ask_export(report=report, default_folder=default, preview=preview, title=title)
+
+    def base_output_dir(self) -> str:
+        d = self.w.txt_outdir.text().strip()
+        return d or default_output_dir(self.data["path"] if self.data else None)
+
+    def export_summary_report(self):
+        """v1.1.0: summary PDF + tables + plots of this session in one folder (like the EP export)."""
+        from .general_report import PDF_NAMES, available, export_general_report
+
+        if not any(available(self).values()):
+            QMessageBox.information(self.w, "Summary Report", "There are no fit results to export yet.")
+            return
+        if self.ask_export(lambda language: PDF_NAMES[language], report=True, title="Export Summary Report") is None:
+            return
+        try:
+            folder = export_general_report(self, self.base_output_dir(), self.w.report_language(), self.common_name())
+        except Exception as error:  # noqa: BLE001 - shown to the user
+            QMessageBox.warning(self.w, "Summary Report", str(error))
+            return
+        self.status(f"Summary report written to {folder}")
+
+    def common_name(self) -> str:
+        """The optional name every output folder and file starts with (Settings · Output)."""
+        from .cpaep.report import clean_prefix
+
+        edit = getattr(self.w, "txt_out_name", None)
+        return clean_prefix(edit.text()) if edit is not None else ""
+
+    def out_path(self, file_name: str, create=True) -> str:
+        """A file in the output folder, its name starting with the common name when there is one."""
+        from .cpaep.report import prefixed
+
+        return os.path.join(self.output_dir(create=create), prefixed(file_name, self.common_name()))
 
     def update_outdir_label(self):
         self.w.lbl_outdir.setText("Output folder: " + self.output_dir(create=False))
@@ -761,9 +816,11 @@ class FitController(QObject):
             from app._guard import gate
 
             gate.note_operation(self.source_path)      # a fit counts as a data operation
-            from app.pet.hooks import research
+            from app.pet.hooks import fit_done
 
-            research("analysis", f"yig|{self.source_path}", per_day=True)
+            meta = ctx.get("meta", {}) if isinstance(ctx, dict) else {}
+            fit_done("single", self.source_path, 1,
+                     f"{meta.get('func', '')}#{meta.get('idx', '')}")   # 1.1.0: fit EXP (half a measurement)
         self.fit_result = res
         self.w.table.set_fit(res["params"], res["errors"])
         self.w.txt_result.setPlainText(format_report(ctx["meta"], ctx["names"], ctx["units"], res))
@@ -788,10 +845,11 @@ class FitController(QObject):
     def export_result(self):
         if not self.fit_result:
             return
-        path, _ = QFileDialog.getSaveFileName(
-            self.w, "Export Fit Result", self.single_result_path(), "CSV (*.csv)")
-        if path:
-            self.write_single_result(path)
+        meta = self.fit_ctx["meta"]
+        if self.ask_export(f"{safe_stem(meta['file'])}_{meta['func']}_slice{meta['idx']}.csv",
+                           title="Export Fit Result") is None:
+            return
+        self.write_single_result(unique_path(self.single_result_path()))
 
     def single_result_path(self, stamp=False):
         meta = self.fit_ctx["meta"]
@@ -799,7 +857,7 @@ class FitController(QObject):
         if stamp:
             import time
             name += time.strftime("_%Y%m%d-%H%M%S")
-        return os.path.join(self.output_dir(), name + ".csv")
+        return self.out_path(name + ".csv")
 
     def write_single_result(self, path):
         meta = self.fit_ctx["meta"]
@@ -840,3 +898,14 @@ class FitController(QObject):
             self.status(f"Loaded {path}")
         except Exception as e:
             QMessageBox.critical(self.w, "Load Failed", str(e))
+
+
+def unique_path(path: str) -> str:
+    """The path itself, or name_2, name_3 ... when a file of that name exists (exports never overwrite)."""
+    if not os.path.exists(path):
+        return path
+    stem, suffix = os.path.splitext(path)
+    index = 2
+    while os.path.exists(f"{stem}_{index}{suffix}"):
+        index += 1
+    return f"{stem}_{index}{suffix}"

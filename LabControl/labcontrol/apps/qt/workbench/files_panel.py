@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import datetime as _dt
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt
@@ -232,6 +232,29 @@ class FilePanel(QtWidgets.QTabWidget):
         f.addRow("重試次數", self.retries)
         f.addRow("每點重複量測", self.repeat)
         f.addRow("自動判斷", self.dip)
+        # 1.0.36：條件觸發
+        trig = QtWidgets.QFrame()
+        trig.setObjectName("triggerSection")
+        tv = QtWidgets.QVBoxLayout(trig)
+        tv.setContentsMargins(0, 0, 0, 0)
+        th = QtWidgets.QHBoxLayout()
+        self.trig_on = QtWidgets.QCheckBox("啟用")
+        self.trig_on.setObjectName("triggerEnabled")
+        self.trig_on.setToolTip("自動掃描中某一點量到的數據符合條件 → 進入手動步進（可自動結束）/ 暫停 / 停止")
+        self.trig_edit = QtWidgets.QPushButton("設定…")
+        self.trig_edit.setObjectName("triggerEdit")
+        th.addWidget(self.trig_on)
+        th.addWidget(self.trig_edit)
+        th.addStretch()
+        tv.addLayout(th)
+        self.trig_sum = QtWidgets.QLabel()
+        self.trig_sum.setObjectName("triggerSummary")
+        self.trig_sum.setWordWrap(True)
+        self.trig_sum.setStyleSheet("font-size:11px;")
+        tv.addWidget(self.trig_sum)
+        f.addRow("🎯 條件觸發", trig)
+        self.trig_on.toggled.connect(self._trig_toggled)
+        self.trig_edit.clicked.connect(self.edit_triggers)
         note = QtWidgets.QLabel("數值 0 = 使用儀器的斜坡速率。各軸「掃完後回到第一點 / 停在最後」在該掃描節點設定。"
                                 "沒改過的欄位使用 settings.yaml 的 run_defaults。")
         note.setWordWrap(True)
@@ -616,6 +639,50 @@ class FilePanel(QtWidgets.QTabWidget):
                 s.run[key] = value
         self._mutate(fn)
 
+    # ---- 1.0.36 條件觸發 ----------------------------------------------------------------------
+    def _trig_config(self) -> Optional[Dict[str, Any]]:
+        cfg = self.doc.scheme.run.get("triggers")
+        if cfg is None:
+            cfg = setting("run_defaults.triggers", None)
+        return dict(cfg) if isinstance(cfg, dict) else None
+
+    def trigger_channels(self) -> List[str]:
+        return list(dict.fromkeys(t for m in self.doc.result.measures for t in m.traces)) or ["S21"]
+
+    def _trig_toggled(self, on: bool) -> None:
+        cfg = self._trig_config() or {}
+        if on and not cfg.get("conditions"):        # 還沒有條件：直接開設定視窗
+            self.trig_on.blockSignals(True)
+            self.trig_on.setChecked(False)
+            self.trig_on.blockSignals(False)
+            self.edit_triggers(enable=True)
+            return
+        self._run("triggers", {**cfg, "enabled": bool(on)})
+        self._trig_load()
+
+    def edit_triggers(self, _checked: bool = False, enable: bool = False) -> None:
+        from ..trigger_dialog import edit_triggers
+
+        cfg = self._trig_config() or {}
+        if enable:
+            cfg["enabled"] = True
+        new = edit_triggers(self, cfg, self.trigger_channels())
+        if new is not None:
+            self._run("triggers", new)
+        self._trig_load()
+
+    def _trig_load(self) -> None:
+        from ..trigger_dialog import summary
+
+        cfg = self._trig_config()
+        on = bool(cfg and cfg.get("enabled", True) and cfg.get("conditions"))
+        self.trig_on.blockSignals(True)
+        self.trig_on.setChecked(on)
+        self.trig_on.blockSignals(False)
+        text = summary(cfg)
+        self.trig_sum.setText(text if on else (f"（關閉）{text}" if cfg and cfg.get("conditions") else text))
+        self.trig_sum.setStyleSheet("font-size:11px;" + ("" if on else "color:palette(placeholder-text);"))
+
     def _dip(self, on: bool) -> None:
         def fn(s):
             s.hooks = [h for h in s.hooks if h.get("type") != "dip_shape_pause"]
@@ -680,6 +747,7 @@ class FilePanel(QtWidgets.QTabWidget):
             self.retries.setValue(int(run.get("retries", 1)))
             self.repeat.setValue(max(1, int(run.get("repeat_shots", 1) or 1)))
             self.dip.setChecked(any(h.get("type") == "dip_shape_pause" and h.get("enabled", True) for h in s.hooks))
+            self._trig_load()
         finally:
             self._loading = False
         self._refresh_derived()

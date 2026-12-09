@@ -650,12 +650,16 @@ class Result:
 
 
 def convert_file(src: str | Path, to: str, folder: str | Path | None = None, engine: str = "auto",
-                 labber_python: str = "") -> Result:
-    """Convert one file. ``to`` is "hdf5" (Labber) or "nc" (Lab Control). Never overwrites."""
+                 labber_python: str = "", marks: dict | None = None) -> Result:
+    """Convert one file. ``to`` is "hdf5" (Labber) or "nc" (Lab Control). Never overwrites.
+    ``marks``: the Browser's tags / star for the source, merged with the file's own (v1.0.11)."""
+    from app.core.labber_db.converter import merge_marks
+
     src = str(src)
     result = Result(src)
     try:
         sweep = load_sweep(src)
+        sweep.tags, sweep.star = merge_marks(sweep.tags, sweep.star, marks)
         result.notes = list(sweep.notes)
         if not sweep.complete:
             result.notes.append("Partial measurement: only the recorded points were converted.")
@@ -685,7 +689,7 @@ def convert_file(src: str | Path, to: str, folder: str | Path | None = None, eng
 
 def convert_files(paths, to: str, folder=None, engine: str = "auto", labber_python: str = "",
                   progress: Callable[[int, int, str], None] | None = None,
-                  cancelled: Callable[[], bool] | None = None) -> list[Result]:
+                  cancelled: Callable[[], bool] | None = None, marks: dict | None = None) -> list[Result]:
     out = []
     paths = list(paths)
     for k, p in enumerate(paths):
@@ -693,7 +697,7 @@ def convert_files(paths, to: str, folder=None, engine: str = "auto", labber_pyth
             break
         if progress is not None:
             progress(k, len(paths), str(p))
-        out.append(convert_file(p, to, folder, engine, labber_python))
+        out.append(convert_file(p, to, folder, engine, labber_python, (marks or {}).get(str(Path(p).resolve()))))
     if progress is not None:
         progress(len(paths), len(paths), "")
     return out

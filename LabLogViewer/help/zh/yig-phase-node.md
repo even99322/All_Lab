@@ -62,7 +62,7 @@ T、φ_ref、f_ref 可以手動輸入；手動改值後，Node 位置與圖會�
 所有片一起擬合：每個參數在表格中指定角色——**Per Slice**（每片各自，例如 `w_m`、`A`、`phi_0`）、**Shared**（全部共用，例如 `kappa_b`、`alpha_r`、`t`）、**Fixed**、**Phase Line**（只有 φ 能用，由 T 與 φ_ref 決定）。**Reset Roles** 恢復自動建議。
 - **Fit T／Fit φref**：是否連 T、φ_ref 一起擬合（預設都擬合）。
 - **Slice Stride**、**Use successful slices only**（預設開）、**max nfev**（預設 200，每次評估包含全部片）。
-- 完成後報告列出共用參數 ± 誤差、相位線、每片參數與 R²、物理 Node 頻率。**Shared Values → Parameter Initials** 把共用值寫回參數表；**Send Results to Continuous Fit** 把每片結果送到連續擬合分頁檢視；**Export Global Fit CSV** 輸出。
+- 完成後報告列出共用參數 ± 誤差、相位線、每片參數與 R²、物理 Node 頻率。**Shared Values → Parameter Initials** 把共用值寫回參數表；**Send Results to Continuous Fit** 把每片結果送到連續擬合分頁檢視；**Export Global Fit CSV** 輸出（附參數圖與 `_report.txt` 報告文字，文字檔尾附相位／Node 的常見問題）。
 
 ## 輸出與資料安全
 - **Export Location Results CSV...** 輸出位置結果表；全域擬合有自己的 CSV；報告文字可從右側文字框複製。
@@ -76,3 +76,10 @@ T、φ_ref、f_ref 可以手動輸入；手動改值後，Node 位置與圖會�
 - **「The T search range is too large」**：頻率範圍太寬或上限太大；降低 **T Search Maximum**。
 - **全域擬合「There are no free parameters」或「Fewer than two usable slices」**：檢查角色設定（全部是 Fixed？）與 **Use successful slices only**。
 - **Soft link 報錯「requires the phase parameter to be free」**：參數表中 `phi` 被勾了 Fixed。
+
+## 常見問題
+- **相位線 T 是什麼？為什麼一定是正的？** φ(f_m) = φ_ref + 2π·T·(f_m − f_ref)，T = x／v_g（YIG 位置除以群速度，單位 ns），Node 間距 = 1／(2T)。κ_eff = κ_b·sin²φ 對 φ → −φ 對稱，所以從 κ_eff 分不出 T 的正負，程式慣例回報 T > 0。
+- **Physical 和 Coarse 的 Node 差在哪？可以混用嗎？** Physical 由相位線算出 φ = nP（Node）與 (n + ½)P（Antinode），只在模型宣告 κ_m = κ_b·sin²φ 時才有，可寫進報告；Coarse 是由凹陷深度找出的經驗候選。兩者不能混用，Coarse 只適合當作估計相位線的輸入或大略位置。
+- **Node 位置對不上 2D 圖怎麼辦？** T 可能挑到倍數或分數週期。調整 T 搜尋上限（先設小一點），或用凹陷候選頻率交叉比對；頻率範圍太短、看不到 κ_eff 起伏時，T 基本上無法決定。
+- **Hard link 和 Soft link 怎麼選？** Hard link 的 φ 完全由相位線決定，適合相位線已可靠時；Soft link 讓 φ 在預測值 ± 範圍內仍可擬合，適合相位線還不確定時。若每片同時放開 κ_b 與 γ_0，f_m 會無法辨識，建議固定共用參數。
+- **全域連結擬合的誤差為什麼比較小？** 共用參數（κ_b、α_r 等）由所有切片一起決定，資料量多很多，而且相位依 T 連結，參數間的取捨被限制住。代價是一片壞資料會影響全部；請確認每片 R² 的最小值與中位數都不低。

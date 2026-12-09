@@ -4,8 +4,8 @@
 ## Shortest procedure
 1. **Choose a mark tool.** Toolbar **Mark Tool** → **Point Mark** (or Range, Horizontal Range, Rectangle Range, Horizontal Line, Vertical Line, Crosshair). ![](marks_tool.png)
 2. **Place it.** Click **Add** (the button reads "Click Plot...") and click on the curve. A Point Mark snaps to the nearest data point and is named M1, M2 ...; a **Range** or **Horizontal Range** needs two clicks (start, end) and a **Rectangle Range** two clicks too (one corner, then the opposite corner); the status line tells which click is next. ![](marks_place.png)
-3. **Read values.** **MARKS** on the left lists every mark with X and Y; **Show values on plot** writes them on the plot. Drag a mark to move it. ![](marks_values.png)
-4. **Local analysis.** **LOCAL ANALYSIS**: choose a **Region** (e.g. Around Selected Mark) and an **Operation** (Peak / Trough / Half-Peak ...), select a target mark, then **Find**. A Point Mark is placed at the result and the values are listed. ![](marks_analysis.png)
+3. **Read values.** The **Marks** button at the end of the Mark Tool row (it shows the count when there are marks) opens the small **Marks & Local Analysis** window, which lists every mark with X and Y. Tick **Always on top** to keep it above the Viewer; **Dock to Sidebar** puts it back into the left sidebar and **Pop Out** there makes it a window again (your choice is remembered); **Show values on plot** writes them on the plot. Drag a mark to move it. ![](marks_values.png)
+4. **Local analysis.** **LOCAL ANALYSIS**, in the same window: choose a **Region** (e.g. Around Selected Mark) and an **Operation** (Peak / Trough / Half-Peak ...), select a target mark, then **Find**. A Point Mark is placed at the result and the values are listed. ![](marks_analysis.png)
 5. **Mark a span instead of a point.** Choose **Horizontal Range** (two clicks = two Y values) or **Rectangle Range** (two clicks = opposite corners), then drag any edge or corner to adjust. ![](marks_ranges.png)
 
 ## What the result means

@@ -47,8 +47,15 @@ def test_typed_file_name_counts_without_enter(win, tmp_path):
     t = time.time()
     while win.monitor.busy and time.time() - t < 60:
         _pump(0.05)
-    _pump(0.5)
-    names = [p.name for p in tmp_path.rglob("*") if p.is_file()]
+    # 1.0.36：存檔在背景執行緒，量測結束後才開始；第一次存 .nc 要載入存檔套件（約 1 秒以上），
+    # 原本固定只等 0.5 秒 → 檔案還沒寫好就檢查而失敗。改成等到檔案出現（最多 30 秒）。
+    t = time.time()
+    names = []
+    while time.time() - t < 30:
+        _pump(0.1)
+        names = [p.name for p in tmp_path.rglob("*") if p.is_file()]
+        if any(n.startswith("my_run") for n in names):
+            break
     assert any(n.startswith("my_run") for n in names), names
     assert not any("aaa" in n for n in names)
     assert not list(tmp_path.rglob("_raw"))           # 預設不另存 _raw/

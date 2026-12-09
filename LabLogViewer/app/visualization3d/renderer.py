@@ -40,7 +40,18 @@ def _transform_label(transform: str) -> str:
         "phase_deg": "Phase (deg)", "phase_rad": "Phase (rad)",
         "phase_unwrapped_deg": "Unwrapped Phase (deg)",
         "phase_unwrapped_rad": "Unwrapped Phase (rad)",
+        "power": "Power |S|²", "group_delay_ns": "Group delay",
     }.get(transform, transform.replace("_", " "))
+
+
+def value_title(grid) -> tuple[str, str | None]:
+    """v1.0.11: "Magnitude (dB) · d/dx" and its unit (the Operation's unit when one is applied)."""
+    label = _transform_label(str(getattr(grid, "transform", "raw")))
+    operation = getattr(grid, "operation_label", "") or ""
+    if operation:
+        label = f"{label} · {operation}"
+    unit = getattr(grid, "display_unit", None)
+    return label, (unit if (operation or unit) else getattr(grid, "z_unit", None))
 
 
 def map_surface_colors(values: np.ndarray, colormap: str,
@@ -364,19 +375,37 @@ class _SurfaceInteractionFilter(QObject):
 
 
 class _ColorRamp(QWidget):
+    """The colour bar beside a 3D plot, with round tick labels (1 / 5 x 10^n, v1.0.11) instead of the exact
+    ends of the colour range."""
+
+    BAR = 18
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._rgba = np.zeros((256, 4), dtype=np.uint8)
-        self.setMinimumWidth(28)
+        self._range: tuple[float, float] | None = None
+        self.setMinimumWidth(self.BAR + 8)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
 
     def set_colors(self, rgba: np.ndarray) -> None:
         self._rgba = np.asarray(rgba, dtype=np.uint8).copy()
         self.update()
 
+    def set_range(self, low: float, high: float) -> None:
+        from app.visualization3d.nice_ticks import label, nice_ticks
+
+        self._range = (float(low), float(high)) if high > low else None
+        values, decimals = nice_ticks(low, high) if self._range else ([], 0)
+        texts = [label(value, decimals) for value in values]
+        width = max((self.fontMetrics().horizontalAdvance(text) for text in texts), default=0)
+        self.setFixedWidth(self.BAR + 8 + (width + 8 if texts else 0))
+        self.update()
+
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API spelling
         painter = QPainter(self)
-        rect = self.rect().adjusted(4, 1, -4, -1)
+        margin = self.fontMetrics().height() // 2 + 1 if self._range else 1
+        rect = self.rect().adjusted(4, margin, 0, -margin)
+        rect.setWidth(self.BAR)
         gradient = QLinearGradient(rect.left(), rect.bottom(), rect.left(), rect.top())
         count = max(1, len(self._rgba) - 1)
         for index, rgba in enumerate(self._rgba):
@@ -384,6 +413,18 @@ class _ColorRamp(QWidget):
         painter.fillRect(rect, gradient)
         painter.setPen(QPen(QColor(SURFACE_3D["colorbar_outline"]), 1))
         painter.drawRect(rect)
+        if self._range is None:
+            return
+        from app.visualization3d.nice_ticks import label, nice_ticks
+
+        low, high = self._range
+        values, decimals = nice_ticks(low, high)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        metrics = self.fontMetrics()
+        for value in values:
+            y = rect.bottom() - (value - low) / (high - low) * rect.height()
+            painter.drawLine(int(rect.right()), int(y), int(rect.right()) + 4, int(y))
+            painter.drawText(int(rect.right()) + 7, int(y + metrics.ascent() / 2 - 1), label(value, decimals))
 
 
 class InteractiveColorbar(QWidget):
@@ -526,6 +567,19 @@ class SurfaceRenderer(QWidget):
             def stringForValue(self, value, _format):  # noqa: N802 - Qt API spelling
                 return f"{self.mapping.physical_value(float(value)):.6g}"
 
+            def recalculate(self):  # noqa: D401 - Qt API
+                """Ticks on round numbers (1 / 5 x 10^n), not equal parts of the data range (v1.0.11)."""
+                from app.visualization3d.nice_ticks import axis_ticks
+
+                axis = self.axis()
+                positions, texts = axis_ticks(lambda value: self.mapping.physical_value(value),
+                                              float(axis.min()), float(axis.max())) if axis is not None else ([], [])
+                if len(positions) < 2:
+                    return super().recalculate()
+                self.setGridPositions(positions)
+                self.setLabelPositions(positions)
+                self.setLabelStrings(texts)
+
         self._QSurfaceDataItem = QSurfaceDataItem
         self._Q3DCamera = Q3DCamera
         self._Q3DTheme = Q3DTheme
@@ -609,6 +663,8 @@ class SurfaceRenderer(QWidget):
         self.color_low = QLabel("—")
         self.color_low.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.color_ramp = _ColorRamp()
+        self.color_high.hide()                            # v1.0.11: the bar shows round ticks instead
+        self.color_low.hide()
         self.horizontal_colorbar = InteractiveColorbar()
         self.horizontal_colorbar.hide()
         self.horizontal_colorbar.levels_changed.connect(self.color_range_changed)
@@ -1096,6 +1152,7 @@ class SurfaceRenderer(QWidget):
         self.color_title.setText(color_label)
         self.color_high.setText(f"{high:.5g}")
         self.color_low.setText(f"{low:.5g}")
+        self.color_ramp.set_range(low, high)              # round ticks on the bar; the exact ends stay hidden
         span = (float(np.min(cloud.color_values)), float(np.max(cloud.color_values)))
         if span[0] >= span[1]:
             span = (float(low), float(high))
@@ -1385,6 +1442,7 @@ class SurfaceRenderer(QWidget):
         )
         self.color_high.setText(f"{high:.5g}")
         self.color_low.setText(f"{low:.5g}")
+        self.color_ramp.set_range(low, high)              # round ticks on the bar; the exact ends stay hidden
         self._color_range = (float(low), float(high))
         finite_source = np.asarray(
             self._source_color_grid.z_values if self._source_color_grid is not None else values,
@@ -1918,7 +1976,7 @@ class SurfaceRenderer(QWidget):
             graph_size.height() * scale,
             QImage.Format.Format_ARGB32_Premultiplied,
         )
-        image.fill(Qt.GlobalColor.white)
+        image.fill(QColor(getattr(self._plot_colors, "background", None) or "#ffffff"))   # the scene's own background
         painter = QPainter(image)
         painter.drawImage(0, 0, scene)
         if bar_width:

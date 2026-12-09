@@ -62,7 +62,7 @@ T, φ_ref and f_ref can be typed in; Node positions and plots update immediately
 All slices are fitted together. Give each parameter a role in the table: **Per Slice** (e.g. `w_m`, `A`, `phi_0`), **Shared** (e.g. `kappa_b`, `alpha_r`, `t`), **Fixed**, **Phase Line** (φ only, from T and φ_ref). **Reset Roles** restores the suggestion.
 - **Fit T / Fit φref**: also fit T and φ_ref (both on by default).
 - **Slice Stride**, **Use successful slices only** (on by default), **max nfev** (default 200; each evaluation covers all slices).
-- The report lists shared parameters ± errors, the phase line, per-slice parameters and R², and physical Node frequencies. **Shared Values → Parameter Initials** writes shared values to the table; **Send Results to Continuous Fit** shows per-slice results there; **Export Global Fit CSV** saves them.
+- The report lists shared parameters ± errors, the phase line, per-slice parameters and R², and physical Node frequencies. **Shared Values → Parameter Initials** writes shared values to the table; **Send Results to Continuous Fit** shows per-slice results there; **Export Global Fit CSV** saves them (with the plot and a `_report.txt` whose end lists the phase / Node questions).
 
 ## Output and data safety
 - **Export Location Results CSV...** saves the location table; the global fit has its own CSV; the report text can be copied from the text box.
@@ -76,3 +76,10 @@ All slices are fitted together. Give each parameter a role in the table: **Per S
 - **"The T search range is too large"**: the band is very wide or the maximum too large; lower **T Search Maximum**.
 - **Global fit: "There are no free parameters" or "Fewer than two usable slices"**: check the roles (all Fixed?) and **Use successful slices only**.
 - **Soft link: "requires the phase parameter to be free"**: `phi` is ticked Fixed in the parameter table.
+
+## Frequently asked questions
+- **What is the phase line T, and why is it always positive?** φ(f_m) = φ_ref + 2π·T·(f_m − f_ref), with T = x / v_g (YIG position over group velocity, in ns); the Node spacing is 1/(2T). κ_eff = κ_b·sin²φ is symmetric under φ → −φ, so the sign of T cannot be told from κ_eff; by convention T > 0 is reported.
+- **Physical vs Coarse Nodes: can they be mixed?** Physical Nodes come from the phase line, φ = nP (Node) and (n + ½)P (Antinode), only when the model declares κ_m = κ_b·sin²φ, and can be reported; Coarse ones are empirical candidates from dip depth. Do not mix them; Coarse is only a rough position or an input for estimating the phase line.
+- **The Nodes do not line up with the 2D map. What now?** T may have picked a multiple or fraction of the period. Change the T search maximum (start smaller) or cross-check with dip-candidate frequencies; when the range is too short to show the κ_eff ripple, T cannot be determined.
+- **Hard link or soft link?** A hard link sets φ entirely from the phase line, for a reliable phase line; a soft link still fits φ within ± a range of the prediction, for an uncertain one. Freeing κ_b and γ_0 on every slice makes f_m unidentifiable, so fix the shared parameters.
+- **Why are global-fit errors smaller?** Shared parameters (κ_b, α_r …) are fixed by all slices together, with far more data, and the phase is linked through T, which limits the trade-offs between parameters. The cost is that one bad slice affects all; check that the minimum and median per-slice R² are not low.

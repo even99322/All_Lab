@@ -41,6 +41,7 @@ class PanelState:
         self.polling = True
         self.active: List[str] = []
         self.values: Dict[str, float] = {}
+        self.outputs: Dict[str, bool] = {}          # 1.0.36：輸出開關（⏻ 按鈕）
         self.last_set: Dict[str, float] = {}
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._poll_loop, daemon=True, name="web-poll")
@@ -72,6 +73,7 @@ class PanelState:
                         continue
                     try:
                         self.values[lid] = src.get_level()
+                        self.outputs[lid] = bool(src.get_output())
                     except Exception:  # noqa: BLE001
                         pass
             self._stop.wait(self.poll_interval)
@@ -88,13 +90,31 @@ def _sources_in_config(station: Station) -> Dict[str, Dict[str, str]]:
     return out
 
 
-def create_app(station: Station, panel: Optional[PanelState] = None):
-    from flask import Flask, jsonify, render_template_string, request
+def create_app(station: Station, panel: Optional[PanelState] = None, token: str = ""):
+    """token：1.0.36 從 LabControl 開「📱 手機控制」時的隨機碼——網址帶 ?k=<token>（QR code 裡有），
+    第一次開頁面後記在 cookie；沒有正確的碼 → 403，避免同網段的人亂調電源。空白 = 不檢查（命令列啟動）。"""
+    from flask import Flask, jsonify, make_response, render_template_string, request
 
     app = Flask(__name__)
     panel = panel or PanelState(station)
     app.config["panel"] = panel
     html = TEMPLATE.read_text(encoding="utf-8")
+
+    @app.before_request
+    def _check_token():
+        if not token:
+            return None
+        if request.args.get("k") == token or request.cookies.get("lc_k") == token:
+            return None
+        return make_response("<h3 style='font-family:sans-serif'>需要從 LabControl 的 QR code 開啟</h3>"
+                             "<p style='font-family:sans-serif'>在電腦上：即時數據 → 電源 → 📱 手機控制，"
+                             "用手機掃畫面上的 QR code。</p>", 403)
+
+    @app.after_request
+    def _remember_token(resp):
+        if token and request.args.get("k") == token:
+            resp.set_cookie("lc_k", token, max_age=12 * 3600, samesite="Strict")
+        return resp
 
     def _range_of(src: Source) -> float:
         r = getattr(src, "range", None)
@@ -155,6 +175,31 @@ def create_app(station: Station, panel: Optional[PanelState] = None):
     def api_get_currents():
         return jsonify({lid: panel.values.get(lid, 0.0) for lid, _, _ in panel.channels()})
 
+    # ---- 1.0.36：輸出狀態、上次關閉前的值（只讀）——開 / 關輸出只能在電腦上的電源卡片按，手機上不提供，避免誤觸 ----
+
+    @app.route("/api/power_state")
+    def api_power_state():
+        from ...core import source_resume
+        from ...core.grouping import GroupRamp
+
+        out, mem, jobs = {}, {}, {}
+        refs = {}
+        for lid, _name, src in panel.channels():
+            ref = src.parameters["level"].full_name  # type: ignore[attr-defined]
+            refs[ref] = lid
+            p = src.parameters.get("output")  # type: ignore[attr-defined]
+            if lid in panel.outputs:
+                out[lid] = panel.outputs[lid]
+            else:
+                out[lid] = bool(p.cache) if p is not None and p.cache is not None else None
+        for ref, e in source_resume.remembered(station, list(refs)).items():
+            mem[refs[ref]] = {"level": e.get("level"), "unit": e.get("unit") or "A", "t": e.get("t", "")}
+        for j in GroupRamp.active():
+            for r in j.get("refs") or []:
+                if r in refs and j.get("then"):
+                    jobs[refs[r]] = j["then"]
+        return jsonify({"outputs": out, "remembered": mem, "jobs": jobs})
+
     # ---- 新 REST API（給新網頁 / 其他程式 / logview 使用）----------------------------
     @app.route("/api/v1/instruments")
     def v1_instruments():
@@ -173,6 +218,81 @@ def create_app(station: Station, panel: Optional[PanelState] = None):
             return jsonify({"error": str(e)}), 400
 
     return app
+
+
+class PanelServer:
+    """1.0.36：LabControl 裡「📱 手機控制」開關用的網頁伺服器——可以開、可以關，帶隨機碼。
+    面板一開就顯示這台電腦已連線的電源（儀器伺服器裡設定好的；不掃描 USB）。"""
+
+    def __init__(self, station: Station, host: str = "0.0.0.0", port: int = 5000, token: Optional[str] = None) -> None:
+        import secrets
+
+        self.station, self.host, self.port = station, host, int(port)
+        self.token = token if token is not None else secrets.token_urlsafe(6)
+        self.panel: Optional[PanelState] = None
+        self._srv = None
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def running(self) -> bool:
+        return self._srv is not None
+
+    def start(self) -> "PanelServer":
+        from werkzeug.serving import make_server
+
+        self.panel = PanelState(self.station)
+        self.panel.active = [n for n, inst in self.station.instruments.items()
+                             if inst.connected and any(isinstance(c, Source) for c in
+                                                       [inst, *getattr(inst, "channels", {}).values()])
+                             and not inst.options.get("sources")]
+        app = create_app(self.station, self.panel, token=self.token)
+        self._srv = make_server(self.host, self.port, app, threaded=True)
+        self.port = self._srv.server_port
+        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True, name="web-panel")
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        if self._srv is not None:
+            self._srv.shutdown()
+            self._srv.server_close()
+            self._srv = None
+        if self.panel is not None:
+            self.panel.close()
+            self.panel = None
+
+    def url(self, ip: str) -> str:
+        return f"http://{ip}:{self.port}/?k={self.token}"
+
+
+def lan_ips() -> List[str]:
+    """這台電腦的內網 IPv4（10.x、172.16–31.x、192.168.x）；VPN（100.64–127.x）與外網不列。"""
+    import ipaddress
+    import socket
+
+    found: List[str] = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)       # 不會真的送封包：只是讓系統選路由
+        s.connect(("192.168.0.1", 9))
+        found.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.append(info[4][0])
+    except OSError:
+        pass
+    out = []
+    for ip in found:
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if a.is_private and not a.is_loopback and not a.is_link_local and ip not in out \
+                and a not in ipaddress.ip_network("100.64.0.0/10"):
+            out.append(ip)
+    return out
 
 
 def serve_in_thread(station: Station, host: str = "0.0.0.0", port: int = 5000) -> threading.Thread:

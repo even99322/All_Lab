@@ -58,13 +58,56 @@ def help_directory() -> Path:
     return Path(__file__).resolve().parents[2] / "help"
 
 
-def load_index() -> dict:
-    return json.loads((help_directory() / "index.json").read_text(encoding="utf-8"))
+def release_key(version: str) -> tuple[int, ...]:
+    """'1.1.0' -> (1, 1, 0); a suffix such as '1.1.0b2' keeps its numbers only."""
+    parts = []
+    for piece in str(version).split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+
+def is_auto_group(group: dict) -> bool:
+    return group.get("auto") == "new_in"
+
+
+def load_index(version: str | None = None) -> dict:
+    """The help index; the "New" group is filled here (v1.1.0).
+
+    An article marked ``"new_in": "<version>"`` stays in its own topic and is also listed under "New" while
+    the program is that version. The next release drops it from "New" by itself; an empty "New" is hidden.
+    Only added or extended features are marked, never plain fixes.
+    """
+    index = json.loads((help_directory() / "index.json").read_text(encoding="utf-8"))
+    if version is None:
+        from app import __version__ as version
+    current = release_key(version)
+    fresh = [dict(entry, home=group["id"]) for group in index["groups"] if not is_auto_group(group)
+             for entry in group["articles"] if entry.get("new_in") and release_key(entry["new_in"]) == current]
+    groups = []
+    for group in index["groups"]:
+        if is_auto_group(group):
+            if not fresh:
+                continue
+            group = dict(group, articles=fresh)
+        groups.append(group)
+    index["groups"] = groups
+    return index
+
+
+def home_group_id(article_id: str, index: dict | None = None) -> str | None:
+    """The topic an article belongs to (never the automatic "New" group)."""
+    index = index or load_index()
+    return next((g["id"] for g in index["groups"] if not is_auto_group(g)
+                 and any(a["id"] == article_id for a in g["articles"])), None)
 
 
 def all_articles(index: dict | None = None) -> list[dict]:
+    """Every article once (the "New" group only repeats articles of other topics)."""
     index = index or load_index()
-    return [a for g in index["groups"] for a in g["articles"]]
+    return [a for g in index["groups"] if not is_auto_group(g) for a in g["articles"]]
 
 
 def lang_folder(language: str) -> str:
@@ -152,7 +195,9 @@ def _steps(lines: list[str]) -> list[Step]:
             text = IMAGE.sub("", text).strip()
         bold = re.match(r"^\*\*(.+?)\*\*\s*(.*)$", text)
         if bold:
-            steps.append(Step(bold.group(1).strip().rstrip("。.．"), bold.group(2).strip(), image))
+            # "**Title**: text" / "**標題**：說明" — the colon belongs to the title line, not the text
+            steps.append(Step(bold.group(1).strip().rstrip("。.．:："), bold.group(2).strip().lstrip(":：").strip(),
+                              image))
         else:
             steps.append(Step(text, "", image))
     return steps
@@ -179,6 +224,8 @@ def build_ai_export(include_state: bool = False, state: str = "") -> str:
     if include_state and state:
         parts += ["## The user's current state", state, ""]
     for group in index["groups"]:
+        if is_auto_group(group):
+            continue                                   # its articles are listed under their own topics
         parts.append(f"## {group['title']['en']} ({group['title']['zh']})")
         for entry in group["articles"]:
             article = load_article(entry["id"], "en")

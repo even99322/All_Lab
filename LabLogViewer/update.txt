@@ -1907,3 +1907,760 @@ Date: 2026-10-24
   - zh_TW strings; self-test check "Labber database import".
   - The standalone LabberConverter folder and its workflow are retired.
   - tests/test_v1010_labber_db_convert.py, test_v1010_labber_db_resilience.py (ported), test_v1010_labber_db_gui.py.
+
+v1.1.0 - SOLARA STYLE, NEW SETTINGS WINDOW, ANALYSIS ICONS, GPU CHOICE
+Date: 2026-12-03 (released as 1.1.0, decided 2026-12-04)
+
+  - Version: __version__ = "1.1.0" (was going to be 1.0.11; 1.0.11 already had its own What's New note, kept as it
+    was). What's New: help/whats_new/1.1.0.<en|zh>.md. Settings flags and code comments keep the "v1011" / "v1.0.11"
+    names they were written with (e.g. solara_switch_v1011); they are only labels.
+
+Solara (日影) merged as a style beside Liquid Glass
+  - app/solara/ (light, engine, geometry, paint, style, skywash, particle_switch, transition, motion, lab) from
+    the LabLogViewer/solara copy; implementation spec v0.6. Details and measurements: docs/solara.md.
+  - Styles: Moonlight / Solar Cycle / Daylight (Solara) and Glass with Follow System / Light / Dark.
+    Saved light / dark / system keep meaning Glass, so released settings are unchanged; the default stays
+    "system" (Glass).
+  - SolaraStyle is a QProxyStyle over the original style: every size, spacing and the floating scroll bars stay as
+    before (Browser 59/59, Viewer 138/138, Fitting 144/144 widgets identical in position and size). With Solara
+    off everything is the original style.
+  - Browser toolbar: the particle switch in Solara modes, the glass dials and appearance button in Glass.
+  - Plots: "Follow theme colours" / "Always white" for the scientific plot and the export plot. Following the
+    theme in Solara uses the canvas colour eased 10 % toward the editor colour; trace colours are lightened or
+    darkened to keep contrast >= 3 (readable_on); white backgrounds are left exactly as before. Titles take the
+    text colour. Legacy "dark" maps to "theme".
+  - main.py, three_d_process.py and the Figure Builder install SolaraStyle; --solara-lab opens the test window.
+
+Settings window rebuilt (Oryvelqa v0.28e logic)
+  - Native window frame, 940 x 710 (minimum 780 x 610), opens on the first page; Settings menu before File and
+    the Preferences shortcut (Cmd+,).
+  - Left list grouped by category (Workspace, Plots & Analysis, System & Advanced, About & Diagnostics, Desktop
+    Pet) with line icons drawn in code; page rows indented 20 px; search over what the pages show (plus
+    synonyms) that jumps to and highlights the control. Old page names still work (general -> appearance,
+    debug -> about).
+  - Appearance: style, Solara density, glass shade / quality / thickness / frost, scroll-bar fade, plot
+    colours, language, app icon, Fitting & 3D window icon.
+  - Performance: CPU threads with the budget squares, performance monitor, GPU status and the new GPU choice.
+  - About: version, licences, diagnostics, open logs / copy location / settings path, reset all settings (backs
+    up first).
+  - Shortcuts: search, restore all (asks first), export, import; taking a key another command uses asks Replace /
+    Keep the original.
+  - New prefs: solara_density, glass_quality (auto/high/light/off), scrollbar_fade, analysis_gpu.
+
+Icons
+  - Fitting & 3D window icon: the three 3D icons replaced by six new ones (icons/app/three_d_icon_1..6, .png 512 px
+    and .ico); default 1. "Import picture" and "Use the same icon as the app" kept. The Fitting window now uses
+    this icon too (ANALYSIS_WINDOWS), also when it is open while the choice changes.
+  - App icon 3 replaced by the new "quantum measurement and data folder" picture (1024 px, .ico regenerated).
+  - Default 3D / Fitting window icon is now 5 (user's choice, 2026-12-04); settings saved by older versions
+    that hold the old default 3 move to 5 once (general.three_d_icon_v1011); a 3 chosen later is kept.
+
+GPU choice for Fitting & 3D (Settings > Performance > Graphics)
+  - app/core/analysis_gpu.py. macOS: Automatic / Metal (OpenGL removed after a real-screen test: the Qt
+    Graphs surface draws nothing with it and nothing crashes, so the trial cannot catch it; a saved "opengl"
+    counts as Automatic on macOS). Windows: Automatic / Direct3D 11 / Direct3D 12 /
+    Vulkan / OpenGL / Compatibility (software drawing). Read only by the analysis process before Qt starts
+    (QSG_RHI_BACKEND, QSG_RHI_PREFER_SOFTWARE_RENDERER, QT_OPENGL); the main window is never affected; takes
+    effect the next time Fitting or 3D opens. A choice saved on another platform counts as Automatic.
+  - Safety: a non-automatic choice is on trial until a 3D surface draws or the process ends normally; if the
+    process dies during the trial, the main process sets Automatic again and says so in the crash message.
+  - "In use" line shows the drawing API and graphics card the analysis process last used (also recorded for
+    Automatic; checked on the real screen: "Metal · Intel(R) UHD Graphics 630").
+  - Not done: choosing the high-performance / power-saving card on dual-GPU Windows (needs a Windows machine).
+  - Fitting computation and plots still run on the CPU (scipy, matplotlib).
+
+Layout
+  - Viewer 2D sidebar compressed (Auto / Full buttons in the Range row, tighter forms): 740 -> 662 px tall; no
+    scroll bar at 1500 x 900. At 1280 x 800 the 2D side still needs 54 px more and 1D 31 px.
+  - Default sidebar width 426 -> 378 px (about 10 % narrower); widths are recomputed after a language change so
+    the Chinese sidebar no longer scrolls sideways.
+  - Fitting plots re-run tight_layout 120 ms after a resize.
+  - 2D X / Y cuts: the Y cut (mirrored: values grow away from the map; about 18 % of the width, the map 82 %)
+    moved to the left of the map, the X cut stays above it, and the intensity histogram
+    (drag its band to set the contrast) sits in the top-left corner between them (shown when both cuts are on).
+    The contrast panel's Max / Min boxes and Auto range / Full range buttons are gone from the screen; the
+    sidebar Range with Auto / Full and the colour-bar handles do the same.
+  - Histogram: horizontal (intensity left to right, drag the band sideways); a filled step outline with a
+    1.5 px cosmetic pen drawn above the band, heights log(1 + count), bins cut only over the data inside the
+    visible range and recut on every zoom / pan, so the mouse wheel zooms into a peak and shows its detail.
+
+Colour range
+  - Magnitude (dB) maps (no Operation on top): Auto range drops only the top 1 % and keeps the true minimum, so a
+    resonance dip shows its full depth (is_db_magnitude, robust_color_limits(keep_low=True)); Full range is still
+    minimum to maximum. Other transforms keep the 1 % / 99 % rule. Applies to the 2D map, the cut histogram and
+    the 3D colour (surface colour source / height grid, Trajectory / Scatter colour mapping, Qt Graphs and
+    transparent renderers' own fallback).
+
+3D export background
+  - Screen-style 3D Copy / Save now follow Settings > export plot ("Always white" / "Follow theme"): the
+    renderer takes the export colours for the capture and the on-screen colours right after
+    (_with_3d_export_colors). Drag-to-share uses the same picture as Copy (publication or screen style); it used
+    to always capture the screen. The Data Visualization renderer pads with the scene background, not white.
+  - Publication style already used the export colours (unchanged). Its fonts are now an explicit family list
+    (Latin serif, then an installed CJK face such as Songti TC / PMingLiU), so Chinese channel names no longer
+    print as boxes.
+  - Checked on the real screen (cocoa, Metal, Intel UHD 630) with the test simulation file: moonlight + export
+    "Always white" gives white corners for screen style, publication style and drag; on-screen colours come
+    back (#11182B) after every capture; export "Follow theme" keeps the dark background.
+
+3D Processing (app/visualization3d/processing.py)
+  - New "Processing" section under the 3D axes: phase delay (with "From 2D", which copies the 2D map's delay and
+    rotation), rotation per X, fixed rotation, auto rotation; Operation + Smooth along X (y-<y>, Normalize, d/dx,
+    d2/dx2) and along Y (y-<y>, Normalize, d/dy); a reference trace (divides Magnitude / Power, subtracts dB,
+    phase, Real, ...).
+  - New transforms for height, colour and point mappings: Power |S|² and Group delay (-dφ/dω, ns).
+  - Every 3D grid goes through _get_3d_grid -> process_grid (height, colour source, Dual Surface B, point X / Y /
+    Z / colour), so all views agree; "raw" is untouched. Saved with the 3D display state ("processing").
+  - Axis and colour-bar titles show the Operation and its unit (e.g. "Magnitude (dB) · d/dx [dB/Hz]").
+  - Checked on the real screen (Metal) with the test simulation file: group delay, d/dx and a reference trace
+    all draw; tests/test_3d_processing.py.
+
+3D effects (app/visualization3d/overlays.py, Qt Graphs surfaces)
+  - Contours (Surface section, 0-50 levels): lines drawn into the surface texture and the bottom projection;
+    the texture is upsampled (about 1024 px, at most 2048) so lines stay thin; publication export draws them on
+    the floor.
+  - Cuts & tracing section: X cut and Y cut (checkbox + slider over the grid's samples) draw an amber line on the
+    surface and a light wall under the cut curve; "Follow" traces each trace's dip (minimum) or peak (maximum)
+    along X as a green line. Publication export draws the cut curves and the traced line in 3D.
+  - Logarithmic Z (Surface) and Logarithmic colour (Colour): log₁₀ of positive values (Magnitude, Power); a
+    message and the box unticks when nothing is positive (dB, phase). The colour follows the linear height
+    unless its own box is ticked.
+  - Turntable (Camera): 20°/s around the scene, paused while the user drags; the point renderers use the
+    camera state.
+  - Real screen (Metal): contours, both cuts, the traced dip (5 traces), log Z on Magnitude and the turntable
+    (30° in 1.5 s) checked with the test simulation file.
+
+Whole-program UI check (29 windows and dialogs; daylight + moonlight in Chinese, Glass in English)
+  - Automatic audit per window: every Solara control gets its well / surface, no text cut off (except the
+    Browser's "no data hub found" drop-down, which elides), no overlapping widgets in layouts, and the English
+    left in Chinese is only scientific terms, tag names, file names and formats (plus the CPAEP expert
+    parameter names, which are identifiers).
+  - Fixed: CPAEP "Advanced settings" failed to open (text settings formatted with :g) -> pole model, geometry
+    and phase convention are drop-downs; the 8-digit seed was clamped to 10 000 000 on OK.
+  - Fixed: tests wrote pytest folders into the real macOS preferences (QSettings ignores HOME), which then
+    showed in Convert and Import into Labber Database. All preferences go through app.core.prefs; tests point
+    it at a temporary INI (LABLOGVIEWER_PREFS_FILE). tests/test_prefs_isolation.py.
+  - Fixed: Export Animation showed an empty "Mode" row for MP4 (field hidden, label kept) -> whole rows hide.
+  - Translated: Data export options, animation scopes, "All Panes" (所有窗格), "Traces" group (Trace 顯示),
+    tag categories in Manage Tags, "No tags", "No recent queries", the Browser comment placeholder
+    (QPlainTextEdit placeholders are now translated), Compare's transform keys, several messages on separate
+    lines (each line translated when no multi-line pattern matches), "Restore Defaults", "(No equation)".
+
+Crash fix: Python garbage collection only on the GUI thread (app/core/gui_gc.py)
+  - Found while testing the new Compare: the program could disappear (segfault) when Python's cyclic garbage
+    collector happened to run on a background thread and destroyed Qt objects of the GUI thread (a closed
+    window and its timers); the next timer tick called freed memory (QTimerInfoList::activateTimers). Any
+    background work can trigger it (Viewer trace reads and 2D rebuilds, Compare reads), so it is a likely
+    cause of the "Compare crashes" reports. Reproduced 3-4 times in 6 runs, 4 of 4 in the worst combination.
+  - Now automatic collection is off and a GUI-thread timer collects every second with the usual thresholds
+    (pyqtgraph's documented remedy). Installed in the main program, the analysis (Fitting / 3D) process and
+    the Figure Builder, and in the tests (conftest). After: 0 crashes in 12 runs of the same combinations.
+
+Compare Traces, stage 1 of the phase-comparison merge
+  - The standalone phase_compare_tool (Claude version, with the known-delay check) is now part of Compare
+    Traces; the calculation is the tool's code unchanged (app/core/phase_compare.py, delay_compare.py) and a
+    test checks it matches the tool point for point on the same files. The tool folders are untouched.
+  - Two tabs share the open files:
+    * Trace comparison: a Reference (shown only for views that use it); Difference / Ratio now compare every
+      trace with the reference (not only the first two); new view "Complex ratio S ÷ S reference" (|R| dB and
+      phase); new X handling "Align by resonance (detuning)" (each trace's own deepest dip, 3-point parabola).
+      Options that do not apply are hidden (step, link X, reference).
+    * Resonance-matched comparison: reference file against the ticked files (one or more), channel, resonance
+      spacing and detuning half-window; "Advanced" and "Known delay" fold away. Results: centre phase
+      difference, phase-difference map, method sensitivity, residual after the known delay, a short summary,
+      and Export (the tool's Labber HDF5 / CSV / JSON / PNG / report per pair). Analysis and export run in
+      the background. Reads Labber HDF5 and Lab Control .nc (all step axes flattened into traces in Labber's
+      order); Labber sources keep their metadata in the output, other sources use the built-in writer.
+  - Fixed on the way: the Compare cache shared keys between files (a second file could show the first file's
+    data); rows added while the window is open now follow the language; plot titles are translated.
+  - Previews are drawn without pyplot / matplotlib.use, which would switch the Viewer's matplotlib backend.
+  - tests/test_phase_compare.py (the tool's checks, reader equivalence, point-for-point match, outputs reopen);
+    tests/test_v105_compare_window.py (reference / complex ratio / alignment, resonance tab analyze + export).
+  - Also: tests/test_solara_ui.py switch test no longer fails in the evening (Solar Cycle is the moonlight
+    palette at night).
+
+Compare Traces, stages 2 and 3 (Resonance-matched comparison > Show)
+  - "What differs (delay, gain, ripple)" (app/core/difference_model.py): on the matched complex ratio
+    S_second / S_first it finds the group-delay difference (the known value when both delays are filled,
+    otherwise estimated by maximising the phasor coherence within ±500 ns), a constant phase offset, the gain
+    in dB with its slope per GHz, and the strongest ripple left (period, round-trip time, size, share of what
+    is left). Plots: centre phase left after delay and offset; centre gain with the fitted line.
+    Note: interpolating between neighbouring traces makes the magnitude slightly low when a large delay turns
+    the phase between them (about 0.16 dB at 50 ns, 1.2 MHz spacing); the gain of two runs with different
+    delays carries that bias.
+  - "Resonance parameters" (app/core/resonance_params.py): for every trace of every file, model-free f0
+    (3-point parabola), linewidth at half depth of |S|² and dip depth (parabola-refined); traces without a
+    clear dip are NaN. Reference and all compared files overlaid against the trace number.
+  - Checked with synthetic data of known answer: delay -25 ns found to 0.05 ns, gain 0.5 dB / 1 dB/GHz to
+    0.01, ripple period 37 MHz to 10 %, f0 to 0.1 step, linewidth and depth within 8 % / 0.15 dB.
+
+Compare Traces: no more freezes on large files
+  - Cause found: every change (X axis, index, view, X / Y handling) read the whole channel again on the GUI
+    thread (get_nd_slice -> get_full_nd_array), once per trace row. On a 24 MB synthetic Labber file that is
+    0.6-0.9 s of frozen window per change and 1 s for ten index steps; on large files or over the NAS it is
+    seconds to minutes, which looks like a crash and ends in Force Quit. No real crash (segfault) could be
+    reproduced: 1,600+ random actions and 140+ open / close cycles offscreen and on the real screen, with the
+    test file and with two synthetic multi-dimensional Labber files (NaN-filled aborted sweep).
+  - Now: reads run on a background thread (one at a time; the newest request wins, older results are
+    dropped) through a 384 MB LRU cache of full channel arrays, so a file is read once per channel /
+    quantity; changes are gathered for 150 ms; "Reading data…" shows after 300 ms. Measured on the real
+    screen: the longest GUI stall per change is 13-86 ms (drawing), ten index steps 179 ms in total.
+  - Closing waits for a read in progress before the files close; any read error becomes a note under the
+    options instead of an uncaught exception; drawing errors (e.g. no finite values) too.
+  - Reopening Compare right after closing it no longer reuses the window being deleted.
+  - tests/test_v105_compare_window.py: cache / one read per burst, errors as notes, close during a read,
+    reopen right after close (existing tests use the synchronous redraw_now()).
+
+Browser: time order, star / Tags through conversion, automatic Tag rules
+  - A folder's Data list is sorted newest first (the measurement's creation time, else the file time; equal
+    times by name). Clicking Log name / Date created switches or reverses the order; remembered in the
+    preferences (browser/data_list_sort). Creation times read later in the background re-sort the folder
+    (selection kept). Query results keep their own order.
+  - .nc -> HDF5 (Convert and Import into Labber Database) carries the star and the Tags: the file's own merged
+    with the Browser's, including changes not written into the source yet (labber_db.converter.merge_marks).
+    Import into Labber Database used to drop the star; it now writes it.
+  - Manage Tags > Automatic Tag rules (app/core/auto_tag_rules.py, app/gui/auto_tag_rule_dialog.py): keyword(s),
+    where (file name / log name / path / comment), contains / whole word / regular expression, case-sensitive,
+    Tags to add, a test field. The built-in Flux / BG / De-background rules are listed and editable; unedited
+    they match exactly as before, Reset brings them back. Rules never override Tags set by hand. The scan now
+    reads each file's comment for this (an old index cache has none until the file is scanned again).
+  - Fix: closing Manage Tags while a Tag query was shown failed (the query now carries its search scope).
+  - Compare > Resonance-matched comparison no longer hard-codes "VNA - S21": it starts on the first complex
+    channel of the reference file (test_v09c generalisation check).
+  - Tests: test_v1_0_11_browser_sort.py, test_v1_0_11_convert_marks.py, test_v1_0_11_auto_tag_rules.py. Whole
+    suite, each file in its own process: 1129 passed, 2 failed (test_v020_native_tags needs real data not in the
+    repository), 415 skipped; test_pet_backpack_copy passes but its process crashes on exit (unchanged code).
+  - Test isolation (tests/conftest.py): message boxes return their default button at once instead of waiting
+    for a click (a box left by an earlier test's Browser hung the run), and each test module's leftover
+    windows are closed when the module ends (they piled up and crashed a later test). The whole suite now
+    runs in one process: 1129 passed, 2 failed (the real-data native_tags tests), 415 skipped, 26 minutes.
+  - Browser toolbar (Solara): the light switch is 173 x 43, as tall as the button groups, with a little
+    gap before the next group.
+  - G3 corners everywhere except data plots, in Solara and Liquid Glass (app/solara/frames.py, installed by
+    SolaraStyle in both looks):
+      containers  lists, trees, tables, text boxes, framed scroll areas, group boxes, tab panes and the formula
+                  preview are filled and outlined on a G3 shape (corner min(10, 0.42 w, 0.42 h)); their
+                  viewport / header are masked just inside it so rows never poke out of the corners;
+      popups      menus, tooltips and drop-down lists are translucent windows with a G3 panel; the
+                  highlighted menu item is a G3 capsule;
+      selection   a selected row is one G3 capsule (first cell rounds the left end, last cell the right);
+                  the square focus box around the current row is no longer drawn;
+      glass       push / tool buttons, fields, drop-downs, spin boxes and tabs are painted on G3 outlines with
+                  the same glass colours (the stylesheet keeps only their sizes); the toolbar glass capsules
+                  and their refraction use the carrier rule min(h/2, 13); thin scroll handles stay capsules.
+    Sizes and positions are unchanged (stylesheet box metrics kept). Widgets with their own background /
+    border stylesheet and round buttons (appearance toggle, annotation toggle) keep their look.
+  - Splitter handles (both looks): at rest a faint bar (border colour at 40 %), 20 % thinner than the handle,
+    with rounded ends that stop 2 px short of the edges; under the mouse or while dragged it takes the full
+    width and colour back. Handle widths and the drag area are unchanged (frames.paint_splitter_handle).
+    Test: test_v1_0_11_g3_frames.py; test_v017d_glass button test now checks the painted G3 glass.
+    Whole suite after this, one process: 1133 passed, 2 failed (the real-data native_tags tests), 415 skipped.
+  - Splitter handles in Solara: a faint groove at rest, slightly raised under the mouse, raised like a held
+    object while dragged; the raised bar's shadow falls on the panes beside it (frames.SplitterShadow, a
+    mouse-transparent overlay shown only while hovered or dragged).
+  - Portrait screens (a window on a monitor taller than wide; app/gui/portrait.py): the plot sits on top in
+    every window, about the same place and size, wider than tall (largest 1.25 : 1), settings below in columns:
+      Browser   Quick Preview | Folders + Data in Folder | Tags of Selected Data + Comment + Metadata
+      Viewer    plot | Trace list (1D, gets the leftover height) | settings in two columns (plot settings +
+                formula | Fixed Rotation + Traces / Third dimension); rows a little looser when there is room
+      3D        surface | settings in two columns of group boxes (see the 3D settings groups below)
+      Fitting   the two plots | parameter table + fit report | this step's settings as a bottom panel, one
+                column per group
+    A 40 px blank band is kept at the bottom (the bottom of a portrait monitor is close to the desk). Moving a
+    window between monitors switches the layout; landscape layouts are unchanged (pixel-compared).
+    Test: test_v1_0_11_portrait_layouts.py.
+  - 3D axes and colour bar: ticks on round numbers — steps of 1 or 5 x 10^n (2 x 10^n only when those give
+    fewer than 3 or more than 9 ticks), labels with only the digits the step needs (-60 / -55 / -50,
+    5.020 ... 5.028 GHz); log axes get round labels at their true places (app/visualization3d/nice_ticks.py,
+    the axis formatters' recalculate in both 3D renderers). The colour bar shows round ticks instead of the
+    exact range ends; exact values stay where the user sets them (Min / Max fields, the reference plane label).
+  - 3D camera: a view cube (app/visualization3d/view_cube.py) replaces the Top / Front / Side / Isometric
+    buttons. Faces 上 下 前 後 左 右, a ring 北 東 南 西 (前 = 南); click a face / edge / corner for one of 26
+    views (smooth turn), drag the cube to orbit, drag the ring to turn around the vertical only, click a ring
+    letter to look from that side; it follows the camera as you rotate the plot. Reset View, View All and
+    Turntable sit beside it. Views from below are clamped to level (the renderers allow 0–90 degrees).
+    Test: test_v1_0_11_view_cube_ticks.py.
+  - Faster style switch (measured on screen, Browser + Viewer open): one stall of ~0.45 s instead of ~0.7 s
+    plus ~0.3 s, and the colour sweep no longer stutters (99th-percentile frame gap ~140 ms -> ~25 ms):
+      G3 outlines are built once per size and moved into place (~190 us -> 5 us per outline);
+      the window in use is restyled and swept first, the others wait behind their old picture until its
+      sweep has played; the sweep layer is opaque, so Qt no longer repaints the restyled widgets under it.
+    What is left is Qt restyling every widget of the window (~0.3–0.37 s for the Viewer's 752 widgets).
+  - Convert: choosing files starts in the Browser's current folder (from the Browser) or else where files were
+    last chosen, remembered until files are chosen somewhere else (convert/pick_folder); the output folder was
+    already remembered.
+  - Import into Labber Database: "Skip This File" is remembered; a new option "Skip files I skipped before"
+    (on by default) skips them next time without asking, and "Clear Skip List" empties the list
+    (labberdb/skipped, labberdb/auto_skip).
+  - De-background: choosing the background (or target) opens the picker in the other file's folder instead
+    of the top folder; after it finishes, the Browser shows the result's folder with the new file selected
+    instead of jumping to the top folder.
+    Test: test_v1_0_11_convert_import_debg.py.
+  - Convert and Import into Labber Database show a note above the progress bar: keep the files being
+    converted (and the new files / the database) closed in other programs while it runs — files in use are
+    treated as still being written (the protection against two writers) and are not imported.
+  - 3D settings regrouped into seven G3 group boxes (each control where it belongs; nothing added or removed):
+      資料 Data            geometry type, X, Y, height (Z), transform, unwrap along, logarithmic Z, point mapping
+      運算 Processing      phase delay (+ from 2D), rotation/x, fixed rotation, along X / Y, reference trace
+      外觀 Appearance      rendering, opacity, Surface B mapping / opacity, Z scale (+ auto, reset)
+      色彩 Color           colour source, transform, colormap, auto / min / max / auto range, log colour,
+                          top interactive colour bar
+      參考與標示 Reference reference plane (+ value), contours, bottom projection, X / Y cut, follow
+      視角 View Angle      view cube, Reset View, View All, Turntable, projection (perspective / orthographic)
+      進階 Advanced        mesh / vertex info, slice dimensions (the 進階 toggle heads its box)
+    Portrait: left column Data, Processing, Reference & Marks, Advanced; right column Appearance, Color,
+    View Angle.
+
+Scientific Figure Builder (DXF 3D figure)
+  - Layer table: names in the interface language with the DXF layer they came from (訊號線 (g),
+    下接地層 (db)); the name column fits its text (it was cut to "Guide…"); the full stored name is the tooltip.
+    Thickness fields are a fixed width and rows are tall enough for them.
+  - Colour buttons have a thin outline, so a white colour (the background) still looks like a button.
+  - Adding a YIG, coil or sine wave zooms out when the new item lies outside the view; otherwise the view stays.
+  - View tab: the same view cube as the 3D window (click a face / edge / corner, drag to turn, ring = vertical
+    only), Reset View, Fit View, and the elevation / rotation as numbers beside the sliders (5–90°, 0–359°).
+  - Portrait screens: the figure on top (at most 1.25 : 1), the tabs below, 40 px band at the bottom; in the
+    view tab the cube sits beside the settings. The DXF editor workspace keeps its own layout.
+  - Solara and glass: checked in both looks; no figure colours change (the figure is what gets exported).
+  - Sine waves: a Waveform choice, Sine or Custom equation. The equation is f(t), t = 0 at the start and 1 at
+    the end, and the result is multiplied by the height (so the height field still sizes it). It is read by
+    app/core/safe_expr (whitelisted math only, LaTeX / ^ / |x| / π accepted; no eval). Switching starts from the
+    sine already drawn; a typo turns the field red with the reason and keeps the last good curve. Cycles,
+    phase, peak shape and the peak handles are off for an equation. Saved in .llvfig; PowerPoint and image
+    export draw the same curve.
+  - Wave swing direction: "Up from the board" or "Sideways (in the board plane)". A new wave is checked
+    against the current view: if an upward swing would run along the line on screen (a straight line, e.g. a
+    wave along the guide seen from the front) it swings sideways instead. Changeable per wave; saved.
+  - Solara, whole program: disabled fields / drop-downs / check boxes are faded (text in the secondary colour,
+    the well at 45 % opacity); before, a disabled field looked exactly like an enabled one.
+  - Formula errors in Chinese: every app/core/safe_expr message (Viewer Formula, YIG Analysis, wave equations)
+    has a zh_TW text in ui_strings.py (exact text or a pattern; Python's own syntax messages fall back to
+    "語法錯誤：…"). The wave field adds "only the variable t can be used here" for an unknown name.
+  - Test: tests/test_v1_0_11_figure_builder_view.py.
+
+Solara by default; glass background picture
+  - New installs start in Solara, Solar Cycle (store.NEW_INSTALL_APPEARANCE).
+  - Existing users whose look was liquid glass are moved to Solara once (flag solara_switch_v1011; the old
+    look is kept as previous_appearance) and asked at start-up: keep Solara, or back to their glass look
+    (app/gui/style_question.py). Asked once; new installs are never asked; Solara users are left alone. The
+    beginner tutorial will be offered before this question once it exists.
+  - Settings › Appearance (liquid glass): Background picture — Choose Picture… / Crop Again… / Remove, opacity
+    5–100 % (recommended and default 15 %; above 30 % a warning says text and data get harder to read), "Show the picture over plots too" (off), "Play GIF animation" (on). The picture
+    (PNG, JPG, GIF, WebP, BMP) is copied into <data folder>/backgrounds and never uploaded. A crop window keeps
+    the landscape screen's shape (drag, corners, scroll wheel); when a portrait screen is connected it asks
+    for a second, portrait crop, used by windows on that screen.
+  - Drawn as a click-through layer over each main window (app/gui/backdrop.py, like Solara's SkyWash); plots,
+    2D maps, 3D views and previews are always cut out of it, so it never covers data. With "Show the picture
+    over plots too" the picture becomes the bottom layer of each pyqtgraph plot (drawn in the view background,
+    under grid, curves, heat maps and colour bars, lined up with the window); exported figures stay without
+    it. Matplotlib and 3D views keep their own background.
+    GIFs: at most 15 frames a second, paused while the window is in the background or minimised. Not shown
+    in Solara (it has its own sky).
+  - Tests: tests/test_v1_0_11_solara_default_backdrop.py; conftest keeps tests on the glass look they were
+    written for. test_v015e settings test expected the old 3D icon 1 (stale since icon 5) — fixed.
+
+Help window
+  - Folders: see-through plate and flap; one colour family per home section, lighter to darker (Basics blue,
+    Analysis purple, Sharing / settings / help green); a white line icon on each flap; one paper per guide
+    (up to 7) and the label "5 guides · 39 pages" (the pages are the cards the stack really has); more headroom
+    so the papers are never cut off when they lift or the folder opens; even spacing between sections.
+  - Help text brought up to date (zh and en): portrait layouts in every window; bookmarks and the Bookmarks
+    button; Browser newest-first sorting; automatic Tag rules; De-background (picker beside the target, result
+    shown in its folder, Open in Viewer); Convert (start folder, do-not-open note, stars / Tags carried over) and
+    Import into Labber Database (skip list); Compare (reference, complex ratio, align by resonance, the
+    Resonance-matched comparison tab); 2D auto range (1st–99th percentile, dB keeps the minimum); formula errors
+    in Chinese; 3D (seven groups, view cube, turntable, processing, contours, cuts, log axes, round ticks, GPU);
+    figure builder (equation waves, swing, view cube, layer names, auto zoom); the rebuilt Settings window
+    (every path, Solara / glass, background picture, performance page) — settings-general and interface-motion
+    rewritten and retitled. Screenshots were not retaken.
+    Added what the help never covered since v1.01: Lab Control .nc files (reading, Tags / star / comment in the
+    file, _debg.nc), the lab data folder (NAS / VPN), project and sub-project folders, 100-row paging, local
+    copies of NAS files, the NAS index, opening from Finder / Lab Control / lablogviewer:// links, the Metadata
+    pane (article retitled; the hidden IP "receiving" dropped from its title), more colormaps / reverse / custom
+    colours / smooth 2D heatmap, the Viewer's single-key shortcuts, the Interfaces menu, pet pictures from the
+    NAS, Import into Labber Database in full, the update prompt, the horizontal histogram; What's New 1.0.11
+    written for the latest changes (the earlier 1.0.11 note kept). Help steps written "**Title**: text" no
+    longer show a stray colon (help_content._steps).
+  - Bookmarks (app/gui/help_bookmarks.py): any card — a guide's cover, a step or a section — can be bookmarked
+    with the tab on its right edge (outline = button, solid in the topic colour = bookmarked; it slides on when
+    marked). The folder shows a tab on the paper of that guide, as high as the card sits in it. The rail's new
+    Bookmarks button (count badge): the folders that hold bookmarks open on the home page and only their tagged
+    papers come out, then those cards fly from their folders into one stack, topic by topic; clicking one opens
+    it in its folder. List mode marks guides
+    with bookmarks. Stored in <data folder>/state/help_bookmarks.json (never in the help files); a bookmark whose
+    card changed is listed as "updated or removed".
+
+Localisation
+  - Fix: in Chinese, a drop-down whose current item is translated (頻率, 曲面, Magnitude (dB)) is painted by
+    the localizer, which swallows the Paint event, so the Solara well was missing on those while channel-name
+    drop-downs had it. The localizer now draws the well first (solara.style.paint_underlay).
+  - zh_TW strings for everything above; "Phase delay" -> 相位延遲, "Full" -> 完整.
+
+Tests
+  - New: tests/test_solara_ui.py, tests/test_analysis_gpu.py. Updated: test_v015e, test_v016a, test_v016b,
+    test_v017a, test_v017b, test_v018d, test_v019e_app_icon, test_v216.
+  - Full suite before the icon / GPU work: 1078 passed, 3 failed (menu order, fixed; 2 native_tags tests need
+    real data that is not in the repository). After: settings / theme / icon / 3D-process subsets 154 passed,
+    7 skipped; one Solara switch timing test failed once under load and passed on 3 reruns; fitting window
+    tests 59 passed; GPU tests 7 passed.
+  - Offscreen only (no GPU): real-screen Solara performance and 3D drawing with each GPU choice not verified.
+
+1.1.0 polish (2026-12-04, after the user's real-screen check)
+  - Settings: notes in a form no longer lose their first / last line on macOS (QFormLayout keeps fields at their
+    size hint there): every settings form uses ExpandingFieldsGrow and wrapped notes are Expanding with
+    height-for-width (SettingsDialog._tidy_forms). Combo boxes keep their natural width.
+  - Settings: switching Solara / glass hides whole form rows (QFormLayout.setRowVisible via _show_row), so the
+    glass-only rows (and their empty labels) leave no gap under Solara.
+  - English note fixed: "the light decides how light or dark the windows are" (zh key updated with it).
+  - About: Licences... sits after What's New... and Check for updates in one wrapping row (FlowLayout); the
+    "Third-party licences" box is gone.
+  - App icon 7 replaced by the amber glass wave picture (新讀檔擬合3d icon/琥珀光影玻璃波形圖示.png, 1024 px,
+    .ico regenerated); the old pair is in ../備份/icons-before-1.1.0-icon7.
+  - Help "New" (新功能) is now automatic: index.json marks an article "new_in": "<version>"; load_index() lists
+    the articles of the running version under the "New" group (group "auto": "new_in") and hides the group
+    when there are none, so the next release clears it by itself. The articles stay in their own topic
+    (home_group_id); all_articles() and the AI export count them once; a bookmark made inside "New" is filed
+    under the article's own topic. Rule (user, 2026-12-04): only added or extended features get "new_in",
+    never plain fixes. The 11 old 2.0-era guides moved back to Viewer / Settings / Browser / Troubleshooting.
+    1.1.0 marks: windows, browser-database, browser-stars-tags, new-cross-section, compare-traces, three-d,
+    figure-builder, settings-general, interface-motion, convert-files.
+  - What's New 1.1.0: added Viewer (1D / 2D) section (slimmer sidebar, cut / histogram layout, dB auto range,
+    one-line formula fields, View All fix), 3D export background, and this polish.
+  - Text never zooms while scrolling (app/gui/text_zoom_guard.py, installed in main.py and the 3D process):
+    Ctrl / Command + wheel on a QTextEdit / QTextBrowser / QPlainTextEdit is passed on as a plain scroll and a
+    pinch on text is ignored. Cause confirmed offscreen: Qt's text views zoom on Ctrl + wheel (9 pt -> 8 pt per
+    step down), and a trackpad scroll easily carries the modifier.
+  - Viewer formula: one line per axis, "x = [x]" and "y = [y]" (placeholder = the unchanged axis), two lines
+    shorter.
+  - Test: tests/test_v1_1_0_polish.py.
+
+1.1.0 fitting reports (2026-12-04)
+  - Unpinned settings panel of the fitting window: drag the title strip to move it, the right / bottom edge
+    to resize it, inside the plots' area; remembered in prefs (analysis/settings_panel_float). First unpin:
+    80 % tall, a little off the edge. (_PanelMover in yig_fitting/ui/main_window.py)
+  - Report language (app/analysis/yig_fitting/report_lang.py: T(), BiDict, report_language()): every EP text
+    (checks, conclusions, notes, warnings, labels, Markdown, PDF, CSV headers, attachment readme, file and
+    folder names EP_fit_report.pdf / images) has a Chinese and an English version. The EP job runs inside
+    report_language(...) because checks and conclusions are written while fitting.
+  - Output settings: Common name (folder + prefix of every file, General and EP) and Report language
+    (default = program language). cpaep.report.export(prefix=...), add_prefix(), clean_prefix().
+  - General summary report (app/analysis/yig_fitting/general_report.py): "Export Summary Report…" in every
+    General step; folder with <name>_General_擬合總報告.pdf / General_fit_report.pdf, csv/, 圖檔/ (images/).
+    The PDF explains the computation (data, model / fit mode, bounds, curve_fit settings, weights, errors,
+    χ²_red, continuous / global fit) and lists the results. Never overwrites (_2, _3 ...).
+  - Footer of every PDF page: "LabLogViewer 擬合工具" / "LabLogViewer fitting tool" (EP too).
+  - PDF reports always draw plots on white: ThemeManager.white_export() (user rule 2026-12-04).
+  - Help: yig-layout gains the floating panel and "Output settings and the summary report"; marked new_in
+    1.1.0. What's New 1.1.0: Fitting (YIG) section.
+  - Tests: tests/test_v1_1_0_reports.py (synthetic data only).
+  - Export window (yig_fitting/ui/export_dialog.py, 2026-12-04 user request): every fitting export (single /
+    continuous / location / global CSV, summary report, EP) asks folder, common name and — for reports —
+    the report language, with a preview of the path; answers remembered in prefs (analysis/export_folder,
+    export_name, report_language). The system save dialogs are gone; names are automatic and never
+    overwrite (controller.unique_path). The top Output row keeps only the automatic-save boxes. An EP export
+    in another language than the analysis translates it (see below).
+  - Back to the original fitting layout (user, 2026-12-04): the "Settings & Output" button and row are gone
+    from the top; the automatic-save boxes and Save / Load fit settings are in the export window (the
+    window's own widgets stay hidden and are mirrored live).
+  - Fitting Data Preview: map and slice stay side by side; they stack only when the area is taller than wide
+    (w/h < 0.9; back to side by side above 1.1). The old 1.8 / 2.4 thresholds stacked them once the top
+    output row was removed.
+  - Report translation instead of re-analysis (user, 2026-12-04): every T(zh, en) call records the exact pair
+    it produced (numbers filled in); report_lang.translate() rewrites a finished result's texts into the
+    other language, longest pair first. pdf_report._text, report_markdown and the CSV writers pass the
+    result's texts through tr() inside results_made_in(<analysis language>). Tests: a Chinese run exported
+    in English has no Chinese left (PDF and CSV), and the reverse.
+
+1.1.0 English fitting interface (2026-12-05, user found Chinese left in the English fitting window)
+  - Topic Analysis (BIC / GSE / Band Gap / combined / calibration), the EP panel, EP Scaling and the phase plots
+    are written in Chinese in the code. app/localization/zh_source.py gives their English: ZH_EN (exact,
+    ~400 strings), ZH_PATTERNS (texts with values, ~120), then line by line, the fitting reports' recorded
+    sentence pairs, and piece-by-piece replacement. The Chinese interface is unchanged.
+  - localization.manager: in English mode, Chinese texts are translated in the widget tree, in dynamic
+    setText / tooltips / message boxes, in drop-down items, spin-box suffix / prefix / special text, table
+    cells and their tips, tabs added later, and matplotlib text at draw time (only Chinese -> English, only
+    in English mode).
+  - EP Advanced settings labels and the EP Scaling background label use the interface language (they used
+    the report language). cpaep/merging.py check texts now go through T() like the other reports.
+  - Tests: tests/test_v1_1_0_english_fitting.py opens every General and Topic step in English, runs Band Gap,
+    opens the EP dialogs and scans labels, buttons, tips, drop-down items, spin texts, tabs, tables, lists,
+    actions and plot text for Chinese; a second test checks every Chinese string literal of those files has
+    English. A wider offline sweep (BIC, GSE, Band Gap, combined, a full EP run and its dialogs) found none.
+
+1.1.0 plots and axes (2026-12-05)
+  - Checked: every fitting plot (General 4 steps, Topic Analysis, EP results, EP Scaling) follows Settings ›
+    Scientific plot appearance and changes live (an earlier "all white" finding came from a test script that
+    built a second theme manager; the app itself was right).
+  - Fixed: the EP export saved the on-screen figures, so with "Follow the theme colours" the report images
+    were dark. cpaep.report.white_figures() draws them on white while the report is written and gives them
+    their screen colours back (PDF rule: always white).
+  - Fixed: plots with their own tool row (Topic Analysis, EP Scaling) split the spare height with the tool row
+    (a 200 px band above the plot). The row is one row high (Fixed) and the canvas Expanding.
+  - Fixed (Viewer 1D / 2D): after IQ chosen by hand (X = Real, Y = Imaginary), choosing Magnitude / Phase / Real /
+    Imaginary left X on a component of the same trace. MainWindow._restore_x_after_component_axis() puts X
+    back to the axis it had before (remembered when X is a plain axis), else the trace's own axis
+    (Frequency), else the point number. The IQ preset path already restored it.
+  - Tests: tests/test_v1_1_0_plots_axes.py.
+  - Translation guard (found by the full suite): Chinese -> English never touches someone's own text. A text is
+    translated only when it is fully known (table, pattern, recorded report sentence, line by line, rich-text
+    <br> parts); values inside a pattern only when they are known themselves (or a list joined with Chinese
+    punctuation); piece-by-piece only for whole sentences that contain a known phrase of 4+ characters and end up
+    with no Chinese. File names, paths, comments, tags and the 中文（繁體）language name stay as they are.
+    Table cells are translated only in the analysis result tables (property lv_translate_cells). The spin-box
+    setter patch was removed (Qt returned NULL from it); spin texts are translated when their window shows.
+    Only the installed localizer (_ACTIVE) translates on Show (an old one left by a test no longer does).
+  - Tests of the Chinese-written panels (topic, theory, EP, EP Scaling) run in Chinese (autouse fixture).
+
+1.1.0 notification motion (2026-12-05)
+  - Bell (notification_bell.BellButton.ring): a new notice presses the bell 5 times in 0.5 s (icon scaled in by up
+    to 18 % and back on a sine per press); the red count is drawn from _badge, updated when the presses end.
+  - The bell's list is a pile of cards (app/gui/notification_stack.py, springs from help_folders.Spring): folded =
+    newest on top, two more 12 px lower, 4 % narrower, fainter; Expand / Stack spread or fold them; a new notice
+    slides in from 20 px above; ✕ or a swipe of more than 60 px to the right slides a card out and removes the notice
+    (removing also counts as seen); a short swipe springs back and is not a click; clicking a card behind expands.
+    Opening the list does not mark anything read (unchanged). Cards are nearly solid so a pile shows edges only.
+  - Pet bubble (pet/notice_bubble.py): slides in from 16 px below (0.26 s) and out 70 px to the right (0.28 s)
+    when its time is up or it is clicked; dismiss() still hides at once (pet gone).
+  - Help notifications (zh / en) and What's New 1.1.0 updated; notifications marked new_in 1.1.0.
+  - Tests: tests/test_v1_1_0_notification_motion.py; test_v020_notifications bubble tests wait for the slides.
+  - Changed (user, 2026-12-05): the bell no longer presses in; it rings — 5 swings left / right in 0.6 s about the
+    top of the bell (RING_ANGLE 22° dying away), drawn by BellButton._paint_swinging; the red count waits for it.
+    Fixed on the way: under Solara the style handed a blank icon to the swing painter (the bell vanished while
+    ringing); the button's own icon is used.
+  - Solara notice cards: with Solara on, each card is painted with solara.paint.paint_raised (light-cast shadow,
+    lit edge, G3 corners, colours from the light's palette, followed when the light moves), the kind badge on a
+    G3 tile, the unread dot in the accent colour, Solara's own buttons on top; cards behind in the pile float at
+    half height. Liquid glass keeps the glass cards. Fixed: the pet bubble could fail on its first slide
+    (direction flag set too late).
+  - Tests: tests/test_v1_1_0_notification_motion.py (ring, Solara bell visible while swinging).
+
+1.1.0 fitting FAQ (2026-12-05)
+  - app/analysis/yig_fitting/faq.py: one bilingual list of the questions people ask (EP: how n and its interval
+    are computed, the log-log plot's role, why n is not an integer, χ² vs R², |S|² vs complex S, windows, ΔAIC,
+    χ²_red, the n tolerance, verdict meanings, Δ*, α ≈ 0.5, background methods; General: R² dB vs complex,
+    χ²_red, parameter errors, resonance weighting, bounds, starts, continuous fit jumps, global vs per-slice).
+    Thresholds are read from the settings the result used (pdf_report.config_of).
+  - EP PDF and Markdown get a "Frequently asked questions" section; the General summary PDF too
+    (pdf_report.faq_pages). Help: new article yig-ep "EP fitting (CPAEP / RSMEP)" (procedure, what each analysis
+    does, the report, FAQ; two screenshots from synthetic data), FAQ section added to yig-overview.
+  - Tests: tests/test_v1_1_0_reports.py (FAQ in both reports and languages).
+
+1.1.0 — FAQ for every fitting analysis (2026-12-05)
+  - app/analysis/yig_fitting/faq.py: topic_faq(kind) for Topic Analysis (calibration, BIC / dark state, GSE and the
+    coupling model, Band Gap and Bloch, combined), scaling_faq(), continuous_faq(), phase_faq(); Chinese / English via T().
+  - Topic Analysis "Export CSV…" ends with that analysis's questions as # comment lines (program language).
+  - EP Scaling "Export" CSV ends with the refinement questions (write_csv(..., faq=True)); the EP report (PDF and
+    Markdown) adds them when a refinement is attached.
+  - General summary report adds the continuous-fit questions when a continuous fit exists and the phase-linked ones
+    when a global fit exists.
+  - Help: FAQ sections in yig-topic, yig-continuous, yig-phase-node and yig-ep (EP Scaling), both languages; English
+    yig-topic now names the controls in English. No screenshots: Help pictures are taken together later; yig-ep is
+    marked "shots_pending" in help/index.json (its two pictures moved to ../備份/help_shots_pending_20261205).
+  - Tests: tests/test_v1_1_0_reports.py (topic / scaling / continuous FAQ), tests/test_v019e_help.py (shots_pending).
+
+1.1.0 — Topic Analysis PDF report (2026-12-05)
+  - app/analysis/topic/report.py: write_report(panel, path, language) — record, verdict and summary, every plot tab
+    (drawn on white at tab size, words translated for English), result table (rows > 60 sampled), the analysis's
+    FAQ, the common footer. Panel texts are Chinese in the code: the English report translates them (zh_to_en).
+  - Topic panels: "匯出 PDF 報告… / Export PDF report…" beside Export CSV…; the export window asks folder, common name
+    and language; files are 專題分析報告_<BIC|GSE|BandGap|Combined|Calibration>.pdf / Topic_report_<…>.pdf, never
+    overwriting. Placeholder plots ("fill in N first") are left out.
+  - cpaep.pdf_report.faq_pages(pages, questions, note=None).
+  - Help yig-topic (zh / en) and What's New mention it. Test: tests/test_topic_analysis.py (pdf report, both languages).
+  - General: the global-fit _report.txt ends with the phase / Node questions (phase_controller.phase_faq_text); the
+    summary report adds them whenever a phase line was estimated, not only after a global fit. Data CSVs that the
+    program reads back (single, continuous, global, locations) stay free of extra lines.
+
+1.1.0 — Viewer / NAS fixes (2026-12-05)
+  - NAS copy: a copy slow enough to show its progress window no longer needs a second click — closing a
+    QProgressDialog emits canceled(); net_fetch disconnects it first.
+  - Settings › Files & Storage: limit of the local copies (default 5 GB, no upper bound; net_cache.limit_gb /
+    set_limit_gb, key files/net_cache_gb; LABLOGVIEWER_NET_CACHE_GB still overrides). A file larger than the limit is
+    read directly.
+  - Browser: "Scanning database…" (not only HDF5: .nc too); the dialog is wider so bar and Cancel are not cramped.
+  - 1D data points, Auto: size from the spacing on screen (3/4 of the gap, 3–7 px), every sample drawn while they
+    are ≥ 1 px apart, lines thin out (down to 0.4×) as points get dense; redone on zoom and resize.
+  - Multi-pane: the Trace / Sweep row stays where it is in a single pane (above the panes); it acts on the active
+    pane (all panes with Sync Trace).
+  - Log Entries: holding Shift or Command / Ctrl shows tick boxes in front of "#" (click a box to tick / untick);
+    while they show, a trace typed in Sweep joins the ticked ones (or becomes active if already ticked). A plain
+    click or Esc hides them.
+  - 2D: a new transform / dB / unwrap / operation puts the colour range back to automatic (single and every pane).
+  - Tests: tests/test_v1_1_0_viewer_fixes.py, tests/test_v216_network_and_big_folders.py.
+  - Plot right-click menu (Viewer): View All, X axis, Y axis, Mouse Mode, Plot Options, then Copy Plot, Save Plot
+    As…, Export Data…; the fitting plots likewise put View All and navigation before Copy / Save. pyqtgraph's own
+    "Export…" no longer slips into the Chinese menu (it was filtered by its English text only).
+  - Shortcuts: Save Plot As… ⌘S / Ctrl+S and Export Data… ⌘E / Ctrl+E (window-wide via File › Export). Shortcuts
+    are now shown in the right-click menu on macOS too (Qt hides them there by default). pyqtgraph's own Export… is
+    merged into Export Data… (one export item), matched by identity so a translated text no longer lets it through.
+
+1.1.0 — Animation Demo, stages 1–2 (2026-12-05; plan: docs/animation-demo-plan.md)
+  - Viewer › Analysis › Animation Demo…: its own window in the analysis child process (like fitting / 3D;
+    three_d_process open_animation / "animation"), in-process when that mode is off (tests).
+  - app/animation/window.py: tabs A Pulse, B Band gap, C EP, D GSE; main plot on top, side plot + read-out, shared
+    play bar (play / pause, restart, step, time slider, speed 0.25–4×, loop; Space, ←/→), collapsible settings;
+    a basis label inside every figure (measured / model), also in exports. Export Video (MP4 / GIF, 15–60 fps,
+    length, 720p / 1080p, white by default, folder + common name remembered), Export Frame (PNG / PDF, white),
+    Export Data (CSV of the frame). Pages without their fit show a centred note instead of empty plots.
+  - A (app/animation/pulse.py): Gaussian pulse through the measured complex S (inverse FFT of S·P with a Hann /
+    Kaiser window), envelope in and out, peak delay, energy through, group delay; views: single trace (time
+    plays), sweep map (delay × sweep, plays along the sweep), 3D surface. Warns when late echoes wrap around.
+  - B, C, D: placeholders until stages 3–5.
+  - Tests: tests/test_v1_1_0_animation.py, tests/test_v018d_isolation.py (child process).
+  - Name: "Animation Demo (Beta)… / 動畫演示（測試）…" (user, 2026-12-05).
+1.1.0 — Animation Demo, stage 3: C (EP)
+  - app/animation/ep.py: EPModel from the §5 map fit (same Hamiltonians as cpaep/models.py: H_RZ zeros, H_res
+    poles); exact 2×2 evolution from YIG 1 with the shared decay taken out (energy share), regime at / off the EP
+    (real or imaginary split); Riemann sheets over (Δ21, γ2) and a double loop around the EP that follows each
+    eigenvalue (one loop swaps them, two bring them back).
+  - C tab: views Energy exchange (two balls sized by their share, share curves, Re/Im λ vs Δ21 below) and Riemann
+    surface (3D sheets with the moving pair, the loop in the (Δ21, γ2) plane); controls: matrix (zeros / poles),
+    detuning Δ21 with "Go to EP", loss γ2 of YIG 2 with "Fitted value"; read-out with χ²_red and the EP verdict
+    (a warning when the analysis did not pass). Load Result… reads csv/animation_ep_model.json of an EP export.
+  - EP panel: "送到動畫演示 / Send to Animation Demo" beside "Refine this trace…" when the result has a §5 fit;
+    the EP export folder gains csv/animation_ep_model.json.
+1.1.0 — Animation Demo, stage 4: B (band gap)
+  - app/animation/bloch.py: BlochModel from Topic Analysis › Band Gap's Bloch fit (same cell matrices as
+    topic/theory.py); the voltage along the N cells for a unit wave in at port 1 (port 2 matched), each line section
+    cut into pieces; checked against finite_s (same |S21|, |S11|) and decaying at Im(k·a) per cell in a gap.
+  - B tab: views single frequency (the wave Re V(x, t) over one period with its envelope, the cells drawn below),
+    frequency sweep (|V(x)| as the frequency crosses the band edges), pulse (a Gaussian pulse through the cells:
+    pass-band parts go through, gap parts are reflected), 3D surface (position × frequency × |V|); dispersion
+    below with the model gaps and the measured stop bands; read-out: gap / pass band, Im(k·a), Re(k·a)/π, |S21|,
+    |S11|, R² (a warning below 0.9).
+  - Topic Analysis: "送到動畫演示 / Send to Animation Demo" in the action bar when a result can be animated (Band
+    Gap with a Bloch fit); Export CSV… and Export PDF report… also write <name>_topic_result.json for Load Result….
+1.1.0 — Animation Demo, stage 5–6: D (GSE), Help
+  - app/animation/gse.py: GSEModel from Topic Analysis › Giant Spin Ensemble (points a_k, τ_k, φ_k; the coupling
+    model's GiantModes when fitted); the waves of every point along the line — far field |Σ|² = κ_rad(f), and they
+    cancel at dark frequencies; g and Γ_coll at the chosen frequency from topic/theory.rates for two GSEs.
+  - D tab: views single frequency (the wave over one period, the coupling points sized by strength, the other
+    GSE's points) and frequency sweep (|E(x)|); "Darkest frequency"; κ_rad model vs measured κ_ext below; read-out
+    with κ_rad, the dark-state note, g / Γ_coll / topology, and the order / mirror caveat.
+  - GSE panel: "送到動畫演示" and the result file (as Band Gap).
+  - Help: new article "Animation Demo (Beta)" (zh / en, in YIG Analysis, new_in 1.1.0, shots_pending — pictures
+    later with the others); What's New 1.1.0 section. The placeholder page is gone.
+  - Export background: "White" (default) or "Same as the screen", beside the export buttons and in Export Video;
+    used by videos and frames (user, 2026-12-05).
+
+1.1.0 — Viewer fixes (2026-12-05, later)
+  - 2D → 1D: a kept 1D view is only reused for the same picture; a different axis, transform, dB, unwrap,
+    operation or formula (often changed while in 2D) fits the new data. Back from 2D, a view that shows none of the
+    data is refitted (_refit_if_nothing_shows).
+  - IQ no longer locks Transform: with X = Real and Y = Imaginary it shows "IQ Transform" and stays enabled;
+    choosing Magnitude / Phase / … puts X back on Frequency (only on a transform change).
+  - View Preset: Save / Update / Delete are labelled buttons with the app's icons (they were faint icon-only tool
+    buttons and did not look like Solara buttons). Chinese "Pane 配置" → "窗格配置".
+  - Tests: tests/test_v1_1_0_viewer_fixes.py.
+  - Browser scan window: ScanProgressDialog puts the bar in the middle and Cancel 18 px from the bottom-right
+    corner (QProgressDialog packed the bar right on top of the button).
+  - Sweep (jump to entry) counts from 1, so it shows the same number as "Trace n / N" and the "#" column (it was
+    0-based and always one less). Help viewer-1d says so.
+  - Browser › Folders: the folder tree is on top; the project folders (project / sub-project choices) moved into a
+    panel that rises from the "Project Folders" button at the bottom (over the tree, no separate window, no pin).
+    Closed when the window opens; only the button opens and closes it — choosing a project or clicking elsewhere
+    leaves it open (user, 2026-12-05).
+  - The project panel is painted with rounded corners (Solara raised surface, or a rounded card in the other styles).
+
+1.1.0 — Phase delay Auto works on the plain phase (2026-12-05)
+  - The old fit made the UNWRAPPED phase flattest and could leave the drawn phase sitting on ±180° (cut into
+    pieces, e.g. "1203 4-6 bg": centred at −155°). calculate_phase_delay_ns now uses only the plain phase
+    angle(z·e^{i2πfτ}) (nothing unwrapped): score = its peak-to-peak (a cut scores ~360°) + a penalty within 30° of
+    ±180°; swings within 1° count as equal and the one further from ±180° wins. Search: ±2 turns (1/f̄) around the
+    median local delay, coarse then fine. The delay in use is kept unless a smoother one is found (current_ns).
+    "1203 4-6 bg": τ −0.074 ns, phase −144…−77° in one piece (was cut at −180°). With a resonance in the band the
+    result can differ from the bare cable delay by a few hundredths of a ns (it is the smoothest plain phase).
+
+1.1.0 — Browser: recent parent folders (2026-12-05)
+  - app/core/recent_folders.py: every parent folder opened as the database is remembered (root + time, preference
+    browser/recent_folders). The "Project Folders" panel lists "Recent Parent Folders": at most 5, newest first,
+    never the one open now, none unopened for 2 months. One click opens that parent folder; an unreachable one
+    (e.g. NAS offline) only shows a status message. (First built as sub-folders of the tree; changed the same day:
+    the point is switching parent folders quickly.)
+  - Help browser-database (zh / en). Tests: tests/test_v1_1_0_viewer_fixes.py.
+  - Crash on fast clicks (Recent Parent Folders, 2026-12-05): QProgressDialog.setValue on the modal scan dialog runs
+    the event loop; a click arriving then started another database, which closed and deleted that dialog under its
+    own call (segfault in _on_scan_progress). Now the bar is set directly (no event loop), the dialog is checked
+    with isValid, a new database stops the running scan and bumps _scan_epoch so its progress / result / failure /
+    cancel are ignored (this also fixes the 11-30 "older scan overwrites the new list" issue), clicks while a folder
+    is still opening are ignored with a status message, and the buttons are rebuilt after the click returns.
+  - Log Entries row header: only ">" on the active trace again (after the tick-box header replaced the table's, Qt's own row numbers showed on some rows and not on others).
+  - Log Entries row header: only ">" on the active trace again (after the tick-box header replaced the table's, Qt's
+    own row numbers showed on some rows and not on others).
+  - Esc with several traces chosen goes back to one (the active trace) and hides the tick boxes; with one trace Esc
+    still resets the view (the Esc shortcut is held back through ShortcutOverride). Help shortcuts (zh / en).
+
+1.1.0 — 2026-12-06: view cube, export issues, animation additions
+  - View cube drag: in the 3D window each drag step was added to the angles the 3D graph reported, which still
+    showed the old view, so the steps cancelled out and the view did not turn. The cube now keeps the angles
+    while it is dragged (set_angles ignores the camera then; the 3D window and the DXF window both).
+  - DXF window: the view cube floats in the top-right corner of the drawing (it was in the View tab of the side panel).
+  - Numerical export: 1D records a partial acquisition (acquired / nominal traces); "Visible Traces" exports only
+    the active trace when Show individual is off; "Visible X Range" is measured in the X drawn (formula applied)
+    for every representation; "Full Data" as Displayed goes through the plot path for every trace when a formula,
+    phase delay, rotation, operation or smoothing changes the values; CSV written a column at a time, repeated
+    values converted once (761 × 1000 rows: 7.2 s → 1.9 s, the same bytes).
+  - Workspace restore reopens Viewers of files outside the database; files not found are named in the status bar.
+  - Animation Demo A: Reflection channel (the input port's S11 by default) drawn under the transmission on one
+    clock, sweep maps side by side; "Compare with trace" plays a second trace beside the first. C: "Compare with
+    Δ21" plays a second detuning beside the first. Help animation-demo (zh / en).
+  - Animation Demo with plots following the theme (Settings › Scientific plot appearance): the texts drawn in the
+    plots (EP titles and YIG labels, GSE point numbers) follow the plot text colour; the short Re λ / Im λ panels
+    show only their outer two ticks; the EP y label in English is on two lines.
+  - Beginner tutorial (first version, Home part): "follow the light" — the light wave (particle rings spreading
+    from the target, about one every 1.2 s, breathing outline, the rest dimmed ~55 %, colour of the Solara light)
+    points at the next thing to click; only the target takes clicks; the card has Back / Skip this step / End
+    tutorial. Teaching data simulated on the spot in a temporary database (a resonator and a YIG current sweep),
+    deleted at the end; the folder open before comes back; not added to Recent Parent Folders or the saved
+    workspace. A new install (English interface) shows a welcome once with "中文介紹" / "English introduction" /
+    Later: a language button starts the tutorial at once in that language while the interface keeps its own
+    (existing users are never asked; before the Solara question). Played again from the button on Help ›
+    Five-minute start (folder and list views) or "Beginner Tutorial" right under the logo in Settings › About,
+    which ask the same language question first. The two choices are written in their own language and never
+    translated (localizer opt-out `keep_language`).
+    Home part, 14 steps: folder → measurement → quick preview → add a tag → the tag panel (automatic tags) → find
+    by tag → back to the folder → open a Viewer → De-background (the light moves into its dialog; the card floats
+    beside it): choose the background → Generate → open the result. A simulated background (line delay, slope,
+    ripple) is part of the teaching data. Buttons named in the cards are written as the interface shows them.
+    Tags, stars and the database index are put back as they were when the tutorial ends; no tag is written
+    into the teaching files.
+  - Beginner tutorial, all four parts (one after the other; each ends with "Next: …" / "Stop here"; from Help or
+    Settings first the language, then "Everything from the start" or one part, finished parts marked):
+    Home (13: de-background now before the Viewer, the _debg result opens it) → Viewer (19: zoom, read-out and
+    View All, cuts, 2D → 1D, Sweep, several traces, Show individual, Esc, transform, phase delay Auto, formula
+    on / off, two panes, the active pane, a transform per pane, copy / save / export, view preset) → Fitting (12:
+    YIG Mirror Analysis, data row, Auto Guess, Start Fit, the result, Continuous Fit, Phase / Node, Global, the
+    report) → 3D (6: turn, view cube drag / faces, Z scale, copy / save). The fitting and 3D steps run in the
+    analysis process when the windows are there (message "tutorial" / "tutorial_done"), here otherwise. A part
+    played alone gets the _debg file and its Viewer first. The card floats over large windows and beside small
+    dialogs; targets in scroll areas are scrolled into view; buttons named in the cards follow the interface.
+    Saved state put back afterwards: tags, stars, index, view presets, marks, display states, formulas, 3D views,
+    comments, session (state/*.json), new files in the fitting folder removed; teaching data removed at once,
+    again shortly and at exit. Teaching data: the sample holder adds a delay the background lacks (phase delay
+    step), the YIG is passive (|S21| ≤ 1). Help: Five-minute start has a tutorial section (new_in 1.1.0,
+    shots_pending); What's New 1.1.0.
+  - Beginner tutorial speed (measured on this Mac's Retina screen, Solara, a 1330 × 780 Viewer): the light was a
+    child widget repainted over the whole window each frame — 61 ms a frame at 30 frames/s (sluggish). It is now
+    its own transparent window over the target's window (clicks pass through; a filter keeps clicks outside the
+    target away; it steps aside while another window of the program is in front), drawing only the rings' area,
+    dots stamped from small pre-drawn pictures: 3.2–3.6 ms a frame. The card is a small window of its own.
+  - Analysis process: a socket closed after "quit" no longer touches the deleted 3D window.
+  - Help "New": a guide chosen from the New tab's list now opens in the New deck (New is its own deck of copies of
+    the new guides' cards) instead of jumping to its home topic; the same card stays in its home topic.
+  - Viewer: after 2D → 1D the Trace list stayed hidden when 2D had it off (a file opened in 2D starts that
+    way) until another plot setting such as Show individual was changed; the list now follows the picture on
+    every switch (tests/test_v1_1_0_viewer_fixes.py).
+  - De-background dialog in Chinese: the compatibility details (sweep entries, one complex Frequency trace,
+    matched / mismatched grid, ranges, denominator, every failure reason), the progress and result messages
+    and the picker titles now have Chinese (ui_strings, patterns for the texts carrying numbers). Rings of 120 particles with two fainter
+    trailing rows. Parts done are remembered (app/tutorial/, tests/test_v1_1_0_tutorial.py).
+  - Tests: tests/test_v1_1_0_viewer_fixes.py, tests/test_v1_1_0_animation.py.
+  - Help: the beginner tutorial button moved to the Help rail (graduation cap, second under All topics, tooltip
+    "Start the beginner tutorial · …"); the button on the Five-minute start cover card / article page is gone
+    (2026-12-06, user request). Guides and What's New 1.1.0 updated.
+  - Help follows Solara (2026-12-06, user request): new app/gui/help_look.py. With Solara on the page, cards,
+    text, seams and accent come from the light's palette; cards cast the shadow away from the shared light with
+    a lit edge toward it; the search field is a Solara well, the tab bar / chosen tab / rail buttons are raised
+    (text on the chosen tab: white, or the page colour when the accent is light, e.g. moonlight). Solara off
+    (glass light / dark): unchanged. Rail buttons are 48 px with the same 40 px circle (room for the shadow).
+    Guide pictures keep their colours. Checked offscreen in daylight, moonlight, glass light and dark.

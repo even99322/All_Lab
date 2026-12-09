@@ -13,7 +13,8 @@ the copy is much faster. So:
   (``wait_idle``) so it does not take the bandwidth the user is waiting for.
 
 Off with LABLOGVIEWER_NET_CACHE=0; LABLOGVIEWER_NET_CACHE=force treats every folder as a network drive (tests).
-Size limit: LABLOGVIEWER_NET_CACHE_GB (default 8); the least recently used copies go first.
+Size limit: Settings › Files & Storage (default 5 GB, no upper bound; LABLOGVIEWER_NET_CACHE_GB overrides it);
+the least recently used copies go first. A file larger than the limit is read directly, not copied.
 """
 
 from __future__ import annotations
@@ -61,11 +62,38 @@ def cache_dir() -> Path:
     return base / "netcache"
 
 
-def limit_bytes() -> int:
+DEFAULT_LIMIT_GB = 5
+LIMIT_KEY = "files/net_cache_gb"
+
+
+def limit_gb() -> float:
+    """The cache size limit in GB: the environment variable, else Settings, else 5 GB (v1.1.0)."""
+    env = os.environ.get("LABLOGVIEWER_NET_CACHE_GB")
+    if env:
+        try:
+            if float(env) > 0:
+                return float(env)
+        except ValueError:
+            pass
     try:
-        return int(float(os.environ.get("LABLOGVIEWER_NET_CACHE_GB", "8")) * (1 << 30))
-    except ValueError:
-        return 8 << 30
+        from app.core.prefs import prefs
+
+        value = float(prefs().value(LIMIT_KEY, DEFAULT_LIMIT_GB))
+        return value if value > 0 else float(DEFAULT_LIMIT_GB)
+    except Exception:  # noqa: BLE001 - no Qt / unreadable preferences: the default
+        return float(DEFAULT_LIMIT_GB)
+
+
+def set_limit_gb(value: float) -> None:
+    """Store a new limit (Settings) and drop the oldest copies that no longer fit."""
+    from app.core.prefs import prefs
+
+    prefs().setValue(LIMIT_KEY, float(value))
+    evict()
+
+
+def limit_bytes() -> int:
+    return int(limit_gb() * (1 << 30))
 
 
 # ---- which paths are on a network drive -------------------------------------------------------
@@ -178,6 +206,7 @@ def needs_copy(path, max_bytes: int = VIEWER_MAX_BYTES) -> bool:
     if not enabled() or not is_network_path(path):
         return False
     stamp = _stamp(path)
+    max_bytes = min(max_bytes, limit_bytes())          # never copy what the cache cannot hold
     return stamp is not None and 0 < stamp[0] <= max_bytes and fresh_copy(path, stamp) is None
 
 
@@ -198,7 +227,7 @@ def ensure_local(path, progress: Callable[[int, int], None] | None = None,
     if not enabled() or not is_network_path(path):
         return Path(path)
     stamp = _stamp(path)
-    if stamp is None or stamp[0] <= 0 or stamp[0] > max_bytes:
+    if stamp is None or stamp[0] <= 0 or stamp[0] > min(max_bytes, limit_bytes()):
         return Path(path)
     lock = _lock_for(path)
     while not lock.acquire(timeout=0.1):               # the same file is being copied by another worker

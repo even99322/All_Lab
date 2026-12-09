@@ -84,6 +84,69 @@ PLOT_DARK = ScientificPlotColors(
 )
 
 
+# 2b. Liquid-glass colour themes (v1.1.0) -----------------------------------
+# Settings > Personalization > Colours: one preset per shade; the user's own colours apply on top.
+APP_DARK_ORANGE = ThemeColors(
+    window="#0E0D0C", panel="#181614", alternate="#221F1C", text="#EDE7E1",
+    secondary="#B1A79D", border="#3D3732", accent="#FF8C1A", selected="#7A3E0E",
+    plot_background="#0E0D0C", plot_panel="#181614", control="#26221F", input="#121110",
+)
+PLOT_DARK_ORANGE = ScientificPlotColors(
+    background="#0E0D0C", panel="#181614", text="#EDE7E1", secondary="#A89E94", border="#3D3732",
+)
+
+
+def _tint_plot(window: str) -> str:
+    """Plot background of a light theme that follows the theme: its window colour, 10 % of the way to white
+    (clearly tinted, a little lighter than the window so the data reads as a sheet on it)."""
+    w = window.lstrip("#")
+    return "#" + "".join(f"{round(int(w[i:i + 2], 16) + 0.10 * (255 - int(w[i:i + 2], 16))):02X}" for i in (0, 2, 4))
+
+
+def _theme(window, panel, alternate, text, secondary, border, accent, selected, control, input_, plot=None):
+    if plot is None and int(window.lstrip("#")[0:2], 16) > 128:      # light theme: a tinted plot
+        plot = _tint_plot(window)
+    return ThemeColors(window=window, panel=panel, alternate=alternate, text=text, secondary=secondary,
+                       border=border, accent=accent, selected=selected, plot_background=plot or window,
+                       plot_panel=plot or panel, control=control, input=input_)
+
+
+def _dark_plot(colors: ThemeColors) -> ScientificPlotColors:
+    return ScientificPlotColors(background=colors.window, panel=colors.panel, text=colors.text,
+                                secondary=colors.secondary, border=colors.border)
+
+
+APP_DARK_FOREST = _theme("#0B110E", "#131B17", "#1A2520", "#E4EBE6", "#9FB0A6", "#2F3F37", "#3DDC97", "#1F5E45",
+                         "#1C2722", "#0F1613")
+APP_DARK_VIOLET = _theme("#0F0D16", "#181522", "#211D2E", "#E9E6F2", "#A9A3BC", "#3A3450", "#A78BFA", "#4C3B8A",
+                         "#231F31", "#13111C")
+APP_DARK_WINE = _theme("#120C0E", "#1C1417", "#261B1F", "#EFE6E8", "#B6A2A8", "#42303A", "#FF5C7A", "#7A2638",
+                       "#281D21", "#170F12")
+APP_DARK_GOLD = _theme("#111111", "#1A1A1A", "#232323", "#EAEAEA", "#A8A8A8", "#3A3A3A", "#E6B422", "#6A5414",
+                       "#262626", "#151515")
+APP_LIGHT_MINT = _theme("#F1F7F4", "#FFFFFF", "#E6F1EC", "#1B2420", "#5F6E67", "#B9D4C7", "#1F8F62", "#CDEBDD",
+                        "#F7FBF9", "#FFFFFF")
+APP_LIGHT_LAVENDER = _theme("#F5F3FA", "#FFFFFF", "#ECE8F6", "#1F1C29", "#67627A", "#CBC3E3", "#6D4FD8", "#E0D8FA",
+                            "#FAF9FD", "#FFFFFF")
+APP_LIGHT_PEACH = _theme("#FBF4EF", "#FFFFFF", "#F6EAE1", "#2A1F1A", "#7A675C", "#E5CBB9", "#D45A2A", "#FCE0D2",
+                         "#FFFAF6", "#FFFFFF")
+APP_LIGHT_SAND = _theme("#F6F1E7", "#FFFDF8", "#EFE7D8", "#2A2418", "#726751", "#D8C9A8", "#9A6F12", "#F0E3C0",
+                        "#FFFBF2", "#FFFDF8")
+APP_LIGHT_ROSE = _theme("#FBF2F4", "#FFFFFF", "#F5E6EA", "#2A1A1F", "#7A5F67", "#E6C3CD", "#C93A62", "#FADCE4",
+                        "#FFF9FA", "#FFFFFF")
+
+# shade -> {key: (application colours, dark-plot colours or None)}; the first key is the default.
+GLASS_PRESETS = {
+    "dark": {"blue_black": (APP_DARK, PLOT_DARK), "black_orange": (APP_DARK_ORANGE, PLOT_DARK_ORANGE),
+             "forest": (APP_DARK_FOREST, _dark_plot(APP_DARK_FOREST)),
+             "violet": (APP_DARK_VIOLET, _dark_plot(APP_DARK_VIOLET)),
+             "wine": (APP_DARK_WINE, _dark_plot(APP_DARK_WINE)),
+             "graphite_gold": (APP_DARK_GOLD, _dark_plot(APP_DARK_GOLD))},
+    "light": {"classic": (APP_LIGHT, None), "mint": (APP_LIGHT_MINT, None), "lavender": (APP_LIGHT_LAVENDER, None),
+              "peach": (APP_LIGHT_PEACH, None), "sand": (APP_LIGHT_SAND, None), "rose": (APP_LIGHT_ROSE, None)},
+}
+
+
 # 3. Liquid glass ------------------------------------------------------------
 # Push / tool buttons (stylesheet): (hex, alpha 0..1) stops of the glass body.
 BUTTON_GLASS = {
@@ -129,13 +192,61 @@ GLASS_KNOB_OUTLINE = (0, 0, 0, 38)
 GLASS_KNOB_SHADOW_RGB = (0, 0, 0)
 
 
+# Glass that follows the colour theme (v1.1.0). The shipped light / dark values above belong to the
+# Classic Light / Blue Black themes; any other theme (or the user's own colours) gets the same recipe
+# worked out from its own colours, so the toolbar glass and buttons carry the theme's hue, not a fixed blue.
+def _rgb(color: str) -> tuple[int, int, int]:
+    color = color.lstrip("#")
+    return int(color[0:2], 16), int(color[2:4], 16), int(color[4:6], 16)
+
+
+def _mix(a, b, t: float) -> tuple[int, int, int]:
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def _hex(rgb) -> str:
+    return "#" + "".join(f"{c:02X}" for c in rgb)
+
+
+def _is_dark(colors: ThemeColors) -> bool:
+    r, g, b = _rgb(colors.window)
+    return (max(r, g, b) + min(r, g, b)) / 2 < 128
+
+
+def glass_material_for(colors: ThemeColors) -> dict:
+    """GLASS_MATERIAL values for a theme: tint and quality-off fill from the borders, the lower inner shade
+    from the accent, the hairline from the text."""
+    if colors in (APP_LIGHT, APP_DARK):
+        return GLASS_MATERIAL["dark" if colors == APP_DARK else "light"]
+    if _is_dark(colors):
+        return dict(GLASS_MATERIAL["dark"], fallback=_rgb(colors.control) + (215,))
+    white, border = (255, 255, 255), _rgb(colors.border)
+    shade = _mix(_rgb(colors.accent), (0, 0, 0), 0.53)
+    return dict(GLASS_MATERIAL["light"], tint_bottom=_mix(border, white, 0.5) + (105,),
+                fallback=_mix(border, white, 0.88) + (225,), inner_shadow_rgb=shade,
+                hairline=_mix(_rgb(colors.text), shade, 0.4) + (52,))
+
+
+def button_glass_for(colors: ThemeColors) -> dict:
+    """BUTTON_GLASS values for a theme (light themes: the lower body tinted by the borders)."""
+    if colors in (APP_LIGHT, APP_DARK) or _is_dark(colors):
+        return BUTTON_GLASS["dark" if _is_dark(colors) else "light"]
+    white, border = (255, 255, 255), _rgb(colors.border)
+    edge = _hex(_mix(_rgb(colors.text), _mix(_rgb(colors.accent), (0, 0, 0), 0.53), 0.4))
+    base = BUTTON_GLASS["light"]
+    return dict(base, body=(("#FFFFFF", 0.98), ("#FFFFFF", 0.80), (_hex(_mix(border, white, 0.75)), 0.78),
+                            (_hex(_mix(border, white, 0.58)), 0.92)),
+                edge=(edge, 0.16), low_edge=(edge, 0.26),
+                hover=(("#FFFFFF", 1.0), (_hex(_mix(border, white, 0.70)), 0.95)))
+
+
 # 4. Small UI glyphs ---------------------------------------------------------
 ARROW = {"light": "#6B7075", "dark": "#A5B0BA"}   # tree branch and spin-box arrows
 
 
 # 5. Status text -------------------------------------------------------------
 STATUS = {
-    "error": "#b91c1c", "ok": "#166534", "muted": "#4b5563", "pane_label": "#475569",
+    "error": "#b91c1c", "ok": "#166534", "muted": "#4b5563", "pane_label": "#475569", "warning": "#b45309",
     "tex_error": "#c0392b", "formula_ok": "#2a7a2a", "unavailable_row": "#a33333",
     "batch_skipped": (225, 232, 245, 255), "batch_failed": (255, 225, 225, 255),
 }

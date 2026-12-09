@@ -2,7 +2,7 @@
 > Replace any toolbar icon with your own SVG; never locked.
 
 ## Shortest procedure
-1. **Open it.** **Settings → Personal → Icons** lists every replaceable icon. ![](personal_icons.png)
+1. **Open it.** **Settings › Personalization › Icons** lists every replaceable icon (with Solara and with liquid glass). ![](personal_icons.png)
 2. **Choose an icon**, e.g. `zoom`.
 3. **Replace.** **Replace with SVG...** and choose your `.svg`. With **Follow theme colour** ticked the icon recolours with the light / dark theme.
 4. **Restore.** **Restore default** or **Restore all icons**.

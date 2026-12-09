@@ -170,10 +170,18 @@ def zero_centered_limits(low: float, high: float) -> tuple[float, float]:
     return low, high
 
 
-def robust_color_limits(values: np.ndarray) -> tuple[float, float]:
+def is_db_magnitude(grid) -> bool:
+    """A Magnitude (dB) map with no Operation on top (d/dx etc. are no longer dB levels)."""
+    return getattr(grid, "transform", "") == "magnitude_db" and not getattr(grid, "operation_label", "")
+
+
+def robust_color_limits(values: np.ndarray, keep_low: bool = False) -> tuple[float, float]:
     """Auto range (v1.0.9: Labber's rule, "optimize the contrast by removing outliers"): the colour range covers
     the data between the 1st and the 99th percentile, so a few extreme pixels (e.g. the noise spikes of a d/dx map)
-    no longer squeeze the whole picture into one colour. "Full range" still shows minimum to maximum."""
+    no longer squeeze the whole picture into one colour. "Full range" still shows minimum to maximum.
+
+    ``keep_low`` (v1.0.11, Magnitude (dB)): only the top 1 % is dropped; the low end is the true minimum, so a
+    resonance dip keeps its full depth."""
     finite = np.asarray(values, dtype=float)
     if finite.size > 1_500_000:
         # Display-only limits: a regular stride sample is plenty and ~5x cheaper.
@@ -186,6 +194,8 @@ def robust_color_limits(values: np.ndarray) -> tuple[float, float]:
     else:
         tail = AUTO_RANGE_TAIL * 100.0
         low, high = (float(value) for value in np.percentile(finite, (tail, 100.0 - tail)))
+        if keep_low:
+            low = float(finite.min())
         if low == high:                       # most pixels equal: fall back to the values that differ
             low, high = float(finite.min()), float(finite.max())
     if low == high:
@@ -284,11 +294,19 @@ class Plot2DWidget(QWidget):
 
     # ---- public API ------------------------------------------------------------
 
+    def has_same_axes(self, grid) -> bool:
+        previous = self._grid
+        return (previous is not None
+                and (previous.x_name, previous.x_unit, previous.y_name, previous.y_unit)
+                == (grid.x_name, grid.x_unit, grid.y_name, grid.y_unit)
+                and np.array_equal(previous.x_values, grid.x_values)
+                and np.array_equal(previous.y_values, grid.y_values))
+
     def plot(self, grid, *, colormap: str = DEFAULT_COLORMAP,
-              z_min: float | None = None, z_max: float | None = None) -> None:
+              z_min: float | None = None, z_max: float | None = None,
+              auto_range: bool = True) -> None:
         """Renders a Grid2DData. `z_min`/`z_max` are None for auto
-        range (computed from the data); pass explicit floats for a
-        manual color range."""
+        color range. `auto_range` controls fitting the X/Y viewport."""
         self._grid = grid
         self._colormap_name = colormap
 
@@ -308,7 +326,7 @@ class Plot2DWidget(QWidget):
         self._last_plot = (grid, colormap)
 
         if z_min is None or z_max is None:
-            auto_min, auto_max = robust_color_limits(img_data)
+            auto_min, auto_max = robust_color_limits(img_data, keep_low=is_db_magnitude(grid))
             if getattr(grid, "operation_label", "") and any(
                     tag in grid.operation_label for tag in ("d/dx", "y-<y>")):
                 auto_min, auto_max = zero_centered_limits(auto_min, auto_max)
@@ -371,7 +389,8 @@ class Plot2DWidget(QWidget):
         cross_on = self._cross is not None and self._cross._attached
         self.plot_item.setTitle(None if cross_on else f"{grid.z_name}  ({grid.y_name} \u00d7 {grid.x_name})")
 
-        self.plot_item.autoRange()
+        if auto_range:
+            self.plot_item.autoRange()
         self.apply_scientific_plot_appearance(self._plot_colors)
         if cross_on:
             self._cross.on_plot()
@@ -385,9 +404,8 @@ class Plot2DWidget(QWidget):
             if last is None or widget._grid is None:
                 continue
             try:
-                view = widget.view_box.viewRange()
-                widget.plot(last[0], colormap=widget._colormap_name, z_min=widget._z_min, z_max=widget._z_max)
-                widget.view_box.setRange(xRange=view[0], yRange=view[1], padding=0)
+                widget.plot(last[0], colormap=widget._colormap_name, z_min=widget._z_min,
+                            z_max=widget._z_max, auto_range=False)
             except RuntimeError:                       # widget already deleted
                 pass
 
@@ -448,14 +466,14 @@ class Plot2DWidget(QWidget):
         the 'changing color range must not re-read HDF5' requirement."""
         if self._grid is None:
             return
-        self.plot(self._grid, colormap=self._colormap_name, z_min=z_min, z_max=z_max)
+        self.plot(self._grid, colormap=self._colormap_name, z_min=z_min, z_max=z_max, auto_range=False)
 
     def set_colormap(self, colormap: str) -> None:
         """Re-applies a colormap to the currently-plotted grid without
         recomputing the data - same rationale as set_color_range()."""
         if self._grid is None:
             return
-        self.plot(self._grid, colormap=colormap, z_min=self._z_min, z_max=self._z_max)
+        self.plot(self._grid, colormap=colormap, z_min=self._z_min, z_max=self._z_max, auto_range=False)
 
     def auto_range_color(self) -> tuple[float, float] | None:
         """Recomputes an auto (min/max-of-data) color range for the
@@ -463,7 +481,7 @@ class Plot2DWidget(QWidget):
         used, or None if nothing is plotted."""
         if self._grid is None:
             return None
-        self.plot(self._grid, colormap=self._colormap_name, z_min=None, z_max=None)
+        self.plot(self._grid, colormap=self._colormap_name, z_min=None, z_max=None, auto_range=False)
         return self._z_min, self._z_max
 
     def full_range_color(self) -> tuple[float, float] | None:
@@ -478,7 +496,7 @@ class Plot2DWidget(QWidget):
         low, high = float(finite.min()), float(finite.max())
         if low == high:
             high = low + max(abs(low), 1.0) * 1e-9
-        self.plot(self._grid, colormap=self._colormap_name, z_min=low, z_max=high)
+        self.plot(self._grid, colormap=self._colormap_name, z_min=low, z_max=high, auto_range=False)
         return low, high
 
     def clear(self) -> None:

@@ -20,7 +20,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_DIRS = {"__pycache__", ".pytest_cache", "build", "dist", ".git", ".venv", "venv", ".build-venv", ".mypy_cache"}
+SKIP_DIRS = {"__pycache__", ".pytest_cache", "build", "dist", ".git", ".venv", "venv", ".build-venv", ".mypy_cache",
+             "update", "temp"}   # 1.0.36：update/（給 Windows 測試的包）、temp/（交接檔）不放進發佈檔
 SKIP_FILES = {"build_log.txt", "_design_tmp.md"}
 
 

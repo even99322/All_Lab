@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPushButton, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -25,6 +25,19 @@ MIN_CONTRAST = 3.0
 def _swatch(color: str) -> QIcon:
     pixmap = QPixmap(18, 18)
     pixmap.fill(QColor(color))
+    return QIcon(pixmap)
+
+
+def _theme_swatch(colors) -> QIcon:
+    """A colour theme in one icon: window, panel and accent side by side (v1.1.0)."""
+    pixmap = QPixmap(42, 18)
+    pixmap.fill(QColor(colors.window))
+    painter = QPainter(pixmap)
+    painter.fillRect(14, 0, 14, 18, QColor(colors.panel))
+    painter.fillRect(28, 0, 14, 18, QColor(colors.accent))
+    painter.setPen(QColor(colors.border))
+    painter.drawRect(0, 0, 41, 17)
+    painter.end()
     return QIcon(pixmap)
 
 
@@ -56,6 +69,7 @@ class PersonalPage(QWidget):
         text = self.localizer.text
         page = QWidget()
         outer = QVBoxLayout(page)
+        outer.addLayout(self._presets_row())
         # Locked until 10 data operation experiences (or a licence); the icons tab is never locked.
         banner = QHBoxLayout()
         self.lock_label = QLabel()
@@ -107,6 +121,40 @@ class PersonalPage(QWidget):
         self._fill_tree()
         self.refresh_lock()
         return page
+
+    # -- colour themes (v1.1.0) -------------------------------------------------------------
+    def _presets_row(self) -> QVBoxLayout:
+        text = self.localizer.text
+        box = QVBoxLayout()
+        title = QLabel(text("personal.presets"))
+        title.setStyleSheet("font-weight: 600;")
+        box.addWidget(title)
+        row = QHBoxLayout()
+        self.preset_boxes: dict[str, QComboBox] = {}
+        for shade in ("dark", "light"):
+            row.addWidget(QLabel(text(f"personal.preset_{shade}")))
+            combo = QComboBox()
+            combo.setObjectName(f"personalPreset_{shade}")
+            for key in personal.presets(shade):
+                combo.addItem(_theme_swatch(personal.preset_colors(shade, key)[0]), text(f"personal.preset.{key}"), key)
+            combo.setIconSize(QPixmap(42, 18).size())
+            combo.setCurrentIndex(max(combo.findData(personal.preset(shade)), 0))
+            combo.currentIndexChanged.connect(lambda _i, shade=shade: self._preset_chosen(shade))
+            self.preset_boxes[shade] = combo
+            row.addWidget(combo, 1)
+        box.addLayout(row)
+        note = QLabel(text("personal.presets_note"))
+        note.setWordWrap(True)
+        box.addWidget(note)
+        return box
+
+    def _preset_chosen(self, shade: str) -> None:
+        key = self.preset_boxes[shade].currentData()
+        if not key or key == personal.preset(shade):
+            return
+        personal.set_preset(shade, key)
+        apply_everywhere(self.theme_manager)
+        self._fill_tree()
 
     # -- lock ------------------------------------------------------------------------------
     def colors_locked(self) -> bool:

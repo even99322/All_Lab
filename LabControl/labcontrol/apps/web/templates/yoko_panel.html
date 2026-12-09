@@ -12,6 +12,8 @@
         body { background-color: #2b2b2b; color: #fff; user-select: none; -webkit-user-select: none; }
         
         #main-groups { min-height: 50vh; padding-bottom: 50px; }
+        .power-badge { font-size: 0.85rem; padding: 0.4em 0.7em; }
+        .resume-note { color: #00695c; font-size: 0.9rem; font-weight: 600; }
         
         .dc-group {
             padding: 12px; margin-bottom: 25px; 
@@ -148,6 +150,10 @@
                                 <span class="badge bg-warning text-dark me-3 sync-badge" style="display: none;">🔗 隨動模式</span>
                                 <span class="badge bg-dark">Range: {{ dc.range_a }} A</span>
                             </div>
+                        </div>
+                        <div class="d-flex align-items-center flex-wrap px-2 mb-2 power-row">
+                            <span class="badge power-badge me-2" id="pwr_{{ dc.id }}">輸出 —</span>
+                            <span class="resume-note" id="resume_{{ dc.id }}"></span>
                         </div>
                         
                         <div class="yoko-screen">
@@ -819,6 +825,31 @@
             }).finally(() => { setTimeout(pollSync, 500); });
         }
         pollSync(); 
+
+        // === 9. 1.0.36：輸出狀態、上次關閉前的值（只顯示；開 / 關輸出只能在電腦上按，手機上不能按，避免誤觸）===
+        let powerState = { outputs: {}, remembered: {}, jobs: {} };
+        function fmtA(v) { return (v >= 0 ? '+' : '') + (v * 1000).toFixed(3) + ' mA'; }
+        function renderPower() {
+            Object.keys(dcData).forEach(id => {
+                let b = document.getElementById('pwr_' + id), note = document.getElementById('resume_' + id);
+                if (!b) return;
+                let on = powerState.outputs[id], job = powerState.jobs[id];
+                b.classList.remove('bg-success', 'bg-secondary', 'bg-warning', 'text-dark');
+                if (job === 'off') { b.textContent = '降到 0 後關閉…'; b.classList.add('bg-warning', 'text-dark'); }
+                else if (job === 'on') { b.textContent = '升回中…'; b.classList.add('bg-warning', 'text-dark'); }
+                else if (on) { b.textContent = '輸出 ON'; b.classList.add('bg-success'); }
+                else if (on === false) { b.textContent = '輸出 OFF'; b.classList.add('bg-secondary'); }
+                else { b.textContent = '輸出 —'; b.classList.add('bg-secondary'); }
+                let m = powerState.remembered[id];
+                note.textContent = m && m.level !== null && m.level !== undefined
+                    ? '上次關閉：' + fmtA(m.level) + (m.t ? '（' + m.t.slice(5, 16) + '）' : '') : '';
+            });
+        }
+        function pollPower() {
+            fetch('/api/power_state').then(r => r.json()).then(d => { powerState = d; renderPower(); })
+                .finally(() => setTimeout(pollPower, 1500));
+        }
+        pollPower();
     </script>
 </body>
 </html>

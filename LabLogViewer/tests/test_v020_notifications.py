@@ -299,12 +299,22 @@ def test_notice_without_a_pet_is_only_in_the_bell(qapp):
     assert PetManager().notice("title", "body") is False
 
 
+def _wait(qapp, ms):
+    import time as _time
+
+    end = _time.monotonic() + ms / 1000
+    while _time.monotonic() < end:
+        qapp.processEvents()
+        _time.sleep(0.01)
+
+
 def test_bubble_shows_above_the_pet_queues_and_clicks_through(qapp):
     manager = _pet_manager(qapp)
     clicked = []
     assert manager.notice("New version available", "LabLogViewer 2.0.1 is available", on_click=lambda: clicked.append(1))
     bubble = manager._bubble
     assert bubble.isVisible() and bubble.title == "New version available"
+    _wait(qapp, 400)                                   # v1.1.0: it slides in from below first
     assert bubble.geometry().bottom() <= manager.window.frameGeometry().top() + bubble._head   # above the drawn head, close to it
     assert bubble.geometry().bottom() >= manager.window.frameGeometry().top() + bubble._head - 10
     manager.notice("Measurement finished", "“x” finished")
@@ -317,7 +327,9 @@ def test_bubble_shows_above_the_pet_queues_and_clicks_through(qapp):
     manager._bubble.mouseReleaseEvent(QMouseEvent(
         QEvent.Type.MouseButtonRelease, QPointF(5, 5), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
         Qt.KeyboardModifier.NoModifier))
-    assert clicked == [2] and not manager._bubble.isVisible()
+    assert clicked == [2]
+    _wait(qapp, 450)                                   # v1.1.0: it slides out to the right, then hides
+    assert not manager._bubble.isVisible()
     manager._close_window()
     manager.window = None
 
@@ -329,11 +341,13 @@ def test_bubble_fades_out_after_six_seconds(qapp):
     manager.notice("t", "b")
     bubble = manager._bubble
     assert notice_bubble.SHOW_SECONDS == 6.0
-    bubble._left = 0.3
-    bubble._tick()
-    assert 0.0 < bubble.windowOpacity() < 1.0
+    _wait(qapp, 400)
+    start = bubble.pos()
     bubble._left = 0.01
-    bubble._tick()
+    bubble._tick()                                     # time is up: v1.1.0 slides out to the right
+    _wait(qapp, 120)
+    assert 0.0 < bubble.windowOpacity() < 1.0 and bubble.pos().x() > start.x()
+    _wait(qapp, 400)
     assert not bubble.isVisible()
     manager._close_window()
 

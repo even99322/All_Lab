@@ -293,7 +293,7 @@ class PlotCell(QtWidgets.QFrame):
         self._dragged = False
         self.hint = _DropHint(self)
         self.set_title("")
-        self._hl(False)
+        theme.on_change(self, lambda c: c._hl(False))   # 1.0.36：換外觀時標題、外框顏色也跟著換
 
     @property
     def curve(self):
@@ -795,6 +795,14 @@ class FormatBar(QtWidgets.QWidget):
         self.group = QtWidgets.QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons: Dict[str, QtWidgets.QPushButton] = {}
+        # 1.0.36：格式鍵放在一個「分段」容器——Solara 時畫成一條凹槽、選中的凸起；經典不畫任何東西（間距照舊）
+        seg = QtWidgets.QWidget()
+        seg.setObjectName("formatSegments")
+        seg.setProperty("solaraSegmented", True)
+        seg_row = QtWidgets.QHBoxLayout(seg)
+        seg_row.setContentsMargins(0, 0, 0, 0)
+        seg_row.setSpacing(4)
+        row.addWidget(seg)
         for f, (text, *_r) in FORMATS.items():
             b = QtWidgets.QPushButton(text)
             b.setCheckable(True)
@@ -802,7 +810,7 @@ class FormatBar(QtWidgets.QWidget):
             b.clicked.connect(lambda _on, f=f: self._format(f))
             self.group.addButton(b)
             self.buttons[f] = b
-            row.addWidget(b)
+            seg_row.addWidget(b)
         row.addSpacing(8)
         self.b_add = QtWidgets.QPushButton("＋ Trace")
         self.b_add.setToolTip("加一條 trace（複製目前的 trace，疊在同一張圖；疊不下就放旁邊）——像 VNA 的 Trc+")

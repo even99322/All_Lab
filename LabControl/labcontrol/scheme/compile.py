@@ -582,6 +582,8 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
             info(f"{lp.axis_name}每圈結束要斜坡回起點約 {each:.0f} s（共 {count} 次，約 {format_duration(each * count)}）；"
                  f"在這個掃描節點勾選「來回掃」可省下這段時間", lp.block)
 
+    _check_triggers(scheme, measures, err, warn)
+
     if not res.ok:
         return res
 
@@ -652,6 +654,29 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
                   "setup": setup, "sweep": sweep, "snake": scheme.snake, "run": run,
                   "hooks": list(scheme.hooks), "output": output, "scheme": scheme.to_dict()}
     return res
+
+
+def _check_triggers(scheme, measures, err, warn) -> None:
+    """1.0.36：條件觸發的設定寫錯 / 通道不在量測裡 → 列在「檢查與估時」。"""
+    cfg = scheme.run.get("triggers")
+    if not cfg or not isinstance(cfg, dict) or cfg.get("enabled", True) is False:
+        return
+    from ..core.errors import ConfigError
+    from ..measure.conditions import TriggerSpec
+
+    try:
+        spec = TriggerSpec.from_config(cfg)
+    except ConfigError as e:
+        err(f"條件觸發設定有誤：{e}")
+        return
+    if spec is None or not spec.group.conditions:
+        warn("條件觸發已啟用，但還沒有任何條件")
+        return
+    traces = {t for m in measures for t in m.traces}
+    conds = list(spec.group.conditions) + (list(spec.leave.conditions) if spec.leave is not None else [])
+    for c in conds:
+        if c.channel not in traces:
+            err(f"條件觸發用到的通道 {c.channel} 不在這個方案的量測裡（量測通道：{', '.join(sorted(traces)) or '無'}）")
 
 
 def format_duration(sec: Optional[float]) -> str:

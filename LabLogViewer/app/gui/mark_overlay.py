@@ -81,7 +81,7 @@ class MarkOverlay(QObject):
             pen=pg.mkPen(MARK["range"], width=2, style=Qt.DashLine),
         )
         self._range_preview.setZValue(90)
-        self.plot_item.addItem(self._range_preview)
+        self.plot_item.addItem(self._range_preview, ignoreBounds=True)
 
     def clear_range_preview(self) -> None:
         if self._range_preview is not None:
@@ -101,7 +101,7 @@ class MarkOverlay(QObject):
             brush=pg.mkBrush(*MARK["preview_region_fill"]), pen=pen,
         )
         region.setZValue(18)
-        self.plot_item.addItem(region)
+        self.plot_item.addItem(region, ignoreBounds=True)
         view = self.plot_item.getViewBox().viewRange()
         label = pg.TextItem(
             "Preview", color=MARK["range"], anchor=(0.5, 0.0),
@@ -109,7 +109,7 @@ class MarkOverlay(QObject):
         )
         label.setPos((low + high) / 2.0, view[1][1])
         label.setZValue(19)
-        self.plot_item.addItem(label)
+        self.plot_item.addItem(label, ignoreBounds=True)
         self._analysis_preview_items = [region, label]
 
     def clear_analysis_region(self) -> None:
@@ -146,7 +146,7 @@ class MarkOverlay(QObject):
         label.setPos((left + right) / 2.0, level)
         for item in (segment, crossings, label):
             item.setZValue(82)
-            self.plot_item.addItem(item)
+            self.plot_item.addItem(item, ignoreBounds=True)
         items = [segment, crossings, label]
         if range_id is None:
             self._analysis_result_items = items
@@ -198,7 +198,7 @@ class MarkOverlay(QObject):
 
     def _add_item(self, item, z: float) -> None:
         item.setZValue(z)
-        self.plot_item.addItem(item)
+        self.plot_item.addItem(item, ignoreBounds=True)
         self._items.append(item)
 
     def _preview_allowed(self, key: str) -> bool:

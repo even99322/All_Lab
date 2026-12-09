@@ -214,7 +214,12 @@ def test_llvcore_matches_the_reader_source():
         from sync_llvcore import source_info
     finally:
         sys.path.pop(0)
-    candidates = [os.environ.get("LLV_SRC", ""), str(ROOT.parent / "LabLogViewer"), "/home/claude/LLV_work"]
+    candidates = [
+        os.environ.get("LLV_SRC", ""),
+        ROOT.parent / "LabLogViewer",
+        ROOT.parent.parent / "LabLogViewer" / "main",
+        "/home/claude/LLV_work",
+    ]
     src = next((Path(c) for c in candidates if c and (Path(c) / "app" / "core" / "hub_index.py").is_file()), None)
     if src is None:
         pytest.skip("沒有讀檔程式的原始碼")

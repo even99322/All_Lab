@@ -77,11 +77,16 @@ method builds one `InterfaceContext` and passes it to that interface's
 message. The placeholders report unavailable and do not control hardware,
 start a process, alter Session Restore, or persist Viewer state.
 
-Online Paper Library is isolated in `online_paper_library.py`. Its sole URL
-constant is `ONLINE_PAPER_LIBRARY_URL`. An explicit menu activation passes a
-`QUrl` to `QDesktopServices.openUrl`, allowing the operating system to select
-the user's default browser. Tests inject/mock the opener; they must never make
-a request or launch a real browser.
+Online Paper Library is isolated in `online_paper_library.py`. It has two
+addresses: `INTERNAL_URL` (lab network, `http://192.168.50.2:8080/`) and
+`EXTERNAL_URL` (VPN, `http://100.114.33.20:8080/`). On an explicit menu
+activation the Browser runs `find_url()` on a background thread: both addresses
+are tried at once with a plain TCP connect (about 1.5 s at most, nothing is
+sent), the internal one wins when it answers, and `open_url()` passes it as a
+`QUrl` to `QDesktopServices.openUrl` so the operating system picks the default
+browser. If neither answers, a localized warning asks the user to connect to the
+lab network or the VPN. Tests inject the probe and the opener; they must never
+make a request or launch a real browser.
 
 ## Localization
 

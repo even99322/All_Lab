@@ -23,6 +23,9 @@ cffi==2.1.1
 ezdxf==1.4.4
 shapely==2.1.2
 python-pptx==1.0.2
+reportlab==4.4.9
+pypdf==6.21.4
+charset-normalizer==3.5.3
 lxml==6.1.3
 xlsxwriter==3.2.9
 pyparsing==3.3.2

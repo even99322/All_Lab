@@ -107,8 +107,14 @@ QToolButton::menu-indicator {{ image:none; width:0px; }}
 """
 
 
-def qss(dark: bool) -> str:
-    t = tokens(dark)
+def qss(dark: bool, t: Dict[str, str] = None, solara: bool = False) -> str:
+    """t：自訂顏色（Lab Control 的 Solara 風格）；省略 = 原本的淺色 / 深色。
+    solara=True：Lab Control 的 SolaraStyle 用（labcontrol/apps/qt/solara/style.py）——大小、邊距跟原本一樣，
+    但按鈕、輸入框、下拉選單、數字框、分頁的底色透明（Solara 在下面畫凸起 / 凹槽），勾選框、進度條、捲軸、
+    滑桿、清單選中列不寫規則（交給 SolaraStyle 畫），容器加圓角。"""
+    t = t or tokens(dark)
+    if solara:
+        return _qss_solara(t, dark)
     arrow = t["arrow"]
     closed, opened = _glyph("branch_closed", arrow), _glyph("branch_open", arrow)
     up, down, combo = _glyph("spin_up", arrow), _glyph("spin_down", arrow), _glyph("combo_down", arrow)
@@ -210,10 +216,10 @@ QSlider::handle:horizontal {{ width:14px; margin:-6px 0; border-radius:7px; back
 """
 
 
-def palette(dark: bool):
+def palette(dark: bool, t: Dict[str, str] = None):
     from PyQt6 import QtGui
 
-    t = tokens(dark)
+    t = t or tokens(dark)
     P, G = QtGui.QPalette.ColorRole, QtGui.QPalette.ColorGroup
     pal = QtGui.QPalette()
     c = QtGui.QColor
@@ -253,3 +259,97 @@ def mark(widget, **props) -> None:
     st = widget.style()
     st.unpolish(widget)
     st.polish(widget)
+
+
+def _qss_solara(t: Dict[str, str], dark: bool) -> str:
+    arrow = t["arrow"]
+    closed, opened = _glyph("branch_closed", arrow), _glyph("branch_open", arrow)
+    up, down, combo = _glyph("spin_up", arrow), _glyph("spin_down", arrow), _glyph("combo_down", arrow)
+    clear = "background:transparent; border:1px solid transparent;"
+    return f"""
+QWidget {{ color:{t['text']}; }}
+QMainWindow, QDialog, QMenuBar {{ background:{t['bg']}; }}
+QToolTip {{ color:{t['text']}; background:{t['tooltip']}; border:1px solid {t['border']}; border-radius:8px; padding:4px 6px; }}
+
+QPushButton {{ color:{t['text']}; {clear} border-radius:10px; padding:4px 14px; min-height:18px; }}
+QPushButton[primary="true"] {{ font-weight:600; color:#FFFFFF; }}
+QPushButton:disabled {{ color:{t['faint']}; font-weight:400; }}
+QPushButton[danger="true"] {{ color:{t['err']}; }}
+QPushButton:focus {{ outline:none; }}
+QToolButton {{ color:{t['text']}; {clear} border-radius:8px; padding:2px 6px; }}
+QToolButton:disabled {{ color:{t['faint']}; }}
+QToolButton::menu-indicator {{ image:none; width:0px; }}
+
+QToolBar {{ background:{t['toolbar']}; border:none; border-bottom:1px solid {t['border']}; padding:4px 8px; spacing:4px; }}
+QToolBar::separator {{ width:1px; background:{t['border']}; margin:5px 6px; }}
+QToolBar QToolButton {{ {clear} border-radius:6px; padding:4px 9px; }}
+QToolBar QToolButton[primary="true"] {{ font-weight:600; color:#FFFFFF; }}
+QToolBar QToolButton[primary="true"]:disabled {{ color:{t['faint']}; }}
+QToolBar QToolButton[danger="true"] {{ color:{t['err']}; }}
+QToolBar QLabel {{ color:{t['muted']}; }}
+
+QLineEdit, QAbstractSpinBox, QComboBox {{
+    color:{t['text']}; {clear} border-radius:4px; padding:3px 6px;
+    selection-background-color:{t['sel']}; selection-color:{t['sel_text']}; }}
+QPlainTextEdit, QTextEdit {{ color:{t['text']}; background:{t['input']}; border:1px solid {t['border']}; border-radius:10px;
+    padding:3px 6px; selection-background-color:{t['sel']}; selection-color:{t['sel_text']}; }}
+QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled {{ color:{t['faint']}; }}
+QComboBox::drop-down {{ border:none; width:18px; }}
+QComboBox::down-arrow {{ image:url("{combo}"); width:10px; height:10px; }}
+QComboBox QAbstractItemView {{ background:{t['surface']}; border:1px solid {t['border']};
+    selection-background-color:{t['sel']}; selection-color:{t['sel_text']}; }}
+QAbstractSpinBox {{ padding-right:15px; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ subcontrol-origin:border; width:14px; background:transparent;
+    border:none; }}
+QAbstractSpinBox::up-button {{ subcontrol-position:top right; }}
+QAbstractSpinBox::down-button {{ subcontrol-position:bottom right; }}
+QAbstractSpinBox::up-arrow {{ image:url("{up}"); width:9px; height:9px; }}
+QAbstractSpinBox::down-arrow {{ image:url("{down}"); width:9px; height:9px; }}
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off,
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image:none; }}
+
+QCheckBox, QRadioButton {{ spacing:6px; }}
+
+QTabWidget::pane {{ background:{t['surface']}; border:1px solid {t['border']}; border-radius:10px; top:4px; }}
+QTabWidget::tab-bar {{ left:4px; }}
+QTabBar::tab {{ color:{t['muted']}; {clear} padding:5px 14px; margin:0px; }}
+QTabBar::tab:selected {{ color:{t['text']}; }}
+QTabBar::tab:hover:!selected {{ color:{t['text']}; }}
+
+QTreeView, QListView, QTableView {{ color:{t['text']}; background:{t['list']}; alternate-background-color:{t['list_alt']};
+    border:1px solid {t['border']}; border-radius:10px; selection-background-color:{t['sel']};
+    selection-color:{t['sel_text']}; outline:0; }}
+QTreeView::item, QListView::item {{ padding:2px 0; }}
+QTreeView::branch {{ background:transparent; border-image:none; }}
+QTreeView::branch:has-children:!has-siblings:closed, QTreeView::branch:closed:has-children:has-siblings {{ image:url("{closed}"); }}
+QTreeView::branch:open:has-children:!has-siblings, QTreeView::branch:open:has-children:has-siblings {{ image:url("{opened}"); }}
+QHeaderView::section {{ color:{t['text']}; background:{t['list_alt']}; border:none; border-bottom:1px solid {t['border']};
+    border-right:1px solid {t['border']}; padding:4px 6px; }}
+
+QGroupBox {{ color:{t['text']}; background:{t['surface']}; border:1px solid {t['border']}; border-radius:10px; margin-top:14px;
+    padding:10px 8px 8px 8px; }}
+QGroupBox::title {{ subcontrol-origin:margin; subcontrol-position:top left; left:8px; padding:0 3px; color:{t['muted']}; }}
+QFrame[role="card"] {{ background:{t['surface']}; border:1px solid {t['border']}; border-radius:12px; }}
+QLabel[role="h1"] {{ font-size:18px; font-weight:600; }}
+QLabel[role="h2"] {{ font-size:14px; font-weight:600; }}
+QLabel[role="muted"] {{ color:{t['muted']}; }}
+QLabel[role="big"] {{ font-size:22px; font-weight:600; }}
+
+QScrollBar:vertical {{ background:transparent; width:10px; margin:2px; }}
+QScrollBar:horizontal {{ background:transparent; height:10px; margin:2px; }}
+QScrollBar::handle {{ background:{_rgba(t['muted'], 0.45)}; border-radius:3px; min-height:24px; min-width:24px; }}
+QScrollBar::handle:hover {{ background:{t['muted']}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
+QScrollArea {{ border:none; background:transparent; }}
+QSplitter::handle {{ background:{t['border']}; }}
+QSplitter::handle:hover {{ background:{t['accent']}; }}
+
+QStatusBar {{ background:{t['bg']}; border-top:1px solid {t['border']}; color:{t['muted']}; }}
+QStatusBar QLabel {{ color:{t['muted']}; }}
+QMenu {{ color:{t['text']}; background:{t['surface']}; border:1px solid {t['border']}; border-radius:10px; padding:5px; }}
+QMenu::item {{ padding:5px 22px 5px 14px; border-radius:7px; }}
+QMenu::item:selected {{ background:{t['sel']}; color:{t['sel_text']}; }}
+QMenu::separator {{ height:1px; background:{t['border']}; margin:4px 6px; }}
+QProgressBar {{ color:{t['text']}; text-align:center; min-height:14px; }}
+"""

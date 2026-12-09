@@ -53,6 +53,59 @@ class TraceTableWidget(QTableWidget):
         super().mousePressEvent(event)
 
 
+class _CheckHeader(QHeaderView):
+    """The row header: ">" on the active trace; in check mode a box per row, ticked when the trace is selected.
+
+    2026-12-05: holding Shift or Command / Ctrl turns the boxes on, so traces can be ticked one by one and a trace
+    number typed in Sweep adds to the ticked ones instead of replacing them. A plain click or Esc turns them off.
+    """
+
+    toggled = Signal(int)
+
+    def __init__(self, owner):
+        super().__init__(Qt.Vertical)
+        self._owner = owner
+        self.setSectionsClickable(True)
+        self.sectionClicked.connect(lambda row: self.toggled.emit(row) if owner.check_mode else None)
+
+    def sizeHint(self):  # noqa: N802 - Qt API
+        hint = super().sizeHint()
+        if self._owner.check_mode:
+            hint.setWidth(max(hint.width(), 40))
+        return hint
+
+    def paintSection(self, painter, rect, logical_index):  # noqa: N802 - Qt API
+        """Only ">" on the active trace (the "#" column has the numbers). 2026-12-05: Qt's own row numbers showed
+        on some rows and not on others once this header replaced the table's."""
+        from PySide6.QtCore import QRect
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton, QStyleOptionHeader
+
+        header = QStyleOptionHeader()                      # the section's background only, no row number
+        self.initStyleOption(header)
+        header.rect = rect
+        header.section = logical_index
+        header.text = ""
+        painter.save()
+        self.style().drawControl(QStyle.ControlElement.CE_Header, header, painter, self)
+        painter.restore()
+        state = self._owner.selection_state
+        if not self._owner.check_mode:
+            if state.active_trace == logical_index:
+                painter.save()
+                painter.setPen(self.palette().text().color())
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, ">")
+                painter.restore()
+            return
+        if state.active_trace == logical_index:
+            painter.drawText(QRect(rect.left() + 3, rect.top(), 10, rect.height()), Qt.AlignVCenter, ">")
+        option = QStyleOptionButton()
+        size = min(14, rect.height() - 4)
+        option.rect = QRect(rect.right() - size - 5, rect.center().y() - size // 2, size, size)
+        option.state = QStyle.StateFlag.State_Enabled | (
+            QStyle.StateFlag.State_On if state.is_selected(logical_index) else QStyle.StateFlag.State_Off)
+        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorCheckBox, option, painter, self)
+
+
 class LogEntriesWidget(QWidget):
     """A QTableWidget of "entries"-domain candidates (Log Entries), one
     row per sweep entry, columns generated dynamically from the
@@ -69,11 +122,16 @@ class LogEntriesWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         self.table = TraceTableWidget()
+        self.check_mode = False
+        self.check_header = _CheckHeader(self)
+        self.table.setVerticalHeader(self.check_header)
+        self.check_header.toggled.connect(lambda row: self._apply_selection(row, "toggle"))
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)   # v1.1.0: the table fills its width (no blank)
         layout.addWidget(self.table)
 
         self.selection_state = TraceSelectionState()
@@ -242,7 +300,35 @@ class LogEntriesWidget(QWidget):
         self._sync_table_selection()
 
     def _on_row_clicked(self, row: int, modifiers) -> None:
+        if not modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier):
+            self.set_check_mode(False)                     # a plain click: back to one trace
         self.select_row(row, modifiers)
+
+    def set_check_mode(self, on: bool) -> None:
+        """Show / hide the tick boxes in front of "#" (Shift or Command / Ctrl held; a plain click or Esc ends it)."""
+        on = bool(on) and self.table.rowCount() > 1
+        if on == self.check_mode:
+            return
+        self.check_mode = on
+        self.check_header.updateGeometry()
+        self.table.updateGeometries()
+        self.check_header.viewport().update()
+
+    def jump_to(self, row: int) -> None:
+        """Sweep: in check mode the typed trace is added to the ticked ones and made active; otherwise one trace."""
+        if not self.check_mode:
+            self.select_row(row)
+            return
+        if self.table.rowCount() == 0:
+            return
+        row = max(0, min(row, self.table.rowCount() - 1))
+        if self.selection_state.is_selected(row):
+            if self.selection_state.set_active(row):
+                self._sync_table_selection()
+                self.selection_changed.emit()
+                self.entry_selected.emit(self.current_row())
+        else:
+            self._apply_selection(row, "toggle")
 
     def _apply_selection(self, row: int, mode: str) -> None:
         old_active = self.selection_state.active_trace
@@ -285,6 +371,8 @@ class LogEntriesWidget(QWidget):
             )
             self._scroll_to_active()
         self._update_active_indicator(active)
+        if self.check_mode:
+            self.check_header.viewport().update()
 
     def _scroll_to_active(self) -> None:
         # Scrolling while hidden (2D mode) leaves a stale offset that shows a blank table later.

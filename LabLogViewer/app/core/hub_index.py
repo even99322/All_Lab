@@ -194,6 +194,7 @@ def entry_fields(record: dict, root: Path, relative: str, stat) -> dict:
         "sweep_dimension": record.get("sweep_dimension") or "", "metadata_complete": True,
         "file_tags": list(tags) if isinstance(tags, list) else ([] if tags is None else None),
         "file_star": bool(record.get("file_star")) if record.get("file_star") is not None else False,
+        "comment": record.get("comment") if isinstance(record.get("comment"), str) else None,
     }
 
 

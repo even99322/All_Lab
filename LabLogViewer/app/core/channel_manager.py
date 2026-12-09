@@ -57,7 +57,7 @@ class AxisCandidate:
     name: str
     domain: str                # "entries" | "points"
     unit: str | None
-    source: str                  # "step" | "log_scalar" | "trace_axis" | "vector_channel"
+    source: str                  # "step" | "log_scalar" | "trace_axis" | "vector_channel" | "derived" | "point_index"
     base_channel: str            # underlying ChannelInfo.name to fetch data from
     is_relation_based: bool = False
     is_complex: bool = False     # True only for source="vector_channel" -
@@ -331,6 +331,13 @@ class ChannelManager:
                         transform_key=transform_key,
                     ))
 
+        point_channels = {}
+        for name, trace in e.vector_traces.items():
+            if trace.n_points > 0:
+                point_channels.setdefault(trace.n_points, name)
+        for points, name in point_channels.items():
+            label = "# Number of Point" if len(point_channels) == 1 else f"# Number of Point ({points})"
+            candidates.append(AxisCandidate(label, "points", None, "point_index", name))
         return candidates
 
     def list_x_axis_candidates(self) -> list[AxisCandidate]:
@@ -352,14 +359,16 @@ class ChannelManager:
         crash). Two 'entries'-domain candidates are always compatible.
         Two 'points'-domain candidates are only compatible when they
         share the same underlying vector channel's point count — a
-        cross-channel points-domain pairing isn't supported here."""
+        cross-channel pair needs a shared physical grid, except for a generated
+        point index, which only needs the same sample count."""
         if x.domain != y.domain:
             return False
         if x.domain == "points":
             return (
                 self._points_length(x) == self._points_length(y)
                 and self._points_length(x) > 0
-                and (x.base_channel == y.base_channel or self.shares_axis(x.base_channel, y.base_channel))
+                and ("point_index" in (x.source, y.source)
+                     or x.base_channel == y.base_channel or self.shares_axis(x.base_channel, y.base_channel))
             )
         return True
 
@@ -407,6 +416,9 @@ class ChannelManager:
         if candidate.source == "trace_axis":
             vt = self.experiment.vector_traces[candidate.base_channel]
             return vt.x_values
+
+        if candidate.source == "point_index":
+            return np.arange(1, self._points_length(candidate) + 1)
 
         if candidate.source == "derived":
             idx = entry_index if entry_index is not None else 0

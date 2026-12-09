@@ -69,6 +69,15 @@ def _panel(title: str, body: QtWidgets.QWidget, extra: Optional[QtWidgets.QWidge
     return w
 
 
+def _wrap_style(w: QtWidgets.QWidget) -> None:
+    """主視窗 / 獨立視窗的外框底色。經典照原本（不加選擇器：子元件也是這個底色，面板裡是米色）；
+    1.0.36 Solara 只設定這一層，否則會蓋掉 Solara 在輸入框、按鈕下面畫的凹槽與凸起。"""
+    if theme.style() == "solara":
+        w.setStyleSheet(f"#wrap {{ background:{theme.c('wrap')}; }}")
+    else:
+        w.setStyleSheet(f"background:{theme.c('wrap')};")
+
+
 class ToolWindow(QtWidgets.QMainWindow):
     """主視窗的獨立視窗（即時數據、量測監控）：內容常駐，關閉只是收起來。"""
 
@@ -81,7 +90,8 @@ class ToolWindow(QtWidgets.QMainWindow):
         v = QtWidgets.QVBoxLayout(wrap)
         v.setContentsMargins(6, 4, 6, 4)
         v.addWidget(body)
-        theme.on_change(wrap, lambda w: w.setStyleSheet(f"background:{theme.c('wrap')};"))
+        wrap.setObjectName("wrap")
+        theme.on_change(wrap, _wrap_style)
         self.setCentralWidget(wrap)
         self.body = body
 
@@ -106,23 +116,42 @@ class _DataDropFilter(QtCore.QObject):
         top = obj.window()
         return top is self.w or top in (getattr(self.w, "live_window", None), getattr(self.w, "measure_window", None))
 
+    def _name(self, obj) -> str:
+        top = obj.window()
+        if top is getattr(self.w, "live_window", None):
+            return "即時數據"
+        if top is getattr(self.w, "measure_window", None):
+            return "量測監控"
+        return "主視窗"
+
     def eventFilter(self, obj, ev) -> bool:  # noqa: N802
         t = ev.type()
         if t not in (QtCore.QEvent.Type.DragEnter, QtCore.QEvent.Type.DragMove, QtCore.QEvent.Type.Drop):
             return False
         if ev.source() is not None or not self._mine(obj):
             return False
+        from ..drop_log import write as drop_log
+
         md = ev.mimeData()
-        if not (md.hasUrls() or md.hasFormat("application/x-qel-data")) or not self.w.platform.accepts(md):
+        reason = self.w.platform.reject_reason(md)
+        if reason is not None:
+            looks_like_data = md is not None and (md.hasUrls() or any(
+                md.hasFormat(f) for f in ("application/x-qel-data", "application/x-qel-catalog",
+                                          "application/x-lablogviewer-measurement-drag")))
+            if t == QtCore.QEvent.Type.DragEnter and looks_like_data:   # 1.0.36：不能放的原因寫進 drop.log
+                drop_log("enter", self._name(obj), f"拒絕：{reason}", md=md)
             return False
         ev.acceptProposedAction()
+        if t == QtCore.QEvent.Type.DragEnter:
+            drop_log("enter", self._name(obj), "可以放", md=md)
         if t == QtCore.QEvent.Type.Drop:
             self.w.raise_()
             self.w.activateWindow()
             if self.w.monitor.busy:
+                drop_log("drop", self._name(obj), "不套用：量測進行中", md=md)
                 QtWidgets.QMessageBox.information(self.w, "套用設定", "量測進行中：量完再套用設定。")
             else:
-                self.w.platform.drop(md)
+                self.w.platform.drop(md, self._name(obj))
         return True
 
 
@@ -153,6 +182,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.flow.view.rename_group.connect(self.rename_magnet_group)
         self.monitor.start_requested.connect(self.start_measurement)
         self.monitor.finished.connect(lambda _s: self._refresh(preview=False))   # 保留結果畫面
+        self.monitor.triggers_edited.connect(self._triggers_edited)               # 1.0.36
         self.chan_stack = QtWidgets.QStackedWidget()      # 本機 / 遠端節點的儀器參數列表
         self.chan_stack.addWidget(self.local_channels)
         self.mon_stack = QtWidgets.QStackedWidget()       # 本機 / 遠端節點的即時監控
@@ -187,7 +217,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         wl = QtWidgets.QVBoxLayout(wrap)
         wl.setContentsMargins(6, 4, 6, 4)
         wl.addWidget(main)
-        theme.on_change(wrap, lambda w: w.setStyleSheet(f"background:{theme.c('wrap')};"))
+        wrap.setObjectName("wrap")
+        theme.on_change(wrap, _wrap_style)
         self.setCentralWidget(wrap)
         self._toolbar()
         self.status = QtWidgets.QLabel()
@@ -219,6 +250,9 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.setAcceptDrops(True)
         # 0.0.31：從讀檔程式（或檔案總管）拖數據到 Lab Control 的任何視窗（主視窗、即時數據、量測監控、
         # 流程圖、欄位上）都套用它的量測設定
+        from ....integrations.lablogviewer import use_gui_thread
+
+        use_gui_thread()          # 1.0.36：量測節點在背景執行緒送寵物經驗值時，改由主執行緒送（避免閃退）
         self._drop_filter = _DataDropFilter(self)
         QtWidgets.QApplication.instance().installEventFilter(self._drop_filter)
         for w in (self.live_window, self.measure_window):
@@ -325,6 +359,9 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         lab.setText("設定 ▾")
         lab.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         m = QtWidgets.QMenu(lab)
+        m.addAction("📖 說明…\tF1", self.open_help)          # 1.0.36：說明（每章可以一鍵複製成 Markdown 問 AI）
+        QtGui.QShortcut(QtGui.QKeySequence("F1"), self, self.open_help)
+        m.addSeparator()
         m.addAction("開啟設定資料夾（LAB）", lambda: open_folder(lab_home()))
         m.addAction("編輯 settings.yaml", lambda: open_folder(lab_path("settings.yaml")))
         m.addAction("編輯 instruments.yaml", lambda: open_folder(lab_path("instruments.yaml")))
@@ -381,7 +418,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
     def dropEvent(self, ev: QtGui.QDropEvent) -> None:  # noqa: N802
         if self.platform.accepts(ev.mimeData()):
             ev.acceptProposedAction()
-            self.platform.drop(ev.mimeData())
+            self.platform.drop(ev.mimeData(), "主視窗")
 
     def _fill_templates(self, menu: QtWidgets.QMenu) -> None:
         menu.clear()
@@ -413,6 +450,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.monitor.b_start.setEnabled(r.ok and not self.monitor.busy)
         if preview:
             self.monitor.set_preview(r)
+        if not self.monitor.busy:                              # 1.0.36：監控的條件觸發開關跟著方案
+            self.monitor.set_trigger_config(self.files._trig_config(), self.files.trigger_channels())
         err = sum(1 for i in r.issues if i.level == "error")
         self.status.setText((f"✖ {err} 個錯誤（見右邊「檢查與估時」）" if err else "✔ 可以執行")
                             + (f"　·　{self.doc.path}" if self.doc.path else "")
@@ -563,14 +602,35 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         if url:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
 
+    def open_help(self) -> None:
+        """1.0.36：📖 說明視窗（只開一個；再按一次拉到最前面）。"""
+        from ..help_dialog import HelpWindow
+
+        w = getattr(self, "_help", None)
+        if w is None:
+            w = self._help = HelpWindow(self, version=__version__)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
     def about(self) -> None:
         QtWidgets.QMessageBox.about(self, APP_NAME, f"<b>{APP_NAME}</b> {__version__}<br>"
                                     f"設定資料夾：{lab_home()}<br>"
                                     f"{'模擬模式' if self.station.simulate else '實機模式'}")
 
     # ---- 執行 ---------------------------------------------------------------
+    def _triggers_edited(self, cfg) -> None:
+        """1.0.36：在量測監控改了條件觸發 → 寫回方案（下次量測也用這組）。"""
+        def fn(s):
+            if cfg is None:
+                s.run.pop("triggers", None)
+            else:
+                s.run["triggers"] = dict(cfg)
+        self.doc.mutate(fn, origin=self)
+
     def start_measurement(self) -> None:
         self.files.commit_edits()                    # 檔名等欄位打完沒按 Enter 也算數
+        self.monitor.set_trigger_config(self.files._trig_config(), self.files.trigger_channels())
         r = self.doc.result
         if not r.ok:
             self.files.setCurrentIndex(2)

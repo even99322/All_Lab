@@ -16,12 +16,16 @@ atexit.register(shutil.rmtree, _LAB, ignore_errors=True)
 os.environ["LAB_CONTROL_HOME"] = _LAB
 os.environ.setdefault("LABCONTROL_NO_UPDATE_CHECK", "1")     # 測試不連實驗室的 Hub 檢查新版
 os.environ["QEL_HOME"] = os.path.join(_LAB, "qel")      # 量子工程平台的登入：不讀使用者真正的 ~/.qel
+os.environ["LABCONTROL_LLV_TAGS"] = os.path.join(_LAB, "no-lablogviewer-tags.json")   # 不讀使用者真正的讀檔程式標籤
 os.environ.pop("QEL_GATEWAY", None)
 os.environ.pop("QEL_TOKEN", None)
 os.environ.pop("QEL_OPEN", None)
 with open(os.path.join(_LAB, "settings.yaml"), "w", encoding="utf-8") as _f:
     _f.write("labber: {python38: ''}\ndata: {root: '" + os.path.join(_LAB, "data").replace("\\", "/") + "'}\n"
-             "lablogviewer: {open_after_measure: false}\n")
+             "lablogviewer: {open_after_measure: false}\n"
+             # 1.0.36：測試不連實驗室真正的 Hub（預設是內網 192.168.50.2 與 VPN 位址；開著 VPN 時真的會連上）。
+             # 改指到本機不存在的服務：馬上連不到，跟沒有 Hub 時一樣。要 Hub 的測試會自己開一個本機 Hub。
+             "remote: {hub_urls: ['127.0.0.1:9']}\n")
 
 from labcontrol import Station  # noqa: E402
 
@@ -101,15 +105,38 @@ def _qt_cleanup():
     app = QtWidgets.QApplication.instance()
     if app is None:
         return
-    for w in app.topLevelWidgets():
-        w.close()
-        # pyqtgraph 的右鍵選單等（QMenu / 內部 QWidget）歸 Python 物件擁有：刪掉會重複釋放而當機
-        if isinstance(w, (QtWidgets.QMainWindow, QtWidgets.QDialog)) or \
-                type(w).__module__.startswith(("labcontrol", "labmonitor", "tests")):
-            w.deleteLater()
+    # 1.0.36：測試失敗時量測可能還在跑；關主視窗會跳「量測進行中，確定要中斷並關閉？」/「放棄修改？」的
+    # QMessageBox.question —— 無視窗環境沒人按，整個 pytest 永遠卡住（test_remote 曾卡 7 小時，失敗訊息也印不出來）。
+    # 收尾時先停掉所有量測，關視窗時的問句一律回答「是」。
+    from labcontrol.measure import Runner
+
+    Runner.stop_all(wait=10)
+    ask = QtWidgets.QMessageBox.question
+    QtWidgets.QMessageBox.question = staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    try:
+        for w in app.topLevelWidgets():
+            w.close()
+            # pyqtgraph 的右鍵選單等（QMenu / 內部 QWidget）歸 Python 物件擁有：刪掉會重複釋放而當機
+            if isinstance(w, (QtWidgets.QMainWindow, QtWidgets.QDialog)) or \
+                    type(w).__module__.startswith(("labcontrol", "labmonitor", "tests")):
+                w.deleteLater()
+    finally:
+        QtWidgets.QMessageBox.question = ask
     QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)
     app.processEvents()
     gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_lablogviewer(monkeypatch):
+    """1.0.36：測試絕不碰使用者真正的讀檔程式（LabLogViewer）。
+    以前量完會照 ~/.qel/lablogviewer/app.json 真的啟動讀檔程式並送寵物經驗值（記到使用者真的寵物上）。
+    改成：連線名稱換成測試專用的（連不到真的讀檔程式）、預設找不到讀檔程式（不會啟動）。要測這兩件事的測試自己再 monkeypatch。"""
+    from labcontrol.integrations import lablogviewer as llv
+
+    monkeypatch.setattr(llv, "server_name", lambda: f"qel-lablogviewer-test-{os.getpid()}")
+    monkeypatch.setattr(llv, "find_command", lambda: None)    # 預設「這台沒有讀檔程式」→ 不會啟動任何東西
+    yield
 
 
 #: 測試中跳出的提示框（不會真的跳出、擋住測試）：[(種類, 標題, 內容)]

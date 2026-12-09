@@ -15,7 +15,7 @@ from app.core.database_scanner import DatabaseScanResult, LogEntry
 
 class DataPickerDialog(QDialog):
     def __init__(self, scan_result: DatabaseScanResult, title: str,
-                 preselected_path: str | None = None, parent=None):
+                 preselected_path: str | None = None, parent=None, start_beside: str | None = None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(760, 480)
@@ -52,6 +52,8 @@ class DataPickerDialog(QDialog):
         self._populate_folders(scan_result.root_path)
         if preselected_path:
             self._select_path(preselected_path)
+        elif start_beside:                          # v1.0.11: open in that file's folder (nothing selected)
+            self._select_path(start_beside, select_file=False)
 
     def _populate_folders(self, root_path: str) -> None:
         root = QTreeWidgetItem([Path(root_path).name or root_path])
@@ -89,7 +91,7 @@ class DataPickerDialog(QDialog):
         item = self.file_tree.currentItem()
         self.ok_button.setEnabled(item is not None and item.data(0, Qt.UserRole) is not None)
 
-    def _select_path(self, path: str) -> None:
+    def _select_path(self, path: str, select_file: bool = True) -> None:
         target = str(Path(path).expanduser().resolve())
         entry = next((value for value in self._entries if str(Path(value.absolute_path).resolve()) == target), None)
         if entry is None:
@@ -97,6 +99,9 @@ class DataPickerDialog(QDialog):
         folder = self._items_by_folder.get(entry.folder_parts)
         if folder is not None:
             self.folder_tree.setCurrentItem(folder)
+            self.folder_tree.scrollToItem(folder)
+        if not select_file:
+            return
         for row in range(self.file_tree.topLevelItemCount()):
             item = self.file_tree.topLevelItem(row)
             candidate = item.data(0, Qt.UserRole)

@@ -58,6 +58,12 @@ def _keep_matplotlib_cache() -> None:
 
 def main() -> int:
     _keep_matplotlib_cache()
+    # Windows taskbar: an own AppUserModelID per process kind, before any window exists,
+    # so the taskbar button shows (and follows) the icon chosen in Settings.
+    from app.gui.app_icon import set_windows_app_id
+
+    set_windows_app_id("3d" if "--three-d-window" in sys.argv
+                       else "figure" if "--figure-builder" in sys.argv else "main")
     if "--self-test" in sys.argv:
         # Check a (packaged) build on this computer: libraries, bundled files, windows,
         # helper process, licence check. See app/self_test.py.
@@ -69,16 +75,52 @@ def main() -> int:
         from app.gui.three_d_process import run_child
 
         return run_child(sys.argv[1:])
+    if "--solara-lab" in sys.argv:
+        # Solara test window (development only): every component under the shared light.
+        from PySide6.QtWidgets import QApplication as LabApplication
+
+        from app.solara.style import install_solara_style
+        from app.solara.lab import run_lab
+
+        lab_app = LabApplication.instance() or LabApplication(sys.argv[:1])
+        lab_app.setApplicationName("LabLogViewer")
+        install_solara_style(lab_app)
+        return run_lab(sys.argv[1:])
     if "--figure-builder" in sys.argv:
         # Scientific Figure Builder in its own process (see app/figure_builder/process.py).
         from app.figure_builder.process import run_child as run_figure_builder
 
         return run_figure_builder(sys.argv[1:])
+    # Pet EXP for a measurement Lab Control just finished, when this program was not running:
+    # `--pet-exp '{"run_id": …, "minutes": …, "fraction": …, "share": …, "paths": [...]}'`.
+    # Recorded straight into state/pet.json; with no file to open the program exits without a window.
+    pet_exp = None
+    if "--pet-exp" in sys.argv:
+        i = sys.argv.index("--pet-exp")
+        pet_exp = sys.argv[i + 1] if i + 1 < len(sys.argv) else "{}"
+        del sys.argv[i:i + 2]
     app = QApplication(sys.argv)
     app.setApplicationName("LabLogViewer")
-    from app.gui.glass_scrollbars import install_glass_scrollbars
+    from app.core import gui_gc
 
-    install_glass_scrollbars(app)                   # liquid-glass scroll bars over the content
+    gui_gc.install(app)                                  # v1.0.11: GC only on the GUI thread (see gui_gc.py)
+    if pet_exp is not None:
+        data_root()                                 # same data folder (and migration) as a normal start
+        try:
+            import json as _json
+
+            from app.pet.hooks import measurement_done
+
+            info = _json.loads(pet_exp)
+            if isinstance(info, dict):
+                measurement_done(info, info.get("paths") or [])
+        except Exception:
+            pass
+        if len(sys.argv) <= 1:
+            return 0                                # EXP only: no window
+    from app.solara.style import install_solara_style
+
+    install_solara_style(app)                       # liquid glass, or Solara when it is on
     # Opens (moves / migrates, if needed) the data folder before any store reads it.
     data_root()
     # First start after an update: upgrade the records (with a backup) before anything reads them.
@@ -101,6 +143,9 @@ def main() -> int:
     from app.gui.plot_gestures import install_trackpad_gestures
 
     install_trackpad_gestures(app)                  # pinch = zoom, two-finger scroll = pan
+    from app.gui.text_zoom_guard import install_text_zoom_guard
+
+    install_text_zoom_guard(app)                    # scrolling text never changes its size
     from app.gui.effects import install_effects
 
     install_effects(app)                            # button press spring, theme ripple origin
@@ -155,6 +200,23 @@ def main() -> int:
         from app.settings.dialog import show_settings
 
         start_pet(localizer, open_settings=lambda: show_settings("pet", window, localizer, theme_manager))
+        from app.gui.style_question import ask_style_if_pending
+
+        from app.tutorial.tour import ask_first_time
+
+        def first_questions() -> None:
+            # v1.1.0: the beginner tutorial is offered once first; the style question waits until it ends
+            from app.tutorial.tour import running
+
+            ask_first_time(window, localizer.store)
+            tour = running()
+            if tour is not None:
+                tour.finished.connect(lambda _done: ask_style_if_pending(window, localizer.store, theme_manager))
+            else:
+                # v1.0.11: an existing user moved to Solara is asked once whether to keep it
+                ask_style_if_pending(window, localizer.store, theme_manager)
+
+        QTimer.singleShot(900, first_questions)
         if arg and Path(arg).is_dir():
             window.open_database(arg)
             if startup_recovery.safe_recovery:
@@ -172,6 +234,15 @@ def main() -> int:
 
     def handle_local(message: dict) -> None:
         path = message.get("path")
+        # Lab Control after a measurement: pet EXP once per measurement (before the open, so opening the
+        # file right after pays nothing more); "exp" = EXP only, no window (auto-open off, split files…).
+        info = message.get("measurement")
+        if isinstance(info, dict):
+            from app.pet.hooks import measurement_done
+
+            measurement_done(info, [*(info.get("paths") or []), *([path] if path else [])])
+        if message.get("cmd") == "exp":
+            return
         if message.get("cmd") != "open" or not path:
             if message.get("cmd") == "show":
                 window.showNormal(); window.raise_(); window.activateWindow()

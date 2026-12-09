@@ -23,9 +23,12 @@ def test_seven_icons_and_two_3d_icons_ship_at_packaging_size():
         image = QImage(str(app_icon.icon_path(number)))
         assert not image.isNull() and image.width() == image.height() == 1024
     assert app_icon.COUNT == 7 and app_icon.DEFAULT == 5
+    assert app_icon.THREE_D_COUNT == 6 and app_icon.THREE_D_DEFAULT == 1
     for number in range(1, app_icon.THREE_D_COUNT + 1):
         image = QImage(str(app_icon.three_d_icon_path(number)))
-        assert not image.isNull() and image.width() == image.height() == 1024
+        assert not image.isNull() and image.width() == image.height() >= 512
+        assert app_icon.three_d_icon_path(number).with_suffix(".ico").is_file()
+    assert not app_icon.three_d_icon_path(7).exists()
 
 
 def test_setting_is_saved_validated_and_applied(qapp, tmp_path):
@@ -127,7 +130,7 @@ def test_settings_page_imports_a_picture_and_the_3d_icon_can_follow(qapp, tmp_pa
     custom.click()                                              # now just selects it again
     assert store.app_icon() == 0
 
-    assert len(dialog.three_d_icon_buttons.buttons()) == 4 and store.three_d_icon() == 3
+    assert len(dialog.three_d_icon_buttons.buttons()) == 7 and store.three_d_icon() == 5
     custom3d = dialog.three_d_icon_buttons.button(0)
     assert custom3d.text() == "+" and not app_icon.has_custom_icon(store, True)
     monkeypatch.setattr(dialog, "_import_three_d_icon", lambda: dialog._import_three_d_icon_from(
@@ -138,8 +141,8 @@ def test_settings_page_imports_a_picture_and_the_3d_icon_can_follow(qapp, tmp_pa
     assert app_icon.current_three_d_icon(store).cacheKey() == app_icon.three_d_icon(0, store).cacheKey()
     assert app_icon.three_d_icon(0, store).cacheKey() != app_icon.app_icon(0, store).cacheKey()
     assert SettingsStore(tmp_path / "settings.json").three_d_icon() == 0
-    dialog.three_d_icon_buttons.button(3).click()
-    assert store.three_d_icon() == 3
+    dialog.three_d_icon_buttons.button(6).click()
+    assert store.three_d_icon() == 6
     dialog.three_d_icon_buttons.button(2).click()
     assert store.three_d_icon() == 2 and not store.three_d_icon_sync()
     assert app_icon.current_three_d_icon(store).cacheKey() == app_icon.three_d_icon(2).cacheKey()
@@ -161,11 +164,78 @@ def test_3d_process_uses_the_3d_icon_and_the_3d_window_class_too(qapp, tmp_path,
     store.set_app_icon(2)
     monkeypatch.setattr(app_icon, "ROLE", "3d")
     app_icon.apply_app_icon(store)
-    assert qapp.windowIcon().cacheKey() == app_icon.three_d_icon(3).cacheKey()
+    assert qapp.windowIcon().cacheKey() == app_icon.three_d_icon(5).cacheKey()
     monkeypatch.setattr(app_icon, "ROLE", "main")
     ThreeDAnalysisWindow = type("ThreeDAnalysisWindow", (QWidget,), {})
-    other, three_d = QWidget(), ThreeDAnalysisWindow()
+    YigMirrorFittingWindow = type("YigMirrorFittingWindow", (QWidget,), {})
+    other, three_d, fitting = QWidget(), ThreeDAnalysisWindow(), YigMirrorFittingWindow()
+    store.set_three_d_icon(5)
     app_icon.apply_app_icon(store)
     assert other.windowIcon().cacheKey() == app_icon.app_icon(2).cacheKey()
-    assert three_d.windowIcon().cacheKey() == app_icon.three_d_icon(3).cacheKey()
-    other.deleteLater(); three_d.deleteLater()
+    assert three_d.windowIcon().cacheKey() == app_icon.three_d_icon(5).cacheKey()
+    assert fitting.windowIcon().cacheKey() == app_icon.three_d_icon(5).cacheKey()
+    store.set_three_d_icon_sync(True)                         # follow the app icon
+    app_icon.apply_app_icon(store)
+    assert fitting.windowIcon().cacheKey() == app_icon.app_icon(2).cacheKey()
+    other.deleteLater(); three_d.deleteLater(); fitting.deleteLater()
+
+
+def test_windows_taskbar_app_id_is_set_per_process_kind():
+    """Windows: without an AppUserModelID the taskbar keeps python.exe's / the exe's icon."""
+    import sys
+
+    from app.gui import app_icon
+
+    if sys.platform != "win32":
+        assert app_icon.set_windows_app_id("main") is None
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    for role, expected in (("main", "LabLogViewer.App"), ("3d", "LabLogViewer.Analysis3D"),
+                           ("figure", "LabLogViewer.FigureBuilder"), ("other", "LabLogViewer.App")):
+        assert app_icon.set_windows_app_id(role) == expected
+        value = wintypes.LPWSTR()
+        assert ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(value)) == 0
+        assert value.value == expected
+        ctypes.windll.ole32.CoTaskMemFree(value)
+
+
+_OWNED_WINDOW_SCRIPT = r"""
+import ctypes, sys
+sys.path.insert(0, sys.argv[1])
+from PySide6.QtWidgets import QApplication, QMainWindow, QDialog
+from app.gui import app_icon
+app = QApplication(sys.argv[:1])
+keep = app_icon.install_taskbar_buttons(app)
+hidden = QMainWindow()                        # like the 3D process's hidden Viewer
+analysis = QMainWindow(hidden)                # like the Fitting / 3D window
+dialog = QDialog(analysis)
+analysis.show(); dialog.show(); app.processEvents()
+user32 = ctypes.windll.user32
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+def flags(w):
+    hwnd = int(w.winId())
+    return int(bool(user32.GetWindow(hwnd, 4))), int(bool(user32.GetWindowLongPtrW(hwnd, -20) & 0x40000))
+print("analysis", *flags(analysis)); print("dialog", *flags(dialog))
+"""
+
+
+def test_3d_process_windows_get_taskbar_buttons(tmp_path):
+    """Windows: owned 3D / Fitting windows had no taskbar button; WS_EX_APPWINDOW gives them one."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if sys.platform != "win32":
+        pytest.skip("Windows taskbar")
+    script = tmp_path / "owned.py"
+    script.write_text(_OWNED_WINDOW_SCRIPT, encoding="utf-8")
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    result = subprocess.run([sys.executable, str(script), str(Path(__file__).resolve().parents[1])],
+                            capture_output=True, text=True, timeout=60, env=env)
+    lines = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    assert lines.get("analysis") == "1 1", result.stdout + result.stderr   # owned, yet on the taskbar
+    assert lines.get("dialog") == "1 0", result.stdout + result.stderr     # dialogs stay off the taskbar

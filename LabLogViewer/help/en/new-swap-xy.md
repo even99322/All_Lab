@@ -1,5 +1,5 @@
 # Swap X and Y in a 2D heatmap
-> One button turns the heatmap on its side: the old X axis becomes Y and the other way round. New in 2.0.
+> One button turns the heatmap on its side: the old X axis becomes Y and the other way round.
 
 ## Shortest procedure
 1. **Switch to 2D.** Set **Plot Mode** to **2D Heatmap** and choose Z, X and Y in **PLOT SETTINGS**. Find **Swap X / Y** under the Y box. ![](new_swap_button.png)

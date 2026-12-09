@@ -50,6 +50,7 @@ def load() -> dict:
         "looks": {k: int(v) for k, v in (data.get("looks") or {}).items() if registry.get(k) and isinstance(v, (int, float))},
         "streak": int(data.get("streak", 0)) if isinstance(data.get("streak", 0), (int, float)) else 0,
         "last_open_day": data.get("last_open_day") if isinstance(data.get("last_open_day"), str) else None,
+        "today": data.get("today") if isinstance(data.get("today"), dict) else {},     # daily soft-cap tally
         "levels": {k: max(1, min(registry.MAX_LEVEL, int(v))) for k, v in levels.items()
                    if registry.get(k) and isinstance(v, (int, float))},
     }

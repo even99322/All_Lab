@@ -1,5 +1,5 @@
 # Horizontal and rectangle range marks
-> Mark a span of Y values, or a box of X and Y, and see which quantity each axis is. New in 2.0.
+> Mark a span of Y values, or a box of X and Y, and see which quantity each axis is.
 
 ## Shortest procedure
 1. **Choose the tool.** **Mark Tool → Horizontal Range** or **Rectangle Range**. ![](marks_tool.png)

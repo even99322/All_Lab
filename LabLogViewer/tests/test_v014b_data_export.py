@@ -95,7 +95,7 @@ def test_viewer_export_uses_current_trace_transform_and_visible_range(qapp):
         viewer.open_file(str(BIG_FILE))
         viewer.transform_combo.setCurrentText("Phase")
         viewer.unwrap_checkbox.setChecked(True)
-        viewer.entry_spin.setValue(3)
+        viewer.entry_spin.setValue(4)
         qapp.processEvents()
         view_box = viewer.plot_widget.plot_widget.getViewBox()
         view_box.setXRange(5.021e9, 5.024e9, padding=0)

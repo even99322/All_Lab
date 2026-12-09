@@ -135,7 +135,8 @@ def stale_date_in_filename(name: str, now: Optional[_dt.datetime] = None) -> Opt
 
 
 def unique_filename(folder: str | Path, original: str, mode: str = "underscore") -> str:
-    """同名檔案處理：paren → 'x (2).hdf5'、underscore → 'x_2.hdf5'、overwrite → 原名。"""
+    """同名檔案處理：paren → 'x (2).hdf5'、underscore → 'x_2.hdf5'、overwrite → 原名。
+    1.0.36：編號從 2 起跳（不出現 _1 / (1)）——沒有編號的 x 就是第 1 個，免得 x 和 x_1 分不清誰是第一個。"""
     mode = _LEGACY.get(mode, mode)
     if mode not in COLLISION_MODES:
         raise ValueError(f"未知的 collision 模式 {mode}")
@@ -158,8 +159,8 @@ def unique_filename(folder: str | Path, original: str, mode: str = "underscore")
             if m:
                 max_num = max(max_num, int(m.group(1) or m.group(2)))
     if max_num == 0:
-        return f"{base}{fmt.format(1)}{ext}" if (folder / original).exists() else original
-    return f"{base}{fmt.format(max_num + 1)}{ext}"
+        return f"{base}{fmt.format(2)}{ext}" if (folder / original).exists() else original
+    return f"{base}{fmt.format(max(max_num + 1, 2))}{ext}"
 
 
 #: 1.0.10：專案 / 子專案資料夾裡的標記檔（讀檔程式靠它分辨「子專案」和日期資料夾）

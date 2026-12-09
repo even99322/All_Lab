@@ -246,3 +246,32 @@ def test_gs200_default_current_range_on_connect():
         assert ":SOUR:RANG 0.2" in t.writes
     finally:
         s.set("server.yokogawa_current_range", old)
+
+
+# ---- ZNA 只讀偏移量記錄（手冊 Data flow：port offset 在 SDATa 之前、trace Y:OFFSet 在之後）---------
+def test_zna_port_delays_and_trace_offsets_are_read_only():
+    v, t = _zna()
+    v.ports = {"ports": 2}
+    t.responses.update({
+        ":SENS1:CORR:EDEL1?": "0", ":SENS1:CORR:EDEL2?": "4E-09",
+        "DISP:CAT?": "'1,1,2,S11 Test Diagram'",
+        "DISP:WIND1:TRAC:CAT?": "'1,Trc1'", "DISP:WIND2:TRAC:CAT?": "'9,Trc2'",
+        "DISP:WIND1:TRAC1:Y:OFFS?": "0,15,0,0", "DISP:WIND2:TRAC9:Y:OFFS?": "3,0,0.5,-0.25",
+    })
+    assert v.parameters["port_delays"].get() == "P1=0 s; P2=4e-09 s"
+    assert v.parameters["trace_offsets"].get() == (
+        "Trc1(S21): mag 0 dB, phase 15 deg, re 0, im 0; Trc2(S11): mag 3 dB, phase 0 deg, re 0.5, im -0.25")
+    assert t.writes == []                                   # 只查詢，不改儀器
+    assert not v.parameters["port_delays"].settable and not v.parameters["trace_offsets"].settable
+    snap = v.snapshot_parameters()
+    assert snap["port_delays"]["value"].startswith("P1=") and "phase 15 deg" in snap["trace_offsets"]["value"]
+
+
+def test_zna_offsets_follow_port_count_and_empty_display():
+    v, t = _zna()
+    v.ports = {"ports": 4}
+    t.responses.update({f":SENS1:CORR:EDEL{p}?": "1e-10" for p in range(1, 5)})
+    t.responses["DISP:CAT?"] = "''"
+    assert v.parameters["port_delays"].get().count("=") == 4
+    assert v.parameters["trace_offsets"].get() == "（沒有顯示中的 trace）"
+    assert t.writes == []

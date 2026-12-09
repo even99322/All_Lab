@@ -8,13 +8,21 @@ from app.core.external_state import atomic_write_json, default_state_path, load_
 
 
 SETTINGS_SCHEMA = 1
-APPEARANCE_MODES = {"light", "dark", "system"}
-PLOT_APPEARANCES = {"white", "dark"}
+APPEARANCE_MODES = {"light", "dark", "system", "moonlight", "solar", "daylight"}   # glass shades + Solara
+PLOT_APPEARANCES = {"white", "theme"}     # always white / follow the interface colours
+LEGACY_PLOT = {"dark": "theme"}
 THREE_D_PROFILES = ("balanced", "quality", "economy")
 APP_ICON_COUNT = 7          # icons/app/app_icon_<n>.png; 0 = the imported picture
 APP_ICON_DEFAULT = 5
-THREE_D_ICON_COUNT = 3      # icons/app/three_d_icon_<n>.png
+THREE_D_ICON_COUNT = 6      # icons/app/three_d_icon_<n>.png (Fitting and 3D windows)
+THREE_D_ICON_DEFAULT = 5      # v1.0.11 (user's choice); settings from before that held 3 move to 5 once
 THREE_D_EXPORT_STYLES = ("publication", "screen")
+GLASS_APPEARANCES = ("light", "dark", "system")
+NEW_INSTALL_APPEARANCE = "solar"   # v1.0.11: Solara (Solar Cycle) is the program's own, featured style
+SWITCH_OLD_USERS_TO_SOLARA = True  # v1.0.11: once, existing glass users move to Solara and are asked
+BACKDROP_OPACITY = 0.15            # glass background picture: recommended / default opacity
+BACKDROP_OPACITY_RANGE = (0.05, 1.00)   # up to 100 %; Settings warns above BACKDROP_OPACITY_WARN
+BACKDROP_OPACITY_WARN = 0.30
 
 
 _listeners: list = []
@@ -43,6 +51,7 @@ class SettingsStore:
 
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path is not None else default_state_path("settings.json")
+        existed = self.path.exists()
         loaded = load_json_state(self.path, {})
         raw = loaded.value if isinstance(loaded.value, dict) else {}
         general = raw.get("general", {})
@@ -52,15 +61,29 @@ class SettingsStore:
         self._payload["general"].setdefault("language", "en")
         if self._payload["general"]["language"] not in {"en", "zh_TW"}:
             self._payload["general"]["language"] = "en"
-        self._payload["general"].setdefault("appearance", "system")
+        self._payload["general"].setdefault("appearance", "system" if existed else NEW_INSTALL_APPEARANCE)
         if self._payload["general"]["appearance"] not in APPEARANCE_MODES:
             self._payload["general"]["appearance"] = "system"
-        self._payload["general"].setdefault("scientific_plot_appearance", "white")
-        if self._payload["general"]["scientific_plot_appearance"] not in PLOT_APPEARANCES:
-            self._payload["general"]["scientific_plot_appearance"] = "white"
-        self._payload["general"].setdefault("export_plot_background", "white")
-        if self._payload["general"]["export_plot_background"] not in PLOT_APPEARANCES:
-            self._payload["general"]["export_plot_background"] = "white"
+        # v1.1.0: the beginner tutorial pops up only for a new install; existing users are never asked
+        self._payload["general"].setdefault("tutorial_asked", existed)
+        if not self._payload["general"].get("solara_switch_v1011"):
+            # v1.0.11, once: an existing user of the glass look moves to Solara; the old look is kept so
+            # the program can ask whether to stay with Solara or go back (new installs are not asked)
+            old = self._payload["general"]["appearance"]
+            if existed and SWITCH_OLD_USERS_TO_SOLARA and old in GLASS_APPEARANCES:
+                self._payload["general"]["previous_appearance"] = old
+                self._payload["general"]["appearance"] = NEW_INSTALL_APPEARANCE
+                self._payload["general"]["style_question_pending"] = True
+            self._payload["general"]["solara_switch_v1011"] = True
+            if existed:
+                try:
+                    atomic_write_json(self.path, self._payload)
+                except OSError:
+                    pass
+        for key in ("scientific_plot_appearance", "export_plot_background"):
+            value = self._payload["general"].setdefault(key, "white")
+            value = LEGACY_PLOT.get(value, value)                 # released "dark" -> follow the theme
+            self._payload["general"][key] = value if value in PLOT_APPEARANCES else "white"
         if self._payload["general"].get("three_d_export_style") not in THREE_D_EXPORT_STYLES:
             self._payload["general"]["three_d_export_style"] = "publication"
         if self._payload["general"].get("three_d_profile") not in THREE_D_PROFILES:
@@ -68,9 +91,14 @@ class SettingsStore:
         icon = self._payload["general"].get("app_icon", self._installer_icon())
         self._payload["general"]["app_icon"] = icon if isinstance(icon, int) and not isinstance(icon, bool) \
             and 0 <= icon <= APP_ICON_COUNT else APP_ICON_DEFAULT
-        three_d = self._payload["general"].get("three_d_icon", 3)
+        if not self._payload["general"].get("three_d_icon_v1011"):
+            # once: the old default 3 (an icon replaced in v1.0.11) becomes the new default
+            if self._payload["general"].get("three_d_icon") == 3:
+                self._payload["general"]["three_d_icon"] = THREE_D_ICON_DEFAULT
+            self._payload["general"]["three_d_icon_v1011"] = True
+        three_d = self._payload["general"].get("three_d_icon", THREE_D_ICON_DEFAULT)
         self._payload["general"]["three_d_icon"] = three_d if isinstance(three_d, int) \
-            and not isinstance(three_d, bool) and 0 <= three_d <= THREE_D_ICON_COUNT else 3
+            and not isinstance(three_d, bool) and 0 <= three_d <= THREE_D_ICON_COUNT else THREE_D_ICON_DEFAULT
         sync = self._payload["general"].get("three_d_icon_sync", False)
         self._payload["general"]["three_d_icon_sync"] = sync if isinstance(sync, bool) else False
         for key, default in (("glass_thickness", 0.5), ("glass_frost", 0.25)):
@@ -167,10 +195,75 @@ class SettingsStore:
         self._payload["general"]["appearance"] = appearance
         self._save()
 
+    # -- v1.0.11: the one-time "stay with Solara?" question for existing users ---------------------
+    def style_question_pending(self) -> bool:
+        return bool(self._payload["general"].get("style_question_pending"))
+
+    def previous_appearance(self) -> str:
+        value = self._payload["general"].get("previous_appearance")
+        return value if value in GLASS_APPEARANCES else "system"
+
+    def answer_style_question(self, keep_solara: bool) -> str:
+        """Record the answer (asked once); returns the appearance to use."""
+        general = self._payload["general"]
+        if not keep_solara:
+            general["appearance"] = self.previous_appearance()
+        general["style_question_pending"] = False
+        self._save()
+        return str(general["appearance"])
+
+    # -- v1.1.0: beginner tutorial (asked once at the first start; the parts done are remembered) -------
+    def tutorial_asked(self) -> bool:
+        return bool(self._payload["general"].get("tutorial_asked"))
+
+    def set_tutorial_asked(self) -> None:
+        self._set_general("tutorial_asked", True)
+
+    def tutorial_done(self) -> list[str]:
+        value = self._payload["general"].get("tutorial_done", [])
+        return [str(v) for v in value] if isinstance(value, list) else []
+
+    def mark_tutorial_done(self, part: str) -> None:
+        done = self.tutorial_done()
+        if part not in done:
+            self._set_general("tutorial_done", done + [part])
+
+    # -- v1.0.11: glass background picture -------------------------------------------------------
+    def backdrop(self) -> dict:
+        """{"file", "crop", "portrait_crop", "opacity", "plots", "animate"}; crops are [x, y, w, h] in 0..1."""
+        raw = self._payload["general"].get("backdrop")
+        raw = raw if isinstance(raw, dict) else {}
+
+        def crop(value):
+            if isinstance(value, (list, tuple)) and len(value) == 4 and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) for v in value):
+                x, y, w, h = (float(v) for v in value)
+                if w > 0 and h > 0 and x >= -1e-6 and y >= -1e-6 and x + w <= 1 + 1e-6 and y + h <= 1 + 1e-6:
+                    return [x, y, w, h]
+            return None
+
+        opacity = raw.get("opacity", BACKDROP_OPACITY)
+        low, high = BACKDROP_OPACITY_RANGE
+        opacity = min(high, max(low, float(opacity))) if isinstance(opacity, (int, float)) \
+            and not isinstance(opacity, bool) else BACKDROP_OPACITY
+        file = raw.get("file")
+        return {"file": file if isinstance(file, str) else "", "crop": crop(raw.get("crop")),
+                "portrait_crop": crop(raw.get("portrait_crop")), "opacity": opacity,
+                "plots": bool(raw.get("plots", False)), "animate": bool(raw.get("animate", True))}
+
+    def set_backdrop(self, **changes) -> dict:
+        value = self.backdrop()
+        value.update(changes)
+        self._payload["general"]["backdrop"] = value
+        self._payload["general"]["backdrop"] = self.backdrop()       # validated
+        self._save()
+        return self.backdrop()
+
     def scientific_plot_appearance(self) -> str:
         return str(self._payload["general"]["scientific_plot_appearance"])
 
     def set_scientific_plot_appearance(self, appearance: str) -> None:
+        appearance = LEGACY_PLOT.get(appearance, appearance)
         if appearance not in PLOT_APPEARANCES:
             raise ValueError(f"Unsupported scientific plot appearance: {appearance}")
         if self.scientific_plot_appearance() == appearance and self.path.exists():
@@ -182,12 +275,59 @@ class SettingsStore:
         return str(self._payload["general"]["export_plot_background"])
 
     def set_export_plot_background(self, appearance: str) -> None:
+        appearance = LEGACY_PLOT.get(appearance, appearance)
         if appearance not in PLOT_APPEARANCES:
             raise ValueError(f"Unsupported export plot background: {appearance}")
         if self.export_plot_background() == appearance and self.path.exists():
             return
         self._payload["general"]["export_plot_background"] = appearance
         self._save()
+
+    # -- Solara / glass display preferences (v2.2) --------------------------------------------
+    def _general(self, key: str, default, allowed=None):
+        value = self._payload["general"].get(key, default)
+        return value if allowed is None or value in allowed else default
+
+    def _set_general(self, key: str, value) -> None:
+        if self._payload["general"].get(key) == value and self.path.exists():
+            return
+        self._payload["general"][key] = value
+        self._save()
+
+    def solara_density(self) -> str:
+        return str(self._general("solara_density", "natural", {"minimal", "natural", "studio"}))
+
+    def set_solara_density(self, density: str) -> None:
+        if density not in {"minimal", "natural", "studio"}:
+            raise ValueError(f"Unsupported light intensity: {density}")
+        self._set_general("solara_density", density)
+
+    def glass_quality(self) -> str:
+        return str(self._general("glass_quality", "auto", {"auto", "high", "light", "off"}))
+
+    def set_glass_quality(self, quality: str) -> None:
+        if quality not in {"auto", "high", "light", "off"}:
+            raise ValueError(f"Unsupported glass quality: {quality}")
+        self._set_general("glass_quality", quality)
+
+    def scrollbar_fade(self) -> bool:
+        return bool(self._general("scrollbar_fade", True))
+
+    def set_scrollbar_fade(self, fade: bool) -> None:
+        self._set_general("scrollbar_fade", bool(fade))
+
+    def analysis_gpu(self) -> str:
+        """How the Fitting / 3D process draws: auto, metal, d3d11, d3d12, vulkan, opengl or software."""
+        from app.core.analysis_gpu import ALL_CHOICES
+
+        return str(self._general("analysis_gpu", "auto", ALL_CHOICES))
+
+    def set_analysis_gpu(self, choice: str) -> None:
+        from app.core.analysis_gpu import ALL_CHOICES
+
+        if choice not in ALL_CHOICES:
+            raise ValueError(f"Unsupported GPU choice: {choice}")
+        self._set_general("analysis_gpu", choice)
 
     def three_d_export_style(self) -> str:
         return str(self._payload["general"]["three_d_export_style"])
@@ -225,7 +365,7 @@ class SettingsStore:
         self._save()
 
     def three_d_icon(self) -> int:
-        """1-3 (3 is the default): which of icons/app/three_d_icon_<n>.png the 3D Surface window uses; 0 = the imported picture."""
+        """1-6 (1 is the default): which of icons/app/three_d_icon_<n>.png the Fitting and 3D Surface windows use; 0 = the imported picture."""
         return int(self._payload["general"]["three_d_icon"])
 
     def set_three_d_icon(self, number: int) -> None:

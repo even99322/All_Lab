@@ -56,6 +56,7 @@ class AnimationExportDialog(QDialog):
         form.addRow("Axis Scaling", self.global_label)
         form.addRow("Mode", self.gif_mode_label)
         layout.addLayout(form)
+        self._form = form
         self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel | QDialogButtonBox.Ok)
         self.buttons.button(QDialogButtonBox.Ok).setText("Export")
         self.buttons.accepted.connect(self.accept)
@@ -66,11 +67,10 @@ class AnimationExportDialog(QDialog):
 
     def _update_format_controls(self, format_name: str) -> None:
         mp4 = format_name == MP4
-        self.speed_combo.setVisible(mp4)
-        self.trace_checkbox.setVisible(mp4)
-        self.parameter_checkbox.setVisible(mp4)
-        self.resolution_combo.setVisible(mp4)
-        self.gif_mode_label.setVisible(not mp4)
+        # v1.0.11: hide whole rows (their labels too), not just the fields: MP4 showed an empty "Mode" row
+        for widget in (self.speed_combo, self.trace_checkbox, self.parameter_checkbox, self.resolution_combo):
+            self._form.setRowVisible(widget, mp4)
+        self._form.setRowVisible(self.gif_mode_label, not mp4)
 
     def options(self) -> AnimationOptions:
         return AnimationOptions(

@@ -23,6 +23,7 @@ class Trace:
     y_label: str = ""
     y_unit: str | None = None
     name: str = ""
+    z: np.ndarray | None = None          # v1.0.11: the complex S on the same X (complex ratio, resonance dip)
 
 
 @dataclass
@@ -159,3 +160,61 @@ def resample_2d(x, y, z, new_x, new_y) -> np.ndarray:
     x, y, z = np.asarray(x, float), np.asarray(y, float), np.asarray(z, float)
     tmp = np.array([np.interp(new_x, x, row) for row in z])
     return np.array([np.interp(new_y, y, tmp[:, j]) for j in range(tmp.shape[1])]).T
+
+
+
+# ---- v1.0.11: resonance alignment and the complex ratio ------------------------------------
+
+def dip_center(x: np.ndarray, power: np.ndarray) -> float:
+    """X of the deepest minimum of ``power`` (|S|² or another dip-shaped quantity), refined with the
+    3-point parabola the resonance-matched comparison uses."""
+    x = np.asarray(x, dtype=float)
+    power = np.asarray(power, dtype=float)
+    ok = np.isfinite(x) & np.isfinite(power)
+    if ok.sum() < 3:
+        raise CompareError("A trace has too few valid points to find its resonance dip.")
+    index = np.flatnonzero(ok)
+    k = int(index[np.argmin(power[ok])])
+    if 0 < k < x.size - 1 and ok[k - 1] and ok[k + 1]:
+        ym, y0, yp = power[k - 1], power[k], power[k + 1]
+        curvature = ym - 2 * y0 + yp
+        if curvature > 0:
+            offset = float(np.clip(0.5 * (ym - yp) / curvature, -0.5, 0.5))
+            step = (x[k + 1] - x[k - 1]) / 2
+            return float(x[k] + offset * step)
+    return float(x[k])
+
+
+def align_by_resonance(trace: Trace) -> Trace:
+    """X becomes the detuning from the trace's own deepest dip (|S|² when the complex S is known)."""
+    power = np.abs(trace.z) ** 2 if trace.z is not None else np.asarray(trace.y, dtype=float)
+    center = dip_center(trace.x, power)
+    return Trace(np.asarray(trace.x, dtype=float) - center, trace.y, "Detuning", trace.x_unit, trace.y_label,
+                 trace.y_unit, trace.name, trace.z)
+
+
+def complex_ratio(reference: Trace, other: Trace) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """S_other / S_reference on the reference X inside the shared range: (x, |R| in dB, phase of R in degrees,
+    wrapped to ±180°). Real and imaginary parts are interpolated separately."""
+    if reference.z is None or other.z is None:
+        raise CompareError("The complex ratio needs complex traces (an S-parameter).")
+    rx, ox = np.asarray(reference.x, float), np.asarray(other.x, float)
+    rz, oz = np.asarray(reference.z), np.asarray(other.z)
+    rok = np.isfinite(rx) & np.isfinite(rz)
+    ook = np.isfinite(ox) & np.isfinite(oz)
+    rx, rz, ox, oz = rx[rok], rz[rok], ox[ook], oz[ook]
+    ro, oo = np.argsort(rx), np.argsort(ox)
+    rx, rz, ox, oz = rx[ro], rz[ro], ox[oo], oz[oo]
+    low, high = max(rx[0], ox[0]), min(rx[-1], ox[-1])
+    if not high > low:
+        raise CompareError("The traces have no X range in common.")
+    grid = rx[(rx >= low) & (rx <= high)]
+    ref = np.interp(grid, rx, rz.real) + 1j * np.interp(grid, rx, rz.imag)
+    oth = np.interp(grid, ox, oz.real) + 1j * np.interp(grid, ox, oz.imag)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = oth / ref
+        db = 20 * np.log10(np.abs(ratio))
+    phase = np.rad2deg(np.angle(ratio))
+    bad = ~np.isfinite(ratio)
+    db[bad], phase[bad] = np.nan, np.nan
+    return grid, db, phase

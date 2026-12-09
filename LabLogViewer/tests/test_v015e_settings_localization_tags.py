@@ -140,7 +140,8 @@ def test_settings_language_persists_without_dropping_unknown_future_settings(tmp
         "scientific_plot_appearance": "white", "export_plot_background": "white",
         "glass_thickness": 0.5, "glass_frost": 0.25, "three_d_profile": "balanced",
         "three_d_export_style": "publication", "app_icon": 5,
-            "three_d_icon": 3, "three_d_icon_sync": False,
+            "three_d_icon": 5, "three_d_icon_sync": False, "three_d_icon_v1011": True, "solara_switch_v1011": True,
+        "tutorial_asked": True,         # v1.1.0: an existing user is never asked about the tutorial
     }
     assert saved["appearance"] == {"accent": "green"}
     assert SettingsStore(path).language() == "zh_TW"

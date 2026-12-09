@@ -95,7 +95,12 @@ def read_file_settings(path: str | Path) -> FileSettings:
 
     path = Path(path)
     fs = FileSettings(path)
-    with h5py.File(path, "r") as f:
+    # 1.0.36：不加檔案鎖、只試一次——讀檔程式在寫標籤、Labber 開著檔案時也讀得到
+    try:
+        f = h5py.File(path, "r", locking=False)
+    except TypeError:                                    # pragma: no cover - h5py < 3.5 沒有 locking
+        f = h5py.File(path, "r")
+    with f:
         for key in ("labcontrol", "metadata"):
             if key in f.attrs:
                 try:
@@ -110,15 +115,38 @@ def read_file_settings(path: str | Path) -> FileSettings:
                                                     if isinstance(e, dict) and e.get("tags")), [])
                     fs.tags = [str(t) for t in tags or []]
                     break
+        if fs.source == "labcontrol" and "tags" in f.attrs:     # .nc：根目錄的 tags（逗號分隔，讀檔程式也寫這裡）
+            fs.tags = _split_tags(f.attrs["tags"]) or fs.tags
         if "Step list" in f:
             if fs.source == "unknown":
                 fs.source = "labber"
             fs.steps = _labber_steps(f)
             fs.instruments = _labber_instruments(f)
-            if "Tags" in f.attrs:
-                fs.tags = fs.tags or [t.strip() for t in re.split(r"[,;]", _s(f.attrs["Tags"])) if t.strip()]
+            fs.tags = fs.tags or _labber_tags(f)
             fs.comment = _s(f.attrs.get("comment", ""))
     return fs
+
+
+def _split_tags(v: Any) -> List[str]:
+    import numpy as np
+
+    if isinstance(v, np.ndarray):
+        items = [_s(x) for x in v.ravel()]
+    elif isinstance(v, (list, tuple)):
+        items = [_s(x) for x in v]
+    else:
+        items = re.split(r"[,;]", _s(v))
+    return [t.strip() for t in items if t and t.strip()]
+
+
+def _labber_tags(f) -> List[str]:
+    """Labber 的標籤在 /Tags 群組的 Tags 屬性（讀檔程式也寫在這裡）；舊檔可能在根目錄。"""
+    g = f.get("Tags")
+    if g is not None and "Tags" in g.attrs:
+        return _split_tags(g.attrs["Tags"])
+    if "Tags" in f.attrs:
+        return _split_tags(f.attrs["Tags"])
+    return []
 
 
 def _labber_steps(f) -> List[StepInfo]:

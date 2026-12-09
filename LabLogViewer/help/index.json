@@ -20,7 +20,8 @@
           },
           "icon": "sparkles",
           "tint": "#FF9F0A",
-          "keywords": "start first open database viewer quick"
+          "keywords": "start first open database viewer quick bookmark solara tutorial beginner light 新手教學",
+          "new_in": "1.1.0"
         },
         {
           "id": "windows",
@@ -34,7 +35,8 @@
           },
           "icon": "window",
           "tint": "#5E5CE6",
-          "keywords": "window browser viewer 3d yig figure"
+          "keywords": "window browser viewer 3d yig figure interfaces measurement lab control time domain latex paper library portrait",
+          "new_in": "1.1.0"
         }
       ]
     },
@@ -57,7 +59,8 @@
           },
           "icon": "folder",
           "tint": "#0A84FF",
-          "keywords": "database open reload scan folder sort auto refresh new folder 2D first open 自動刷新 新增資料夾"
+          "keywords": "database open reload scan folder sort auto refresh new folder 2D first open 自動刷新 新增資料夾 nc lab control nas vpn 數據集散地 project sub-project drag link cache",
+          "new_in": "1.1.0"
         },
         {
           "id": "browser-stars-tags",
@@ -71,7 +74,8 @@
           },
           "icon": "star",
           "tint": "#FFD60A",
-          "keywords": "star tag retrieve filter category auto tag"
+          "keywords": "star tag retrieve filter category auto tag",
+          "new_in": "1.1.0"
         },
         {
           "id": "tags-largest-folder",
@@ -90,16 +94,16 @@
         {
           "id": "browser-preview",
           "title": {
-            "en": "Quick Preview, comments and receiving",
-            "zh": "快速預覽、註解與接收"
+            "en": "Quick preview, comments and metadata",
+            "zh": "快速預覽、註解與量測參數"
           },
           "subtitle": {
-            "en": "See a measurement without opening it; keep notes.",
-            "zh": "不開啟就看到量測內容；寫下註解。"
+            "en": "See a measurement without opening it; write a comment; see how it was measured.",
+            "zh": "不開啟就看到量測內容；寫下註解；看它是怎麼量的。"
           },
           "icon": "eye",
           "tint": "#64D2FF",
-          "keywords": "preview comment receive transfer drop"
+          "keywords": "preview comment receive transfer drop metadata vna sweep if bandwidth power 量測參數"
         },
         {
           "id": "browser-debackground",
@@ -114,6 +118,20 @@
           "icon": "layers",
           "tint": "#BF5AF2",
           "keywords": "debackground background division debg"
+        },
+        {
+          "id": "new-cancel-import",
+          "title": {
+            "en": "Cancel opening a database",
+            "zh": "可中斷的資料庫開啟"
+          },
+          "subtitle": {
+            "en": "Stop a long scan at once.",
+            "zh": "立刻停止太久的掃描。"
+          },
+          "icon": "window",
+          "tint": "#5E5CE6",
+          "keywords": "cancel scan import stop cpu threads"
         }
       ]
     },
@@ -150,7 +168,7 @@
           },
           "icon": "grid",
           "tint": "#FF375F",
-          "keywords": "2d heatmap colormap color range cut"
+          "keywords": "2d heatmap colormap color range cut colormap reverse custom colors smooth heatmap"
         },
         {
           "id": "viewer-panes",
@@ -221,6 +239,92 @@
           "icon": "share",
           "tint": "#30B0C7",
           "keywords": "export copy save csv npz animation gif mp4"
+        },
+        {
+          "id": "new-plot-config",
+          "title": {
+            "en": "Plot settings: rotation, operations, smoothing, third dimension",
+            "zh": "繪圖設定：旋轉、運算、平滑、第三維度"
+          },
+          "subtitle": {
+            "en": "Rotation, subtract mean, derivative, FFT, histogram, smooth, third dimension.",
+            "zh": "旋轉、扣平均、微分、FFT、直方圖、平滑與第三維度。"
+          },
+          "icon": "function",
+          "tint": "#0A84FF",
+          "keywords": "plot settings fixed rotation operation smooth third dimension derivative histogram fft normalize equations"
+        },
+        {
+          "id": "new-cross-section",
+          "title": {
+            "en": "2D X/Y Cross-section window",
+            "zh": "2D X/Y 截面視窗"
+          },
+          "subtitle": {
+            "en": "Crosshair, X/Y cuts, histogram and contrast.",
+            "zh": "十字線、X／Y 切線、直方圖與對比。"
+          },
+          "icon": "panes",
+          "tint": "#30D158",
+          "keywords": "cross section cut crosshair contrast labber histogram",
+          "new_in": "1.1.0"
+        },
+        {
+          "id": "new-trackpad",
+          "title": {
+            "en": "Mac trackpad gestures",
+            "zh": "Mac 觸控板手勢"
+          },
+          "subtitle": {
+            "en": "Pan, pinch, smart zoom and 3D gestures.",
+            "zh": "兩指平移、捏合縮放、智慧縮放與 3D 手勢。"
+          },
+          "icon": "ripple",
+          "tint": "#FF9F0A",
+          "keywords": "trackpad gesture pinch pan zoom smart zoom mac"
+        },
+        {
+          "id": "compare-traces",
+          "title": {
+            "en": "Compare traces and files (Beta)",
+            "zh": "比較 Trace 與檔案（測試）"
+          },
+          "subtitle": {
+            "en": "Overlay or ratio of traces from one or more files; resonance-matched phase comparison.",
+            "zh": "疊合、相減或複數比值；依共振配對比較相位。"
+          },
+          "icon": "panes",
+          "tint": "#30D158",
+          "keywords": "compare overlay difference ratio complex ratio two files iq phase magnitude shape resonance detuning delay",
+          "new_in": "1.1.0"
+        },
+        {
+          "id": "new-range-marks",
+          "title": {
+            "en": "Horizontal and rectangle range marks",
+            "zh": "水平與矩形範圍標記"
+          },
+          "subtitle": {
+            "en": "Mark a Y span or an X-Y box.",
+            "zh": "標出 Y 範圍或 X-Y 方框。"
+          },
+          "icon": "pin",
+          "tint": "#BF5AF2",
+          "keywords": "mark horizontal range rectangle"
+        },
+        {
+          "id": "new-swap-xy",
+          "title": {
+            "en": "Swap X and Y in 2D",
+            "zh": "2D 的 X／Y 對調"
+          },
+          "subtitle": {
+            "en": "Turn a heatmap on its side.",
+            "zh": "把熱圖轉 90 度。"
+          },
+          "icon": "grid",
+          "tint": "#0A84FF",
+          "keywords": "swap transpose 2d axes"
         }
       ]
     },
@@ -243,7 +347,8 @@
           },
           "icon": "cube",
           "tint": "#BF5AF2",
-          "keywords": "3d surface waterfall scatter trajectory lod camera"
+          "keywords": "3d surface waterfall scatter trajectory lod camera view cube contours cut turntable processing",
+          "new_in": "1.1.0"
         },
         {
           "id": "three-d-export",
@@ -281,6 +386,21 @@
           "icon": "sphere",
           "tint": "#FF453A",
           "keywords": "yig fit single auto guess r2 residual"
+        },
+        {
+          "id": "yig-layout",
+          "title": {
+            "en": "Window layout: General / Topic Analysis",
+            "zh": "視窗版面：通用分析／專題分析"
+          },
+          "subtitle": {
+            "en": "Where every control is: data strip, steps, step settings, action bar.",
+            "zh": "每個控制項在哪裡：資料條、步驟、步驟設定、動作列。"
+          },
+          "icon": "sphere",
+          "tint": "#0A84FF",
+          "keywords": "layout general topic analysis steps data strip preprocessing settings output",
+          "new_in": "1.1.0"
         },
         {
           "id": "yig-models",
@@ -323,6 +443,49 @@
           "icon": "nodes",
           "tint": "#5E5CE6",
           "keywords": "phase node antinode coarse global linked fit kappa T"
+        },
+        {
+          "id": "yig-ep",
+          "title": {
+            "en": "EP fitting (CPAEP / RSMEP)",
+            "zh": "EP 擬合（CPAEP／RSMEP）"
+          },
+          "subtitle": {
+            "en": "Quartic line shape, the whole map, merging dips, and the report's questions.",
+            "zh": "四次方線型、整張二維圖、凹陷合併與報告的常見問題。"
+          },
+          "icon": "sphere",
+          "tint": "#FF453A",
+          "keywords": "ep cpaep rsmep quartic n interval profile chi2 aic log-log r2 non-integer exceptional point faq 四次方 非整數 例外點"
+        },
+        {
+          "id": "yig-topic",
+          "title": {
+            "en": "Topic Analysis: BIC, GSE, Band Gap",
+            "zh": "專題分析：BIC、GSE、Band Gap"
+          },
+          "subtitle": {
+            "en": "Shared calibration, dark-state candidates, multi-point interference, stop bands.",
+            "zh": "共用校正、暗態候選、多點干涉、阻帶。"
+          },
+          "icon": "nodes",
+          "tint": "#BF5AF2",
+          "keywords": "topic bic dark state giant spin ensemble gse band gap stop band calibration reference"
+        },
+        {
+          "id": "animation-demo",
+          "new_in": "1.1.0",
+          "title": {
+            "en": "Animation Demo (Beta)",
+            "zh": "動畫演示（測試）"
+          },
+          "subtitle": {
+            "en": "Pulse, band gap, EP energy exchange and Riemann surface, GSE interference.",
+            "zh": "脈衝傳播、Band gap 波傳、EP 能量交換與黎曼面、GSE 多點干涉。"
+          },
+          "icon": "sphere",
+          "tint": "#FF9F0A",
+          "keywords": "animation demo pulse band gap bloch ep riemann gse giant atom video gif mp4 動畫 演示 脈衝 黎曼面 測試 beta"
         }
       ]
     },
@@ -359,7 +522,8 @@
           },
           "icon": "figure",
           "tint": "#0A84FF",
-          "keywords": "figure dxf autocad yig coil sine wave microstrip cpw"
+          "keywords": "figure dxf autocad yig coil sine wave equation microstrip cpw view cube",
+          "new_in": "1.1.0"
         },
         {
           "id": "figure-export",
@@ -374,6 +538,21 @@
           "icon": "share",
           "tint": "#30B0C7",
           "keywords": "pptx powerpoint svg pdf png export"
+        },
+        {
+          "id": "paper-library",
+          "title": {
+            "en": "Online Paper Library",
+            "zh": "線上論文庫"
+          },
+          "subtitle": {
+            "en": "Opens over the lab network or the VPN, whichever answers.",
+            "zh": "實驗室網路或 VPN，自動找能連上的網址開啟。"
+          },
+          "icon": "network",
+          "tint": "#5856D6",
+          "keywords": "paper library papers vpn lab network intranet internal external 論文 論文庫 內網 外網",
+          "new_in": "1.1.0"
         }
       ]
     },
@@ -438,16 +617,17 @@
         {
           "id": "settings-general",
           "title": {
-            "en": "General, language and 3D settings",
-            "zh": "一般、語言與 3D 設定"
+            "en": "Appearance, language and settings",
+            "zh": "外觀、語言與設定"
           },
           "subtitle": {
-            "en": "Language, data folders and 3D performance.",
-            "zh": "語言、資料夾與 3D 效能。"
+            "en": "Solara or liquid glass, background picture, folders, 3D, performance.",
+            "zh": "Solara 或液態玻璃、背景圖片、資料夾、3D、效能。"
           },
           "icon": "gear",
           "tint": "#8E8E93",
-          "keywords": "settings language general 3d profile"
+          "keywords": "settings language appearance solara glass background picture theme general 3d profile gpu cpu performance",
+          "new_in": "1.1.0"
         },
         {
           "id": "personal-colors",
@@ -456,12 +636,13 @@
             "zh": "個人化配色"
           },
           "subtitle": {
-            "en": "Your own theme, plot and pen colours.",
-            "zh": "自訂主題、圖表與畫筆顏色。"
+            "en": "Ready-made colour themes, plus your own theme, plot and pen colours.",
+            "zh": "現成配色主題，以及自訂主題、圖表與畫筆顏色。"
           },
           "icon": "palette",
           "tint": "#FF9F0A",
-          "keywords": "personal colours color wheel unlock"
+          "keywords": "personal colours color wheel unlock colour theme preset black orange forest violet wine gold mint lavender peach sand rose 配色主題 黑橘 墨綠 紫夜 酒紅 石墨金 薄荷 薰衣草 蜜桃 沙色 玫瑰",
+          "new_in": "1.1.0"
         },
         {
           "id": "personal-icons",
@@ -489,13 +670,14 @@
           },
           "icon": "sparkles",
           "tint": "#FF9F0A",
-          "keywords": "pet desktop companion cat shiba capybara duck hidden licence 寵物 桌寵"
+          "keywords": "pet desktop companion cat shiba capybara duck hidden licence 寵物 桌寵",
+          "new_in": "1.1.0"
         },
         {
           "id": "interface-motion",
           "title": {
-            "en": "Theme ripple, button spring, glass scroll bars",
-            "zh": "主題擴散、按鈕回彈、玻璃捲軸"
+            "en": "Light switch, button spring, glass scroll bars",
+            "zh": "光影開關、按鈕回彈、玻璃捲軸"
           },
           "subtitle": {
             "en": "How the interface moves and why.",
@@ -503,7 +685,8 @@
           },
           "icon": "ripple",
           "tint": "#5E5CE6",
-          "keywords": "theme ripple button spring glass scroll bar"
+          "keywords": "theme light switch solara particle sweep ripple button spring glass scroll bar splitter",
+          "new_in": "1.1.0"
         },
         {
           "id": "licenses",
@@ -518,6 +701,49 @@
           "icon": "key",
           "tint": "#FFD60A",
           "keywords": "licence license machine code llvkey relink"
+        },
+        {
+          "id": "new-perf-monitor",
+          "title": {
+            "en": "Performance Monitor",
+            "zh": "效能監看"
+          },
+          "subtitle": {
+            "en": "Live lag, CPU, memory and where the interface is busy.",
+            "zh": "即時顯示延遲、CPU、記憶體與介面忙於何處。"
+          },
+          "icon": "wave",
+          "tint": "#FF453A",
+          "keywords": "performance lag cpu memory slow monitor report"
+        },
+        {
+          "id": "new-windows-icon",
+          "title": {
+            "en": "App icon and Windows shortcuts",
+            "zh": "App 圖示與 Windows 捷徑"
+          },
+          "subtitle": {
+            "en": "Shortcuts follow the chosen icon.",
+            "zh": "捷徑跟著所選圖示。"
+          },
+          "icon": "sparkles",
+          "tint": "#30D158",
+          "keywords": "icon shortcut windows desktop installer"
+        },
+        {
+          "id": "notifications",
+          "title": {
+            "en": "Notifications (bell and pet bubble)",
+            "zh": "通知（鈴鐺與寵物氣泡）"
+          },
+          "subtitle": {
+            "en": "Updates, measurements, streaks and level-ups.",
+            "zh": "更新、量測、連續登入與升級。"
+          },
+          "icon": "sparkles",
+          "tint": "#FF9F0A",
+          "keywords": "notification bell update measurement streak level pet bubble mute skip",
+          "new_in": "1.1.0"
         }
       ]
     },
@@ -568,7 +794,8 @@
           },
           "icon": "share",
           "tint": "#30B0C7",
-          "keywords": "convert labber hdf5 nc netcdf lab control export 轉檔"
+          "keywords": "convert labber hdf5 nc netcdf lab control export 轉檔",
+          "new_in": "1.1.0"
         }
       ]
     },
@@ -634,99 +861,6 @@
           "icon": "keyboard",
           "tint": "#8E8E93",
           "keywords": "shortcut keyboard mouse"
-        }
-      ]
-    },
-    {
-      "id": "new_20",
-      "title": {
-        "en": "New in 2.0",
-        "zh": "2.0 新功能"
-      },
-      "articles": [
-        {
-          "id": "settings-pet",
-          "title": {
-            "en": "Desktop pet",
-            "zh": "桌面寵物"
-          },
-          "subtitle": {
-            "en": "Adopt a pet and show or hide it.",
-            "zh": "領養寵物，以及顯示或隱藏寵物。"
-          },
-          "icon": "sparkles",
-          "tint": "#FF9F0A",
-          "keywords": "pet desktop companion cat shiba capybara duck hidden licence 寵物 桌寵"
-        },
-        {
-          "id": "new-plot-config",
-          "title": {
-            "en": "Plot settings: rotation, operations, smoothing, third dimension",
-            "zh": "繪圖設定：旋轉、運算、平滑、第三維度"
-          },
-          "subtitle": {
-            "en": "Rotation, subtract mean, derivative, FFT, histogram, smooth, third dimension.",
-            "zh": "旋轉、扣平均、微分、FFT、直方圖、平滑與第三維度。"
-          },
-          "icon": "function",
-          "tint": "#0A84FF",
-          "keywords": "plot settings fixed rotation operation smooth third dimension derivative histogram fft normalize equations"
-        },
-        {
-          "id": "new-cross-section",
-          "title": {
-            "en": "2D X/Y Cross-section window",
-            "zh": "2D X/Y 截面視窗"
-          },
-          "subtitle": {
-            "en": "Crosshair, X/Y cuts, histogram and contrast.",
-            "zh": "十字線、X／Y 切線、直方圖與對比。"
-          },
-          "icon": "panes",
-          "tint": "#30D158",
-          "keywords": "cross section cut crosshair contrast labber histogram"
-        },
-        {
-          "id": "new-trackpad",
-          "title": {
-            "en": "Mac trackpad gestures",
-            "zh": "Mac 觸控板手勢"
-          },
-          "subtitle": {
-            "en": "Pan, pinch, smart zoom and 3D gestures.",
-            "zh": "兩指平移、捏合縮放、智慧縮放與 3D 手勢。"
-          },
-          "icon": "ripple",
-          "tint": "#FF9F0A",
-          "keywords": "trackpad gesture pinch pan zoom smart zoom mac"
-        },
-        {
-          "id": "compare-traces",
-          "title": {
-            "en": "Compare traces and files",
-            "zh": "比較 Trace 與檔案"
-          },
-          "subtitle": {
-            "en": "Overlay I / Q / phase of one file, or trace A against trace B from two files.",
-            "zh": "疊合同一檔案的 I／Q／相位，或兩個檔案的 trace A 對 trace B。"
-          },
-          "icon": "panes",
-          "tint": "#30D158",
-          "keywords": "compare overlay difference ratio two files iq phase magnitude shape"
-        },
-        {
-          "id": "new-perf-monitor",
-          "title": {
-            "en": "Performance Monitor",
-            "zh": "效能監看"
-          },
-          "subtitle": {
-            "en": "Live lag, CPU, memory and where the interface is busy.",
-            "zh": "即時顯示延遲、CPU、記憶體與介面忙於何處。"
-          },
-          "icon": "wave",
-          "tint": "#FF453A",
-          "keywords": "performance lag cpu memory slow monitor report"
         },
         {
           "id": "new-busy-file",
@@ -741,78 +875,17 @@
           "icon": "lifebuoy",
           "tint": "#FF9F0A",
           "keywords": "nas busy lock errno 35 crash unknown error recovery report"
-        },
-        {
-          "id": "new-range-marks",
-          "title": {
-            "en": "Horizontal and rectangle range marks",
-            "zh": "水平與矩形範圍標記"
-          },
-          "subtitle": {
-            "en": "Mark a Y span or an X-Y box.",
-            "zh": "標出 Y 範圍或 X-Y 方框。"
-          },
-          "icon": "pin",
-          "tint": "#BF5AF2",
-          "keywords": "mark horizontal range rectangle"
-        },
-        {
-          "id": "new-swap-xy",
-          "title": {
-            "en": "Swap X and Y in 2D",
-            "zh": "2D 的 X／Y 對調"
-          },
-          "subtitle": {
-            "en": "Turn a heatmap on its side.",
-            "zh": "把熱圖轉 90 度。"
-          },
-          "icon": "grid",
-          "tint": "#0A84FF",
-          "keywords": "swap transpose 2d axes"
-        },
-        {
-          "id": "new-cancel-import",
-          "title": {
-            "en": "Cancel opening a database",
-            "zh": "可中斷的資料庫開啟"
-          },
-          "subtitle": {
-            "en": "Stop a long scan at once.",
-            "zh": "立刻停止太久的掃描。"
-          },
-          "icon": "window",
-          "tint": "#5E5CE6",
-          "keywords": "cancel scan import stop cpu threads"
-        },
-        {
-          "id": "new-windows-icon",
-          "title": {
-            "en": "App icon and Windows shortcuts",
-            "zh": "App 圖示與 Windows 捷徑"
-          },
-          "subtitle": {
-            "en": "Shortcuts follow the chosen icon.",
-            "zh": "捷徑跟著所選圖示。"
-          },
-          "icon": "sparkles",
-          "tint": "#30D158",
-          "keywords": "icon shortcut windows desktop installer"
-        },
-        {
-          "id": "notifications",
-          "title": {
-            "en": "Notifications (bell and pet bubble)",
-            "zh": "通知（鈴鐺與寵物氣泡）"
-          },
-          "subtitle": {
-            "en": "Updates, measurements, streaks and level-ups.",
-            "zh": "更新、量測、連續登入與升級。"
-          },
-          "icon": "sparkles",
-          "tint": "#FF9F0A",
-          "keywords": "notification bell update measurement streak level pet bubble mute skip"
         }
       ]
+    },
+    {
+      "id": "new_20",
+      "title": {
+        "en": "New",
+        "zh": "新功能"
+      },
+      "articles": [],
+      "auto": "new_in"
     }
   ]
 }

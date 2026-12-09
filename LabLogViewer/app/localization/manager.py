@@ -7,8 +7,8 @@ import weakref
 from PySide6.QtCore import QObject, QEvent, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QAbstractButton, QComboBox, QGroupBox, QLabel, QLineEdit, QMenu, QTableWidget,
-    QTabWidget, QTreeWidget, QWidget,
+    QAbstractButton, QComboBox, QGroupBox, QLabel, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit,
+    QDoubleSpinBox, QSpinBox, QTabWidget, QTreeWidget, QWidget,
 )
 
 import re
@@ -17,11 +17,24 @@ from app.localization.catalogs import CATALOGS
 from app.localization.terminology import SCIENTIFIC_TERMS
 from app.localization.ui_strings import PATTERNS, UI
 from app.settings.store import SettingsStore
+from app.localization.zh_source import has_chinese, zh_to_en
 
 
 _DEFAULT_STORE = None
 _DEFAULT_MANAGER = None
 _ACTIVE = None               # the manager installed on the application
+KEEP_LANGUAGE = "_lv_keep_language"     # v1.1.0: a widget whose texts are never translated (shown as written)
+
+
+def keep_language(widget) -> None:
+    """Show this widget and everything in it exactly as written, in whatever language the interface is."""
+    from PySide6.QtWidgets import QWidget as _Widget
+
+    widget.setProperty(KEEP_LANGUAGE, True)
+    for child in widget.findChildren(_Widget):
+        child.setProperty(KEEP_LANGUAGE, True)
+
+
 _BYPASS = [False]            # True while the manager itself sets texts (keeps the English source)
 
 
@@ -63,6 +76,9 @@ def translate_text(text: str, language: str) -> str:
         if prefix and not text.startswith(prefix):
             continue
         match = regex.match(text)
+        if match and "\n" in text and "\n" not in chinese:
+            match = None                                  # v1.0.11: a one-line pattern on several lines
+            break
         if match:
             values = [translate_text(v, language) if v in UI else v for v in match.groups()]
             try:
@@ -70,6 +86,8 @@ def translate_text(text: str, language: str) -> str:
             except (IndexError, KeyError):
                 result = text
             break
+    if result == text and "\n" in text:                  # v1.0.11: several messages, one per line
+        result = "\n".join(translate_text(line, language) for line in text.split("\n"))
     if len(_PATTERN_CACHE) > 20000:
         _PATTERN_CACHE.clear()
     _PATTERN_CACHE[(text, language)] = result
@@ -131,12 +149,14 @@ class LocalizationManager(QObject):
         self.retranslate_tree(widget)
 
     def eventFilter(self, watched: QObject, event) -> bool:  # noqa: N802 - Qt API spelling
+        if _ACTIVE is not self:
+            return False             # only the installed localizer translates (an old one left behind does not)
         kind = event.type()
         if kind == QEvent.Type.Show and isinstance(watched, QWidget):
             if watched.isWindow() or isinstance(watched, QMenu):
                 self.bind(watched)
-        elif kind == QEvent.Type.Paint and self._language != "en" and isinstance(watched, QComboBox) \
-                and not watched.isEditable():
+        elif kind == QEvent.Type.Paint and isinstance(watched, QComboBox) and not watched.isEditable() \
+                and (self._language != "en" or has_chinese(watched.currentText())):   # v1.1.0: Chinese items in English
             _install_popup_translation(watched)
             return _paint_translated_combo(watched, self)
         return False
@@ -144,6 +164,8 @@ class LocalizationManager(QObject):
     def _translated(self, source: str) -> str:
         if source in SCIENTIFIC_TERMS:
             return source
+        if self._language == "en" and has_chinese(source):       # v1.1.0: texts written in Chinese in the code
+            return zh_to_en(source)
         key = self._source_by_english.get(source) or self._source_by_chinese.get(source)
         if key is not None:
             return CATALOGS[self._language].get(key, source)
@@ -176,6 +198,8 @@ class LocalizationManager(QObject):
             action.setToolTip(self._translated(source_tip))
 
     def _translate_widget(self, widget: QWidget) -> None:
+        if widget.property(KEEP_LANGUAGE):       # v1.1.0: texts in a chosen language (the tutorial's)
+            return
         if isinstance(widget, QComboBox):
             # Drop-down items keep their text (code reads it); they are translated where drawn.
             widget.update()
@@ -216,7 +240,9 @@ class LocalizationManager(QObject):
         if isinstance(widget, QGroupBox):
             source = self._source(widget, "_lv_source_title", widget.title())
             widget.setTitle(self._translated(source))
-        if isinstance(widget, QLineEdit) and widget.placeholderText():
+        if isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+            _english_spin_texts(widget, self._language == "en")   # v1.1.0: Chinese suffix / special text
+        if isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit)) and widget.placeholderText():
             source = self._source(widget, "_lv_source_placeholder", widget.placeholderText())
             widget.setPlaceholderText(self._translated(source))
         tooltip = widget.toolTip()
@@ -318,6 +344,12 @@ def _paint_translated_combo(combo: QComboBox, manager) -> bool:
         return False
     option.currentText = translated
     painter = QStylePainter(combo)
+    try:                                                   # Solara: the well this event would have got
+        from app.solara.style import paint_underlay
+
+        paint_underlay(combo, painter)
+    except Exception:
+        pass
     painter.setPen(combo.palette().color(combo.foregroundRole()))
     painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
     painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
@@ -328,7 +360,7 @@ def _paint_translated_combo(combo: QComboBox, manager) -> bool:
 def translate_for_display(text: str) -> str:
     manager = _ACTIVE or _DEFAULT_MANAGER
     if manager is None or manager.language == "en":
-        return text
+        return zh_to_en(text) if manager is not None and has_chinese(text) else text
     return manager._translated(text)
 
 
@@ -370,7 +402,7 @@ def install_dynamic_translation() -> None:
         original = getattr(cls, name)
 
         def setter(self, text, *args):
-            if _BYPASS[0] or not isinstance(text, str):
+            if _BYPASS[0] or not isinstance(text, str) or self.property(KEEP_LANGUAGE):
                 return original(self, text, *args)
             self.setProperty(prop, text)
             return original(self, translate_for_display(text), *args)
@@ -403,6 +435,7 @@ def install_dynamic_translation() -> None:
 
     _Tree.setHeaderLabels = header_labels
     # Table headers are not translated here: data tables show channel names.
+    _install_english_for_chinese_texts()
 
     for name in ("information", "warning", "critical", "question"):
         original = getattr(QMessageBox, name)
@@ -420,7 +453,8 @@ def install_dynamic_translation() -> None:
         original = getattr(cls, name)
 
         def method(self, *args, _original=original):
-            args = [translate_for_display(a) if isinstance(a, str) else a for a in args]
+            if not self.property(KEEP_LANGUAGE):
+                args = [translate_for_display(a) if isinstance(a, str) else a for a in args]
             return _original(self, *args)
 
         setattr(cls, name, method)
@@ -439,6 +473,83 @@ def install_dynamic_translation() -> None:
             return ask_before_replacing(_original, args, kwargs)
 
         setattr(cls, name, staticmethod(dialog))
+
+
+def _english_spin_texts(spin, english: bool) -> None:
+    """English: show a Chinese suffix / prefix / special text in English (the Chinese is kept as its source)."""
+    for getter, setter in (("suffix", "setSuffix"), ("prefix", "setPrefix"), ("specialValueText", "setSpecialValueText")):
+        key = f"_lv_source_{getter}"
+        source = spin.property(key)
+        text = getattr(spin, getter)()
+        if english and has_chinese(text):
+            spin.setProperty(key, text)
+            getattr(spin, setter)(zh_to_en(text))
+        elif not english and source is not None and text == zh_to_en(str(source)):
+            getattr(spin, setter)(str(source))
+
+
+def _english_mode() -> bool:
+    manager = _ACTIVE or _DEFAULT_MANAGER
+    return manager is not None and manager.language == "en"
+
+
+def _install_english_for_chinese_texts() -> None:
+    """v1.1.0: in the English interface, texts the code wrote in Chinese outside Qt's own setters are shown in
+    English too: plot text (titles, axes, legends), table cells and their tips, and tabs added later.
+
+    Only Chinese -> English in English mode; nothing changes in the Chinese interface or for English text.
+    """
+    from PySide6.QtWidgets import QTabWidget, QTableWidget
+
+    def english(text):
+        return zh_to_en(text) if isinstance(text, str) and _english_mode() and has_chinese(text) else text
+
+    try:
+        from matplotlib.text import Text
+
+        draw_text = Text.draw
+
+        def draw(self, renderer, *args, **kwargs):
+            source = self.get_text()
+            shown = english(source)
+            if shown == source:
+                return draw_text(self, renderer, *args, **kwargs)
+            self._text = shown
+            try:
+                return draw_text(self, renderer, *args, **kwargs)
+            finally:
+                self._text = source
+
+        Text.draw = draw
+    except Exception:  # noqa: BLE001 - matplotlib missing: nothing to draw
+        pass
+
+    set_item = QTableWidget.setItem
+
+    def table_item(self, row, column, item):
+        if item is not None and _english_mode() and self.property("lv_translate_cells"):
+            text = item.text()
+            if has_chinese(text):
+                item.setText(english(text))
+            tip = item.toolTip()
+            if has_chinese(tip):
+                item.setToolTip(english(tip))
+        return set_item(self, row, column, item)
+
+    QTableWidget.setItem = table_item          # only tables marked "lv_translate_cells" (analysis results)
+    add_tab, insert_tab = QTabWidget.addTab, QTabWidget.insertTab
+
+    def tab_added(self, widget, *args):
+        args = [english(a) if isinstance(a, str) else a for a in args]
+        return add_tab(self, widget, *args)
+
+    def tab_inserted(self, index, widget, *args):
+        args = [english(a) if isinstance(a, str) else a for a in args]
+        return insert_tab(self, index, widget, *args)
+
+    QTabWidget.addTab, QTabWidget.insertTab = tab_added, tab_inserted
+    # Spin-box suffix / prefix / special text are translated when their window is shown (_translate_widget):
+    # replacing those setters on Qt's classes is not safe (Qt returned NULL from them in tests).
 
 
 def get_localization_manager(store: SettingsStore | None = None) -> LocalizationManager:

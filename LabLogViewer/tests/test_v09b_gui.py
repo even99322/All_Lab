@@ -387,7 +387,7 @@ def test_boundary_cannot_go_past_last_entry(qapp):
 @samples_pytestmark
 def test_sweep_spin_jumps_log_entries_selection(qapp):
     win = _make_active_viewer(qapp, str(BIG_FILE))
-    win.entry_spin.setValue(500)
+    win.entry_spin.setValue(501)                     # the box counts from 1 (2026-12-05)
     assert win.log_entries.current_row() == 500
     win.close()
 
@@ -396,7 +396,7 @@ def test_sweep_spin_jumps_log_entries_selection(qapp):
 def test_log_entries_selection_syncs_sweep_spin(qapp):
     win = _make_active_viewer(qapp, str(BIG_FILE))
     win.log_entries.select_row(321)
-    assert win.entry_spin.value() == 321
+    assert win.entry_spin.value() == 322
     win.close()
 
 
@@ -412,10 +412,10 @@ def test_trace_display_reflects_log_entries_state(qapp):
 def test_keyboard_nav_continues_from_sweep_jump(qapp):
     from PySide6.QtCore import Qt
     win = _make_active_viewer(qapp, str(BIG_FILE))
-    win.entry_spin.setValue(500)
+    win.entry_spin.setValue(501)
     win.eventFilter(win, _key_event(Qt.Key_Down))
     assert win.log_entries.current_row() == 501
-    assert win.entry_spin.value() == 501
+    assert win.entry_spin.value() == 502
     win.close()
 
 
@@ -425,9 +425,9 @@ def test_no_independent_sweep_and_log_entries_state(qapp):
     selected row - both Sweep and the table always reflect it."""
     win = _make_active_viewer(qapp, str(BIG_FILE))
     win.log_entries.select_row(77)
-    assert win.entry_spin.value() == win.log_entries.current_row() == 77
-    win.entry_spin.setValue(200)
-    assert win.log_entries.current_row() == win.entry_spin.value() == 200
+    assert win.entry_spin.value() - 1 == win.log_entries.current_row() == 77
+    win.entry_spin.setValue(201)
+    assert win.log_entries.current_row() == win.entry_spin.value() - 1 == 200
     win.close()
 
 

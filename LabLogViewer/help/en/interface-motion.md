@@ -1,18 +1,20 @@
-# Theme ripple, button spring, glass scroll bars
-> The interface's three motion effects: what they do and why they never get in the way.
+# Light switch, button spring, glass scroll bars
+> How the interface moves, and why it never gets in the way.
 
 ## Shortest procedure
-1. **Theme ripple.** Click the theme button in the Browser toolbar (or **Settings → Appearance → Theme**). The new theme spreads as a circle from the button you pressed until it covers the farthest corner; other open windows spread from their centre. ![](motion_ripple.png)
-2. **Two colours fight.** If the look does not actually change (e.g. System is already dark and you choose Dark), two colours push at the circle's edge, the edge is pushed back twice, and the theme colour wins.
-3. **Button spring.** Holding any button shrinks it to 96 % and shades it along its own shape (darker on light surfaces, lighter in Dark); icon buttons on the glass toolbar show a soft round capsule. Releasing springs back with a little bounce, already showing the button's new state.
-4. **Glass scroll bars.** Every vertical and horizontal scroll bar floats over the content; the handle is liquid glass that refracts what lies beneath, and it widens under the mouse for an easier grip. ![](motion_scroll.png)
+1. **Light switch (Solara).** The three-way switch in the Browser toolbar: **Moonlight**, **Solar Cycle**, **Daylight** from left to right. Switching sends the particles inside it to their new place, then a band of light sweeps across every open window with the new light; switching again before it ends continues from where the particles are, never from the start. ![](motion_ripple.png)
+2. **Theme ripple (liquid glass).** With liquid glass, the appearance button in the Browser toolbar switches light / dark; the new look spreads as a circle from the button you pressed, and from the centre in other open windows.
+3. **Button spring.** A held button shrinks to 96 %; when released it springs back with a small overshoot and shows its new state at once.
+4. **Glass scroll bars.** Scroll bars float over the content; under the mouse the handle widens so it is easy to grab. **Settings › Appearance & Language** can fade them when not in use. ![](motion_scroll.png)
+5. **Splitters.** The bars between panes are faint and thin at rest (a shallow groove in Solara); under the mouse they get their colour and width back, and while dragged they look like an object you picked up.
 
 ## What the result means
-- The new theme is fully applied before the ripple starts; the ripple is a picture of the old look on a layer that ignores mouse and keyboard, so everything works during the animation.
-- The button spring is also drawn on a layer above the button; clicks and shortcuts work as usual.
-- The glass uses **Settings → Appearance → Toolbar Glass** **Thickness** and **Frost**.
-- Because scroll bars float over content, about 12 px at a table's right or bottom edge lies under the bar (as with native macOS scroll bars).
+- The new look is applied before the animation starts; the sweeping light or the circle is only a picture of the old look on top that ignores mouse and keyboard, so everything works during the animation.
+- The button spring is drawn on top of the button too; clicks and shortcuts work as usual.
+- Liquid glass uses **Thickness** and **Frost** in **Settings › Appearance & Language**.
+- With the system's "reduce motion" on, the sweep is skipped.
+- Because scroll bars float, about 12 px at the right / bottom edge of a table sit under them (like macOS's own scroll bars).
 
-## If it does not work
-- **Animations stutter on a slow computer**: they never block anything; to turn them off set the environment variable `LABLOGVIEWER_DISABLE_EFFECTS=1` (ripple, spring) or `LABLOGVIEWER_DISABLE_GLASS=1` (plain frosted handles).
-- **A scroll bar covers the last column**: scroll a little or widen the window.
+## If it does not work, check first
+- **Animations stutter on a slow computer**: they do not affect function; to turn them off set the environment variable `LABLOGVIEWER_DISABLE_EFFECTS=1` (theme ripple, button spring) or `LABLOGVIEWER_DISABLE_GLASS=1` (plain frosted glass).
+- **A scroll bar covers the last column**: scroll the table a little to the left, widen the window, or turn fading off so the bar stays beside the content.

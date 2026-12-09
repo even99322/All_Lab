@@ -8,8 +8,8 @@
 | 模組 | 版本 |
 | --- | --- |
 | Hub | 1.0.51 |
-| Lab Control | 1.0.35 |
-| LabLogViewer | 1.0.11 |
+| Lab Control | 1.0.36 |
+| LabLogViewer | 1.1.0 |
 | HFSS 自動化工具 | 3.9.5 |
 | QEL 流量監看 | 1.0.12 |
 
@@ -19,6 +19,9 @@
 
 ## 最近完成
 
+- [Lab Control] 1.0.36：條件觸發、QC 多組合匯出、電源記住與升回、手機控制、Solara 外觀、說明；Windows 實機修正（量程、預覽重開）— @even99322
+- [LabLogViewer] 1.1.0：新分析與 EP 報告、動畫、Solara 外觀、教學；Windows 工作列圖示修正 — @even99322
+- [Hub] 原始碼含 Lab Control 1.0.36 帶來的 data_routes 載入修正、llvcore 同步到 LabLogViewer 1.1.0（尚未發佈新版 Hub）— @even99322
 - [Hub] 1.0.51：GitHub 自動模式不自動套用 Hub 更新（repo 有協作者時的保護）— @even99322
 - [Hub] 1.0.50：「發佈程式」頁，可以指定帳號發佈程式、登記新程式，附公開更新規範 — @even99322
 - [流量監看] 1.0.12：修正其他網卡優先時整台電腦的流量沒有計算 — @even99322

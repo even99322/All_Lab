@@ -1,6 +1,8 @@
 """v1.0.7: File ▸ Convert — Lab Control .nc ⇄ Labber .hdf5 for one or many files (app/core/labber_convert.py)."""
 from __future__ import annotations
 
+from app.core.prefs import prefs
+
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QThread, Signal
@@ -26,21 +28,49 @@ def _tr(text: str) -> str:
 
 
 def _settings() -> QSettings:
-    return QSettings("CCU QEL", "LabLogViewer")
+    return prefs()
+
+
+PICK_FOLDER_KEY = "convert/pick_folder"
 
 
 def pick_files(parent, to: str, folder: str = "") -> list[str]:
-    files, _ = QFileDialog.getOpenFileNames(parent, "Choose Files to Convert", folder, PICK[to])
+    """Choose files to convert. The dialog opens in ``folder`` (the Browser's current folder) or else where
+    files were last chosen (remembered until files are chosen somewhere else, v1.0.11)."""
+    start = folder or str(_settings().value(PICK_FOLDER_KEY, "") or "")
+    if start and not Path(start).is_dir():
+        start = ""
+    files, _ = QFileDialog.getOpenFileNames(parent, "Choose Files to Convert", start, PICK[to])
+    if files:
+        _settings().setValue(PICK_FOLDER_KEY, str(Path(files[0]).parent))
     return files
+
+
+def _resolved(path) -> str:
+    try:
+        return str(Path(path).resolve())
+    except OSError:
+        return str(path)
+
+
+def _browser_marks(source) -> dict:
+    """{resolved path: tags / star} from the Browser (``source`` is its callable), {} without one."""
+    if source is None:
+        return {}
+    try:
+        return dict(source() or {})
+    except Exception:  # noqa: BLE001 - converting must not fail on this
+        return {}
 
 
 class _Worker(QThread):
     step = Signal(int, int, str)
     one = Signal(object)
 
-    def __init__(self, files, to, folder, engine, python):
+    def __init__(self, files, to, folder, engine, python, marks=None):
         super().__init__()
         self.files, self.to, self.folder, self.engine, self.python = files, to, folder, engine, python
+        self.marks = marks or {}
         self.stop = False
 
     def run(self) -> None:
@@ -48,7 +78,8 @@ class _Worker(QThread):
             if self.stop:
                 break
             self.step.emit(k, len(self.files), str(path))
-            self.one.emit(lc.convert_file(path, self.to, self.folder, self.engine, self.python))
+            self.one.emit(lc.convert_file(path, self.to, self.folder, self.engine, self.python,
+                                          self.marks.get(_resolved(path))))
         self.step.emit(len(self.files), len(self.files), "")
 
 
@@ -56,9 +87,11 @@ class ConvertDialog(QDialog):
     """Convert files; ``to`` is "hdf5" (to Labber) or "nc" (to Lab Control). Outputs never overwrite."""
 
     converted = Signal(list)                  # output paths, when a batch finishes
+    marks_source = None                       # v1.0.11: callable -> {resolved path: Browser tags / star}
 
-    def __init__(self, parent=None, to: str = "hdf5", files=()):
+    def __init__(self, parent=None, to: str = "hdf5", files=(), start_folder: str = ""):
         super().__init__(parent)
+        self.start_folder = start_folder or (str(Path(files[0]).parent) if files else "")
         self.to = to
         self.worker: _Worker | None = None
         self.outputs: list[str] = []
@@ -132,6 +165,11 @@ class ConvertDialog(QDialog):
         self.labber_box.setVisible(to == "hdf5")
         lay.addWidget(self.labber_box)
 
+        self.busy_note = QLabel("⚠ " + 'While converting, do not open the files being converted or the new files (e.g. the new .hdf5 in Labber): a file opened half-written can be read wrong, and a file held open can make its conversion fail.')        # v1.0.11: the protection against files in use
+        self.busy_note.setObjectName("conversionBusyNote")
+        self.busy_note.setWordWrap(True)
+        self.busy_note.setStyleSheet("color: palette(placeholder-text);")
+        lay.addWidget(self.busy_note)
         self.progress = QProgressBar()
         self.progress.setValue(0)
         lay.addWidget(self.progress)
@@ -165,8 +203,7 @@ class ConvertDialog(QDialog):
         self.convert_button.setEnabled(self.file_list.count() > 0 and self.worker is None)
 
     def _add_files(self) -> None:
-        start = str(Path(self.files()[-1]).parent) if self.files() else ""
-        self.add_files(pick_files(self, self.to, start))
+        self.add_files(pick_files(self, self.to, self.start_folder))
 
     def _remove_selected(self) -> None:
         for item in self.file_list.selectedItems():
@@ -208,8 +245,9 @@ class ConvertDialog(QDialog):
         self.progress.setValue(0)
         self.convert_button.setEnabled(False)
         self.close_button.setText(_tr("Cancel"))
+        marks = _browser_marks(self.marks_source)        # v1.0.11: the Browser's tags / star go along
         self.worker = _Worker(files, self.to, folder, engine if self.to == "hdf5" else "builtin",
-                              self.python_edit.text().strip())
+                              self.python_edit.text().strip(), marks)
         self.worker.step.connect(self._on_step)
         self.worker.one.connect(self._on_result)
         self.worker.finished.connect(self._on_finished)
@@ -270,14 +308,16 @@ class ConvertDialog(QDialog):
         super().closeEvent(event)
 
 
-def open_convert(parent, to: str, files=()) -> ConvertDialog | None:
-    """Open the dialog (asking for files first when none were given). Keeps a reference on ``parent``."""
+def open_convert(parent, to: str, files=(), marks_source=None, start_folder: str = "") -> ConvertDialog | None:
+    """Open the dialog (asking for files first when none were given). Keeps a reference on ``parent``.
+    ``start_folder``: where choosing files starts (the Browser's current folder)."""
     files = [str(f) for f in files if lc.kind_of(f) == ("nc" if to == "hdf5" else "hdf5")]
     if not files:
-        files = pick_files(parent, to)
+        files = pick_files(parent, to, start_folder)
         if not files:
             return None
-    dialog = ConvertDialog(parent, to, files)
+    dialog = ConvertDialog(parent, to, files, start_folder)
+    dialog.marks_source = marks_source
     dialogs = getattr(parent, "_convert_dialogs", None)
     if dialogs is None:
         dialogs = []

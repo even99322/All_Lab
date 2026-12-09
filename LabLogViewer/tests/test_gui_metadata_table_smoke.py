@@ -53,7 +53,9 @@ def test_metadata_and_table_widgets_construct_without_file(qapp):
     win._show_data_table_dialog()
     assert win.metadata_dialog.isVisible()
     assert win.data_table_dialog.isVisible()
-    assert win.controls_scroll_area.widget().isAncestorOf(win.marks_widget)
+    # Marks live in their own window unless docked back into the sidebar.
+    marks_home = win.controls_scroll_area.widget() if not win.marks_dock_section.isHidden() else win.marks_window
+    assert marks_home.isAncestorOf(win.marks_widget)
     assert win.formula_controls.isAncestorOf(win.x_formula_edit)
     win.close()
 
@@ -132,8 +134,8 @@ def test_data_table_updates_when_1d_channel_changes(qapp):
     win._show_data_table_dialog()
     first_val = win.data_table.item(0, 2).text()
 
-    if win.entry_spin.maximum() > 0:
-        win.entry_spin.setValue(500)
+    if win.entry_spin.maximum() > 1:                 # counted from 1 (2026-12-05)
+        win.entry_spin.setValue(501)
         second_val = win.data_table.item(0, 2).text()
         assert first_val != second_val
 

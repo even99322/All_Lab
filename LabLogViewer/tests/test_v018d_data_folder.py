@@ -180,9 +180,9 @@ def test_settings_has_a_separate_3d_section(home):
     dialog = SettingsDialog()
     try:
         dialog.show_page("three_d")
-        page = dialog.pages.currentWidget()
-        assert dialog.three_d_profile_combo.parent() is page
-        assert dialog.three_d_export_combo.parent() is page
+        page = dialog.pages.currentWidget()                     # v2.2: each page scrolls by itself
+        assert page.isAncestorOf(dialog.three_d_profile_combo)
+        assert page.isAncestorOf(dialog.three_d_export_combo)
         assert [dialog.three_d_export_combo.itemData(i) for i in range(2)] == ["publication", "screen"]
     finally:
         dialog.close()
@@ -205,7 +205,7 @@ def test_every_window_has_the_shared_settings_menu(home):
     try:
         for window in (viewer, fitting):
             bar = window.menuBar().actions()
-            assert bar.index(window.network_menu.menuAction()) + 1 == bar.index(window.settings_menu.menuAction())
+            assert bar.index(window.settings_menu.menuAction()) == 0          # v2.2: before File
             assert [a.text() for a in window.settings_menu.actions()] == ["Settings..."]
             window.settings_menu.aboutToShow.emit()                 # clicking the menu title
             app.processEvents()

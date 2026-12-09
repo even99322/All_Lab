@@ -237,18 +237,20 @@ def test_real_labber_grid_keeps_2d_heatmap_and_surface_grid_aligned(qapp, tmp_pa
     window.close()
 
 
-def test_browser_settings_menu_is_explicit_top_level_and_after_processing(qapp):
+def test_browser_settings_menu_is_explicit_top_level_and_before_file(qapp):
     from PySide6.QtGui import QGuiApplication
     from app.gui.browser_window import BrowserWindow
 
     window = BrowserWindow()
     actions = window.menuBar().actions()
-    assert actions == [
-        window.file_menu.menuAction(), window.tags_menu.menuAction(),
+    assert actions == [                                    # v2.2: Settings first, before File (and ⌘,)
+        window.settings_menu.menuAction(), window.file_menu.menuAction(), window.tags_menu.menuAction(),
         window.processing_menu.menuAction(), window.interfaces_menu.menuAction(),
-        window.network_menu.menuAction(), window.settings_menu.menuAction(), window.help_menu.menuAction(),
+        window.network_menu.menuAction(), window.help_menu.menuAction(),
     ]
-    assert actions[4].menuRole().name == "NoRole" and actions[5].menuRole().name == "NoRole"
+    assert actions[0].menuRole().name == "NoRole" and actions[5].menuRole().name == "NoRole"
+    assert window.settings_shortcut.key().matches(__import__("PySide6.QtGui", fromlist=["QKeySequence"])
+                                                  .QKeySequence.StandardKey.Preferences) is not None
     assert window.settings_action.menuRole().name == "NoRole"
     if QGuiApplication.platformName() != "offscreen":
         assert window.menuBar().isNativeMenuBar()
@@ -262,20 +264,20 @@ def test_settings_has_general_and_debug_sections_and_bilingual_surface_controls(
 
     localizer = LocalizationManager(SettingsStore(tmp_path / "settings.json"))
     dialog = SettingsDialog(localizer)
-    assert dialog.sections.count() == 8
-    assert [dialog.sections.item(index).text() for index in range(8)] == [
-        "General", "Appearance", "Personal", "Pet", "3D", "Shortcuts", "Debug", "About",
+    nav = [dialog.sections.item(index).text() for index in range(dialog.sections.count())]
+    assert nav == [                                         # v2.2: categories, then their pages
+        "About & Diagnostics", "Diagnostics & About",       # 1.1.0: at the top (user, 2026-12-09)
+        "Workspace", "Appearance & Language", "Files & Storage", "Personalization", "Keyboard Shortcuts",
+        "Plots & Analysis", "3D & Plots", "System & Advanced", "System performance",
+        "Desktop Pet", "Desktop Pet",
     ]
-    dialog.sections.setCurrentRow(6)
-    assert dialog.pages.currentIndex() == 6
+    dialog.show_page("debug")                               # older page names still open their page
+    assert dialog.pages.currentIndex() == dialog.PAGES.index("about")
     localizer.set_language("zh_TW")
-    assert dialog.sections.item(0).text() == "一般"
-    assert dialog.sections.item(1).text() == "外觀"
-    assert dialog.sections.item(2).text() == "個人化"
-    assert dialog.sections.item(3).text() == "寵物"
-    assert dialog.sections.item(4).text() == "3D"
-    assert dialog.sections.item(5).text() == "快捷鍵"
-    assert dialog.sections.item(6).text() == "偵錯"
+    nav = [dialog.sections.item(index).text() for index in range(dialog.sections.count())]
+    assert nav[:2] == ["關於與診斷", "診斷與關於"]
+    assert nav[2:7] == ["工作環境", "外觀與語言", "檔案與儲存", "個人化", "快捷鍵"]
+    assert nav[10] == "效能" and nav[12] == "桌寵"
     assert localizer.text("viewer.reset_view") == "重設視角"
     assert localizer.text("viewer.view_all") == "檢視全部"
     assert localizer.text("viewer.surface_3d") == "3D 曲面"          # v0.19D: translated

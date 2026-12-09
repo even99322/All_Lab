@@ -216,13 +216,17 @@ def test_light_dark_theme_switch(win, tmp_path, monkeypatch):
         assert img.pixelColor(5, 5).lightness() < 80          # 流程圖背景變暗
         mon = win.monitor.plot.backgroundBrush().color()
         assert mon.lightness() < 60
-        assert "🌙" not in win.act_theme.text() and srv.act_theme.text() == "☀"
+        # 1.0.36：按鈕顯示「目前」的模式（深色 = 🌙），按一下輪到下一種
+        assert win.act_theme.text() == "🌙" and srv.act_theme.text() == "🌙"
         text = cfg.read_text(encoding="utf-8")
         assert "# 我的註解" in text and "theme: dark" in text and "user: ME" in text   # 保留使用者內容
         assert settings().get("app.theme") == "dark"
 
+        theme.toggle()                         # 1.0.36：深色 → 跟隨系統 → 淺色
+        assert theme.mode() == "system" and win.act_theme.text() == "🖥"
         theme.toggle()
         app.processEvents()
+        assert theme.mode() == "light" and win.act_theme.text() == "☀"
         assert not theme.is_dark() and seen[-1] is False
         assert app.palette().color(QtGui.QPalette.ColorRole.Base).lightness() > 200
         assert win.flow.view.grab().toImage().pixelColor(5, 5).lightness() > 200

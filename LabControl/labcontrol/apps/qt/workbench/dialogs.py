@@ -453,6 +453,22 @@ class StepDialog(QtWidgets.QDialog):
 
 
 # ---------------------------------------------------------------------------
+def _discard_layout_item(item) -> None:
+    """表單列拿出來的元件 / 子版面：藏起來、稍後刪掉（不能立刻刪：可能正在發訊號）。"""
+    if item is None:
+        return
+    w = item.widget()
+    if w is not None:
+        w.hide()
+        w.deleteLater()
+        return
+    lay = item.layout()
+    if lay is not None:
+        while lay.count():
+            _discard_layout_item(lay.takeAt(0))
+        lay.deleteLater()
+
+
 class MeasureDialog(QtWidgets.QDialog):
     """量測節點（Labber 的 Log channels + 儀器設定）。
 
@@ -605,8 +621,12 @@ class MeasureDialog(QtWidgets.QDialog):
         self.trace_note.setVisible(is_vna)
         self.trace_note.setText(f"{n} port VNA：可量 S11…S{n}{n}（Sij：i = 接收 port，j = 激發 port）" if n else
                                 "還不知道 VNA 的 port 數（連線一次就會記住）；其他 S 參數可以在上面輸入加入")
+        # 1.0.36：不用 removeRow（會立刻刪掉元件）。換「頻率設定」時這裡是在下拉選單自己的訊號裡執行，
+        # 立刻刪掉正在發訊號的下拉選單 = 用到已釋放的記憶體 → 閃退。改成先拿出來、藏起來，等這個事件結束再刪。
         while self.sform.rowCount():
-            self.sform.removeRow(0)
+            row = self.sform.takeRow(0)
+            for item in (row.labelItem, row.fieldItem):
+                _discard_layout_item(item)
         self._fields = {}
         self.freq_mode = None
         fields = list(m.fields if m else [])

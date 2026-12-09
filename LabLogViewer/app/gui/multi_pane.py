@@ -62,7 +62,7 @@ class PaneFrame(QFrame):
     """One lightweight plot surface with stable session identity."""
 
     activated = Signal(int)
-    x_range_changed = Signal(int, float, float)
+    view_range_changed = Signal(int, object, object)
     hover_moved = Signal(int, float, float, float)
 
     def __init__(self, pane_id: int, parent=None):
@@ -82,7 +82,7 @@ class PaneFrame(QFrame):
         self.header.clicked.connect(lambda: self.activated.emit(self.pane_id))
         layout.addWidget(self.header)
         self.stack = QStackedWidget()
-        self.plot_1d = Plot1DWidget()
+        self.plot_1d = Plot1DWidget(auto_fit_traces=True)
         self.plot_2d = Plot2DWidget()
         self.stack.addWidget(self.plot_1d)
         self.stack.addWidget(self.plot_2d)
@@ -100,18 +100,18 @@ class PaneFrame(QFrame):
         self.plot_2d.hover_moved.connect(
             lambda x, y, z: self.hover_moved.emit(self.pane_id, x, y, z)
         )
-        self.plot_1d.plot_widget.getViewBox().sigXRangeChanged.connect(
-            lambda _view, values: self.x_range_changed.emit(
-                self.pane_id, float(values[0]), float(values[1])
-            )
+        self.plot_1d.plot_widget.getViewBox().sigRangeChanged.connect(
+            lambda _view, ranges, changed: self._forward_view_range(0, ranges, changed)
         )
-        self.plot_2d.view_box.sigXRangeChanged.connect(
-            lambda _view, values: self.x_range_changed.emit(
-                self.pane_id, float(values[0]), float(values[1])
-            )
+        self.plot_2d.view_box.sigRangeChanged.connect(
+            lambda _view, ranges, changed: self._forward_view_range(1, ranges, changed)
         )
         self._active = False
         self.set_active(False)
+
+    def _forward_view_range(self, mode, ranges, changed) -> None:
+        if self.stack.currentIndex() == mode:
+            self.view_range_changed.emit(self.pane_id, ranges, changed)
 
     def apply_scientific_plot_appearance(self, colors=None) -> None:
         if colors is not None:

@@ -148,6 +148,12 @@ class FakeZNA(FakeSCPI):
         a(r"CALC1:DATA:STIM(?:ulus)?\?", lambda: self._ascii(",".join(f"{f:.10E}" for f in self.freqs())))
         a(r"CALC:DATA:TRAC(?:e)?\? '(\w+)', ?SDAT\w*", self._trace)
         a(r":?ABOR\w*", lambda: None)
+        # 1.0.36：偏移量記錄（只讀）：port offset 延遲、各 trace 的響應偏移，跟模擬 VNA 一樣都是 0
+        a(r":?SENS(?:e)?1:CORR(?:ection)?:EDEL(?:ay)?\d+(?::TIME)?\?", lambda: "0")
+        a(r":?DISP(?:lay)?:CAT(?:alog)?\?", lambda: "'1,Window 1'")
+        a(r":?DISP(?:lay)?:WIND(?:ow)?1:TRAC(?:e)?:CAT(?:alog)?\?",
+          lambda: "'" + ",".join(f"{i + 1},{t}" for i, (t, _p) in enumerate(self.catalog)) + "'")
+        a(r":?DISP(?:lay)?:WIND(?:ow)?1:TRAC(?:e)?\d+:Y(?::SCAL\w*)?:OFFS(?:et)?\?", lambda: "0,0,0,0")
 
     def _ascii(self, text: str) -> str:
         """FORM 不是 ASCII 時，實機回傳二進位區塊；pyvisa 以 ASCII 解碼會失敗（0.0.5 實機報告）。"""
