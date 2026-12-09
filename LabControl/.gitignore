@@ -21,3 +21,4 @@ labhub/version_history.json
 
 # 1.0.36：給 Windows 測試的包（tools 產生，不上傳 GitHub）
 /update/
+/qel-module.json
