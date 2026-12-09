@@ -21,7 +21,7 @@ from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QRunnable, QSize
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QVector3D
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from app.gui.plot_2d_widget import get_colormap, robust_color_limits
+from app.gui.plot_2d_widget import get_colormap, is_db_magnitude, robust_color_limits
 from app.localization import LocalizationManager, get_localization_manager
 from app.palette import PLOT_WHITE, SURFACE_3D
 from app.visualization3d.data import SurfaceGrid
@@ -31,7 +31,7 @@ from app.visualization3d.display_grid import (
     DisplayGrid, build_display_grid, select_waterfall_traces, set_axis_limit,
 )
 from app.visualization3d.policy import RenderingDecision, RenderingPolicy
-from app.visualization3d.renderer import InteractiveColorbar, _ColorRamp, _axis_title, _transform_label
+from app.visualization3d.renderer import InteractiveColorbar, _ColorRamp, _axis_title, _transform_label, value_title
 from app.visualization3d.state import CameraState3D
 
 
@@ -303,6 +303,20 @@ class GraphsSurfaceRenderer(QWidget):
             def stringForValue(self, value, _format):  # noqa: N802 - Qt API spelling
                 return f"{self.to_physical(float(value)):.6g}"
 
+            def recalculate(self):  # noqa: D401 - Qt API
+                """Ticks on round numbers (1 / 5 x 10^n), not equal parts of the data range (v1.0.11)."""
+                from app.visualization3d.nice_ticks import axis_ticks
+
+                axis = self.axis()
+                positions, texts = axis_ticks(self.to_physical, float(axis.min()), float(axis.max())) \
+                    if axis is not None else ([], [])
+                if len(positions) < 2:
+                    return super().recalculate()
+                self.setGridPoitions(positions)
+                self.setlabelPositions(positions)
+                self.setLabelStrings(texts)
+                self.setSubGridPositions([])
+
         self._Formatter = PhysicalFormatter
         # Qt owns the graph item (parent = this renderer) and deletes it before
         # the QQuickWidget created after it. A Python-owned item was destroyed
@@ -351,6 +365,10 @@ class GraphsSurfaceRenderer(QWidget):
         self.projection_series.setShading(QSurface3DSeries.Shading.Flat)
         self.reference_series = surface_series()
         self.reference_series.setShading(QSurface3DSeries.Shading.Flat)
+        self.cut_x_series = surface_series()                  # v1.0.11: walls under the X / Y cut curves
+        self.cut_x_series.setShading(QSurface3DSeries.Shading.Flat)
+        self.cut_y_series = surface_series()
+        self.cut_y_series.setShading(QSurface3DSeries.Shading.Flat)
         self._ribbons: list = []
         self._make_series = surface_series
 
@@ -359,6 +377,8 @@ class GraphsSurfaceRenderer(QWidget):
         self.color_high = QLabel("—"); self.color_high.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.color_low = QLabel("—"); self.color_low.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.color_ramp = _ColorRamp()
+        self.color_high.hide()                            # v1.0.11: the bar shows round ticks instead
+        self.color_low.hide()
         self.horizontal_colorbar = InteractiveColorbar()
         self.horizontal_colorbar.hide()
         self.horizontal_colorbar.levels_changed.connect(self.color_range_changed)
@@ -401,6 +421,15 @@ class GraphsSurfaceRenderer(QWidget):
         self._projection_opacity = 1.0
         self._reference_mode = "off"
         self._reference_value = 0.0
+        self._contour_count = 0                               # v1.0.11 overlays (app/visualization3d/overlays.py)
+        self._cut_x = None                                    # data X of the X cut (a wall along Y), or None
+        self._cut_y = None                                    # data Y of the Y cut (a wall along X), or None
+        self._ridge_mode = "off"                              # "min" / "max": each trace's dip / peak
+        self._ridge: list = []
+        self._turntable = QTimer(self)
+        self._turntable.setInterval(33)
+        self._turntable.timeout.connect(self._turntable_step)
+        self._turntable_step_degrees = 0.66
         self._waterfall = None
         self._rendering_decision: RenderingDecision | None = None
         self._requested_policy = RenderingPolicy.AUTO
@@ -507,8 +536,10 @@ class GraphsSurfaceRenderer(QWidget):
         self._pending = None
         self._idle_timer.stop()
         self._interaction_active = False
-        for series in (self.series, self.secondary_series, self.projection_series, self.reference_series):
+        for series in (self.series, self.secondary_series, self.projection_series, self.reference_series,
+                       self.cut_x_series, self.cut_y_series):
             series.setVisible(False)
+        self._ridge = []
         self._clear_ribbons()
         self._source_height = self._source_color = self._source_height_grid = None
         self._display = self._grid = self._height_map = None
@@ -740,6 +771,121 @@ class GraphsSurfaceRenderer(QWidget):
             self._reference_value = float(value)
         self._update_reference_plane()
 
+    # ------------------------------------------------------------ v1.0.11 overlays
+    def set_contours(self, count: int) -> None:
+        """Contour lines on the surface and the bottom projection (0 = off)."""
+        from app.visualization3d.overlays import CONTOUR_MAX
+
+        count = max(0, min(int(count), CONTOUR_MAX))
+        if count == self._contour_count:
+            return
+        self._contour_count = count
+        self._refresh_overlays()
+
+    def set_cuts(self, x=None, y=None) -> None:
+        """X cut at data X = ``x`` and / or Y cut at data Y = ``y`` (None = off): a line on the surface and a
+        wall under the cut curve."""
+        self._cut_x = None if x is None else float(x)
+        self._cut_y = None if y is None else float(y)
+        self._refresh_overlays()
+
+    def set_ridge(self, mode: str) -> None:
+        """Trace each trace's minimum ("min") or maximum ("max") along X on the surface; "off" hides it."""
+        mode = str(mode)
+        self._ridge_mode = mode if mode in ("min", "max") else "off"
+        self._update_ridge()
+        self._refresh_overlays()
+
+    def ridge(self) -> list:
+        return list(self._ridge)
+
+    def _update_ridge(self) -> None:
+        from app.visualization3d.overlays import ridge_points
+
+        grid = self._source_height
+        if grid is None or self._ridge_mode == "off":
+            self._ridge = []
+            return
+        self._ridge = ridge_points(grid.z_values, grid.x_values, grid.y_values, self._ridge_mode)
+
+    def _refresh_overlays(self) -> None:
+        if self._grid is None or self._display is None:
+            return
+        self._apply_colors()
+        self._apply_overlays()
+
+    def _surface_texture(self, values, opacity: float) -> QImage:
+        """Colours, plus contours / cut lines / the traced dip when they are on (upsampled so lines stay thin)."""
+        from app.visualization3d.overlays import apply_contours, contour_levels, draw_marks, upsample
+
+        limits = self._color_range
+        marks = self._cut_x is not None or self._cut_y is not None or bool(self._ridge)
+        if not (self._contour_count or marks):
+            return _rgba_image(colormap_rgba(values, self._colormap_name, limits, opacity))
+        fine = upsample(values)
+        rgba = colormap_rgba(fine, self._colormap_name, limits, opacity)
+        if self._contour_count:
+            dark = QColor(getattr(getattr(self, "_plot_colors", None), "background",
+                                  PLOT_WHITE.background)).lightness() < 128
+            rgba = apply_contours(rgba, fine, contour_levels(limits, self._contour_count), dark)
+        display = self._display
+        return draw_marks(_rgba_image(rgba), display.x_centers, display.y_centers,
+                          cut_x=self._cut_x, cut_y=self._cut_y, ridge=self._ridge)
+
+    def _apply_cut_walls(self) -> None:
+        from app.visualization3d.overlays import CUT_RGB, _fraction, curtain
+
+        display = self._display
+        if display is None or self._height_map is None or self._waterfall is not None:
+            self.cut_x_series.setVisible(False)
+            self.cut_y_series.setVisible(False)
+            return
+        floor = float(self._height_map.scene_range[0])
+        heights = self._height_map.to_scene(np.asarray(display.heights, dtype=np.float64)).astype(np.float32)
+        heights[~np.isfinite(heights)] = np.float32(floor)
+        rows, columns = heights.shape
+        eps = 0.0015
+        tint = np.zeros((2, 2, 4), np.uint8)
+        tint[..., :3] = CUT_RGB
+        tint[..., 3] = 28                                        # light: the cut line on the surface leads
+        if self._cut_x is not None and rows > 1:
+            frac = _fraction(self._cut_x, display.x_centers)
+            column = int(np.argmin(np.abs(np.asarray(display.x_centers, dtype=np.float64) - self._cut_x)))
+            wall = curtain(heights[:, column], floor)                       # (rows, 2)
+            x0 = min(max(frac - eps, 0.0), 1.0 - 2 * eps)
+            reset_surface(self.cut_x_series, x0, 2 * eps, 0.0, 1.0 / max(1, rows - 1), wall)
+            self.cut_x_series.setTexture(_rgba_image(tint))
+            self.cut_x_series.setVisible(True)
+        else:
+            self.cut_x_series.setVisible(False)
+        if self._cut_y is not None and columns > 1:
+            frac = _fraction(self._cut_y, display.y_centers)
+            row = int(np.argmin(np.abs(np.asarray(display.y_centers, dtype=np.float64) - self._cut_y)))
+            wall = curtain(heights[row, :], floor).T                         # (2, columns)
+            z0 = min(max(frac - eps, 0.0), 1.0 - 2 * eps)
+            reset_surface(self.cut_y_series, 0.0, 1.0 / max(1, columns - 1), z0, 2 * eps, wall)
+            self.cut_y_series.setTexture(_rgba_image(tint))
+            self.cut_y_series.setVisible(True)
+        else:
+            self.cut_y_series.setVisible(False)
+        self._update_transparency_technique()
+
+    def set_turntable(self, enabled: bool, degrees_per_second: float = 20.0) -> None:
+        """Rotate the camera around the scene continuously (for presenting)."""
+        self._turntable_step_degrees = float(degrees_per_second) * self._turntable.interval() / 1000.0
+        if enabled:
+            self._turntable.start()
+        else:
+            self._turntable.stop()
+
+    def turntable_active(self) -> bool:
+        return self._turntable.isActive()
+
+    def _turntable_step(self) -> None:
+        if self._interaction_active:
+            return                                         # the user is dragging: let them steer
+        self.graph.setCameraXRotation((self.graph.cameraXRotation() + self._turntable_step_degrees) % 360.0)
+
     def set_secondary_grid(self, grid, *, opacity: float = 0.55) -> None:
         if self._source_height is None:
             raise ValueError("A primary Surface is required before a second Surface.")
@@ -801,6 +947,7 @@ class GraphsSurfaceRenderer(QWidget):
         if display is None:
             return
         self._display = display
+        self._update_ridge()
         self._height_map = _HeightMap(*self._limits_for_height(), self._z_scale)
         self._grid = self._surface_grid_from(display)
         if self._waterfall is None:
@@ -852,8 +999,8 @@ class GraphsSurfaceRenderer(QWidget):
             (x_axis, x_formatter, x_text.label, linear(display.x_centers, x_text.scale), (0.0, 1.0)),
             (z_axis, z_formatter, y_text.label, linear(display.y_centers, y_text.scale), (0.0, 1.0)),
             (y_axis, y_formatter,
-             _axis_title(f"{grid.z_name} — {_transform_label(str(getattr(grid, 'transform', 'raw')))}",
-                         grid.z_unit, "Z"), height_map.physical, height_map.scene_range),
+             _axis_title(f"{grid.z_name} — {value_title(grid)[0]}", value_title(grid)[1], "Z"),
+             height_map.physical, height_map.scene_range),
         ):
             axis.setTitle(title)
             # Update the persistent formatter in place; markDirty makes Qt
@@ -866,7 +1013,8 @@ class GraphsSurfaceRenderer(QWidget):
         if self._color_range is not None:
             low, high = (float(value) for value in self._color_range)
         else:
-            low, high = robust_color_limits(np.asarray(self._source_color.z_values, dtype=np.float64))
+            low, high = robust_color_limits(np.asarray(self._source_color.z_values, dtype=np.float64),
+                                            keep_low=is_db_magnitude(self._source_color))
         if not np.isfinite([low, high]).all() or low >= high:
             raise ValueError("Color Range must contain finite Minimum < Maximum values.")
         return low, high
@@ -875,16 +1023,17 @@ class GraphsSurfaceRenderer(QWidget):
         low, high = self._color_limits()
         self._color_range = (low, high)
         if self._waterfall is None:
-            rgba = colormap_rgba(self._display.colors, self._colormap_name, (low, high), self._opacity)
-            self.series.setTexture(_rgba_image(rgba))
+            self.series.setTexture(self._surface_texture(self._display.colors, self._opacity))
         ramp = np.asarray(get_colormap(self._colormap_name).map(np.linspace(0, 1, 256), mode="byte"))
         self.color_ramp.set_colors(ramp)
         grid = self._grid
-        title = (f"{grid.color_name} — {_transform_label(grid.color_transform)}"
-                 + (f" [{grid.color_unit}]" if grid.color_unit else ""))
+        color_label, color_unit = value_title(self._source_color) if self._source_color is not None else (
+            _transform_label(grid.color_transform), grid.color_unit)
+        title = f"{grid.color_name} — {color_label}" + (f" [{color_unit}]" if color_unit else "")
         self.color_title.setText(title)
         self.color_high.setText(f"{high:.5g}")
         self.color_low.setText(f"{low:.5g}")
+        self.color_ramp.set_range(low, high)              # round ticks on the bar; the exact ends stay hidden
         source = np.asarray(self._source_color.z_values, dtype=np.float64)
         finite = source[np.isfinite(source)]
         span = (float(finite.min()), float(finite.max())) if finite.size else (low, high)
@@ -944,6 +1093,8 @@ class GraphsSurfaceRenderer(QWidget):
         if self._grid is None or self._display is None or self._height_map is None:
             self.projection_series.setVisible(False)
             self.reference_series.setVisible(False)
+            self.cut_x_series.setVisible(False)
+            self.cut_y_series.setVisible(False)
             return
         if self._projection_enabled:
             display = self._display
@@ -952,12 +1103,12 @@ class GraphsSurfaceRenderer(QWidget):
             flat = np.full(display.shape, floor + lift, np.float32)
             rows, columns = display.shape
             reset_surface(self.projection_series, 0.0, 1.0 / max(1, columns - 1), 0.0, 1.0 / max(1, rows - 1), flat)
-            rgba = colormap_rgba(display.colors, self._colormap_name, self._color_range, self._projection_opacity)
-            self.projection_series.setTexture(_rgba_image(rgba))
+            self.projection_series.setTexture(self._surface_texture(display.colors, self._projection_opacity))
             self.projection_series.setVisible(True)
         else:
             self.projection_series.setVisible(False)
         self._update_reference_plane()
+        self._apply_cut_walls()
 
     def _update_reference_plane(self) -> None:
         mode = self._reference_mode
@@ -992,7 +1143,8 @@ class GraphsSurfaceRenderer(QWidget):
         # natively). Qt may log an "invalid blend modes" notice for helper series.
         technique = self._QtGraphs3D.TransparencyTechnique
         needs_blend = (self._opacity < 1.0 or self._secondary_source is not None
-                       or (self._reference_mode != "off" and self.reference_series.isVisible()))
+                       or (self._reference_mode != "off" and self.reference_series.isVisible())
+                       or self.cut_x_series.isVisible() or self.cut_y_series.isVisible())
         self.graph.setTransparencyTechnique(technique.Approximate if needs_blend else technique.Default)
 
     # ------------------------------------------------------------ interaction LOD

@@ -127,7 +127,9 @@ class TagQueryDialog(QDialog):
         has_recent = self.recent_list.count() > 0
         self.clear_recent_button.setEnabled(has_recent)
         if not has_recent:
-            empty = QListWidgetItem("No recent queries")
+            from app.localization.manager import translate_for_display
+
+            empty = QListWidgetItem(translate_for_display("No recent queries"))
             empty.setFlags(Qt.NoItemFlags)
             self.recent_list.addItem(empty)
 

@@ -78,6 +78,7 @@ class LocalLink(QObject):
         self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         self.server.newConnection.connect(self._accept)
         self._buffers: dict[int, bytes] = {}
+        self._sockets: dict[int, QLocalSocket] = {}
 
     def start(self) -> bool:
         name = server_name()
@@ -92,12 +93,44 @@ class LocalLink(QObject):
 
     def stop(self) -> None:
         self.server.close()
+        for sock in list(self._sockets.values()):
+            self._drop(sock)
 
+    # Each connection's signals go to this object's own methods (the socket comes from
+    # sender()). A lambda holding the socket and ``self`` could make the last reference to
+    # this object go away inside the socket's own deletion, which then deleted the socket
+    # a second time (a crash a while after another program had handed over a file).
     def _accept(self) -> None:
         while self.server.hasPendingConnections():
             sock = self.server.nextPendingConnection()
-            sock.readyRead.connect(lambda s=sock: self._read(s))
-            sock.disconnected.connect(sock.deleteLater)
+            if sock is None:
+                break
+            self._sockets[id(sock)] = sock
+            sock.readyRead.connect(self._ready)
+            sock.disconnected.connect(self._closed)
+
+    def _ready(self) -> None:
+        sock = self.sender()
+        if isinstance(sock, QLocalSocket) and id(sock) in self._sockets:
+            self._read(sock)
+
+    def _closed(self) -> None:
+        sock = self.sender()
+        if isinstance(sock, QLocalSocket):
+            self._drop(sock)
+
+    def _drop(self, sock: QLocalSocket) -> None:
+        """Forget one connection and let Qt delete it once (it is a child of the server)."""
+        if self._sockets.pop(id(sock), None) is None:
+            return
+        self._buffers.pop(id(sock), None)
+        try:
+            sock.readyRead.disconnect(self._ready)
+            sock.disconnected.disconnect(self._closed)
+        except (RuntimeError, TypeError):
+            pass
+        sock.abort()
+        sock.deleteLater()
 
     def _read(self, sock) -> None:
         buf = self._buffers.get(id(sock), b"") + bytes(sock.readAll())

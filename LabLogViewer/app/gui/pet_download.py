@@ -3,6 +3,8 @@ when a pet is chosen but its pictures are not on this computer). See app/pet/pac
 
 from __future__ import annotations
 
+from app.core.prefs import prefs
+
 import threading
 
 from PySide6.QtCore import QSettings
@@ -14,7 +16,7 @@ DECLINED_KEY = "pet/pictures_declined"
 
 
 def _settings() -> QSettings:
-    return QSettings("CCU QEL", "LabLogViewer")
+    return prefs()
 
 
 def _run(work):

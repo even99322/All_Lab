@@ -24,7 +24,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
-from app.gui.help_content import image_path, load_article
+from app.gui import help_bookmarks as bookmarks
+from app.gui.help_content import Section, image_path, load_article
 
 # -- springs ---------------------------------------------------------------------------------------
 class Spring:
@@ -126,11 +127,45 @@ CARD_STATES = [
     {"closed": (-40, -22, -5), "hover": (-40, -44, -9), "open": (-65, -170, -14), "d_open": 0.0, "d_hover": 0.0},
 ]
 FLAP_ANGLE = {"closed": -15.0, "hover": -45.0, "open": -55.0}
+MAX_SHEETS = 7          # v1.0.11 trial: one paper per guide in the folder (at most 7 drawn)
+FOLDER_ICONS = {        # v1.0.11 trial: line icon on each folder's flap
+    "start": "sparkles", "browser": "folder", "viewer": "chart", "three_d": "cube", "yig": "sphere",
+    "tools": "pen", "network": "network", "settings": "gear", "data": "shield", "trouble": "lifebuoy",
+    "new_20": "star",
+}
+
+
+def sheet_states(count: int) -> list[dict]:
+    """Positions for ``count`` papers: the original three for 3, spread on the same curve otherwise."""
+    count = max(1, min(MAX_SHEETS, count))
+
+    def at(t, key, j):
+        a, b, c = (CARD_STATES[i][key][j] for i in range(3))
+        # quadratic through t = 0, 0.5, 1 (exactly the original three sheets when count == 3)
+        return a * (1 - t) * (1 - 2 * t) + b * 4 * t * (1 - t) + c * t * (2 * t - 1)
+
+    states = []
+    for i in range(count):
+        t = 0.5 if count == 1 else i / (count - 1)
+        state = {key: tuple(at(t, key, j) for j in range(3)) for key in ("closed", "hover", "open")}
+        state["d_open"] = 0.10 * (1 - t)
+        state["d_hover"] = 0.12 * (1 - t)
+        states.append(state)
+    return states
+
+
+def card_count(group: dict, lang: str) -> int:
+    """How many cards the folder's stack really has (cover + steps + titled sections per guide)."""
+    total = 0
+    for entry in group["articles"]:
+        article = load_article(entry["id"], lang)
+        total += 1 + len(article.steps) + sum(1 for section in article.sections if section.title)
+    return total
 
 
 class FolderWidget(_Animated):
     opened = Signal(str)
-    HEADROOM = 110          # room above the folder for the cards it lifts out when opened
+    HEADROOM = 190          # room above the folder for the papers it lifts out (open state fits: no clipping)
 
     def __init__(self, group: dict, lang: str, dark: bool, scale: float = 0.56, parent=None):
         super().__init__(parent)
@@ -139,22 +174,60 @@ class FolderWidget(_Animated):
         self.setObjectName(f"helpFolder_{group['id']}")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
+        self.states = sheet_states(len(group["articles"]))
         self.cards = [(self.spring(s["closed"][0]), self.spring(s["closed"][1]), self.spring(s["closed"][2]))
-                      for s in CARD_STATES]
+                      for s in self.states]
+        self.pages = card_count(group, lang)
+        self.marks = self._mark_places()
+        bookmarks.hub().changed.connect(self._bookmarks_changed)
         self.flap = self.spring(FLAP_ANGLE["closed"], 120, 14)
         self.state = "closed"
         self._flap_path = _flap_path()
         self.setFixedSize(int(BASE_W * scale + 40), int((BASE_H + self.HEADROOM) * scale + 64))
 
+    def _mark_places(self) -> list[tuple[int, float]]:
+        """(paper, height 0..1 on it) for each bookmarked card: the guide's paper, where the card sits in it."""
+        if self.group.get("auto") == "new_in":         # "New" repeats other topics' guides (v1.1.0)
+            shown = {entry["id"] for entry in self.group["articles"]}
+            keys = {item["key"] for item in bookmarks.load() if item.get("article") in shown}
+        else:
+            keys = {item["key"] for item in bookmarks.in_group(self.group.get("id", ""))}
+        if not keys:
+            return []
+        places = []
+        articles = [entry["id"] for entry in self.group["articles"]]
+        papers = len(self.states)
+        for spec in build_cards(self.group, self.lang):
+            if bookmarks.card_key(spec) not in keys:
+                continue
+            same = [c for c in build_cards_for(spec.article_id, self.group, self.lang)]
+            position = next((i for i, c in enumerate(same) if bookmarks.card_key(c) == bookmarks.card_key(spec)), 0)
+            article = articles.index(spec.article_id)
+            paper = article if papers == len(articles) else round(article * (papers - 1) / max(1, len(articles) - 1))
+            places.append((paper, position / max(1, len(same) - 1) if len(same) > 1 else 0.0))
+        return places
+
+    def _bookmarks_changed(self) -> None:
+        try:
+            self.marks = self._mark_places()
+            self.update()
+        except RuntimeError:
+            pass
+
     def set_state(self, state: str) -> None:
+        """closed / hover / open; "pull" (v1.0.11): only the papers carrying a bookmark tab come out."""
         self.state = state
-        for (x, y, r), spec in zip(self.cards, CARD_STATES):
-            delay = spec["d_open"] if state == "open" else spec["d_hover"] if state == "hover" else 0.0
-            tx, ty, tr = spec[state]
+        tagged = {paper for paper, _height in self.marks}
+        for index, ((x, y, r), spec) in enumerate(zip(self.cards, self.states)):
+            pose = state
+            if state == "pull":
+                pose = "open" if index in tagged else "closed"
+            delay = spec["d_open"] if pose == "open" else spec["d_hover"] if pose == "hover" else 0.0
+            tx, ty, tr = spec[pose]
             x.set(tx, delay)
             y.set(ty, delay)
             r.set(tr, delay)
-        self.flap.set(FLAP_ANGLE[state])
+        self.flap.set(FLAP_ANGLE["open" if state == "pull" else state])
         self.animate()
 
     def enterEvent(self, _event):  # noqa: N802 - Qt API spelling
@@ -183,7 +256,9 @@ class FolderWidget(_Animated):
         # back plate with an inset glow
         back = QRectF(-BASE_W / 2, -BASE_H / 2, BASE_W, BASE_H)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(self.tint)
+        plate = QColor(self.tint)
+        plate.setAlphaF(0.55)                       # v1.0.11 trial: see-through
+        painter.setBrush(plate)
         painter.drawRoundedRect(back, 25, 25)
         for width, alpha in ((6, 40), (3, 70)):
             painter.setPen(QPen(QColor(255, 255, 255, alpha), width))
@@ -195,6 +270,9 @@ class FolderWidget(_Animated):
             painter.translate(x.value, y.value)
             painter.rotate(r.value)
             self._paint_card(painter, index)
+            for paper, height in self.marks:
+                if paper == index:
+                    self._paint_mark(painter, height)
             painter.restore()
         # the flap, tilted back around its bottom edge (rotateX with perspective 800)
         painter.save()
@@ -205,20 +283,25 @@ class FolderWidget(_Animated):
         transform.translate(-BASE_W / 2, -241)
         painter.setTransform(transform, combine=True)
         fill = QColor(self.tint).lighter(108)
-        fill.setAlphaF(0.93)
-        painter.setPen(QPen(QColor(self.tint).lighter(150), 1.2))
+        fill.setAlphaF(0.55)                        # v1.0.11 trial: see-through flap
+        painter.setPen(QPen(QColor(255, 255, 255, 170), 1.4))
         painter.setBrush(fill)
         painter.drawPath(self._flap_path)
         shade = QLinearGradient(0, 0, 0, 241)
-        shade.setColorAt(0.0, QColor(255, 255, 255, 60))
-        shade.setColorAt(1.0, QColor(0, 0, 0, 40))
+        shade.setColorAt(0.0, QColor(255, 255, 255, 70))
+        shade.setColorAt(1.0, QColor(0, 0, 0, 25))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(shade)
         painter.drawPath(self._flap_path)
+        icon = FOLDER_ICONS.get(self.group.get("id", ""))
+        if icon:
+            from app.gui.help_window import draw_glyph
+
+            draw_glyph(painter, icon, QRectF(321 / 2 - 44, 241 / 2 - 14, 88, 88), QColor(255, 255, 255, 235))
         painter.restore()
         painter.restore()
         # name and count
-        painter.setPen(QColor("#FFFFFF") if self.dark else QColor("#1C1C1E"))
+        painter.setPen(_colors(self.dark)["text"])
         font = QFont(painter.font())
         font.setPixelSize(15)
         font.setBold(True)
@@ -229,10 +312,18 @@ class FolderWidget(_Animated):
         font.setBold(False)
         font.setPixelSize(12)
         painter.setFont(font)
-        painter.setPen(QColor("#98989F") if self.dark else QColor("#6C6C70"))
+        painter.setPen(_colors(self.dark)["secondary"])
         count = len(self.group["articles"])
-        text = f"{count} 篇說明" if self.lang == "zh" else f"{count} guides"
+        text = f"{count} 篇・{self.pages} 頁" if self.lang == "zh" else f"{count} guides · {self.pages} pages"
         painter.drawText(QRectF(0, label_top + 22, self.width(), 18), Qt.AlignmentFlag.AlignHCenter, text)
+
+    def _paint_mark(self, painter: QPainter, height: float) -> None:
+        """A bookmark tab sticking out of the paper's right edge, as high as the card sits in the guide."""
+        y = -107 + 20 + height * 140
+        tab = QRectF(82 - 8, y, 30, 44)
+        painter.setPen(QPen(QColor(255, 255, 255, 230), 2))
+        painter.setBrush(QColor(self.tint).darker(130))
+        painter.drawRoundedRect(tab, 8, 8)
 
     def _paint_card(self, painter: QPainter, index: int) -> None:
         rect = QRectF(-82, -107, 164, 214)
@@ -250,13 +341,10 @@ class FolderWidget(_Animated):
 
 # -- cards -------------------------------------------------------------------------------------------
 def _colors(dark: bool):
-    return {
-        "page": QColor("#000000") if dark else QColor("#F2F2F7"),
-        "card": QColor("#1C1C1E") if dark else QColor("#FFFFFF"),
-        "text": QColor("#FFFFFF") if dark else QColor("#1C1C1E"),
-        "secondary": QColor("#98989F") if dark else QColor("#6C6C70"),
-        "line": QColor("#38383A") if dark else QColor("#D8D8DC"),
-    }
+    """Glass light / dark, or the colours of the Solara light (``app.gui.help_look``)."""
+    from app.gui import help_look
+
+    return help_look.colors(dark)
 
 
 def _label(text, size, color, weight=QFont.Weight.Normal, markdown=False):
@@ -280,6 +368,11 @@ class CardSpec:
         self.pixmap: QPixmap | None = None
         self.image_rect: QRectF | None = None       # where the screenshot sits inside the card
         self.height = 0.0
+
+
+def build_cards_for(article_id: str, group: dict, lang: str) -> list[CardSpec]:
+    entry = next(e for e in group["articles"] if e["id"] == article_id)
+    return build_cards({"articles": [entry]}, lang)
 
 
 def build_cards(group: dict, lang: str) -> list[CardSpec]:
@@ -384,6 +477,8 @@ class CardStack(_Animated):
     back_requested = Signal()
     image_clicked = Signal(object)
     current_changed = Signal(str)            # article id of the card at the top
+    open_original = Signal(str, str)         # collection: group id, bookmark key of the card clicked
+    TAB_W, TAB_H = 28, 58                    # the bookmark tab on a card's right edge
     GAP = 26
     TOP = 34
     BOTTOM = 24
@@ -410,13 +505,23 @@ class CardStack(_Animated):
         self._measure_timer = QTimer(self)
         self._measure_timer.setSingleShot(True)
         self._measure_timer.timeout.connect(self._measure_more)
+        self.collection = False                       # True: the bookmarks of every topic
+        self.tints: dict[str, str] = {}
+        self._tabs: list[tuple[QRectF, int]] = []
+        self._pulls: dict[int, Spring] = {}
+        self._hover_tab = -1
+        self.setMouseTracking(True)
+        bookmarks.hub().changed.connect(self.update)
 
     # -- content ----------------------------------------------------------------------------------
     def set_group(self, group: dict, lang: str, dark: bool, origin: QPointF | None = None,
                   article_id: str | None = None) -> None:
         self.group, self.lang, self.dark = group, lang, dark
+        self.collection = False
         self._measure_timer.stop()
         self.cards = build_cards(group, lang)
+        for card in self.cards:
+            card.data.setdefault("group", group["id"])
         self._measured = []
         self._width = 0
         self._anchor = self.article_index(article_id) if article_id else 0
@@ -437,8 +542,88 @@ class CardStack(_Animated):
         self.setFocus()
         self._report_current()
 
+    def set_collection(self, index: dict, lang: str, dark: bool, origins: dict | None = None) -> None:
+        """Every bookmarked card in one stack, topic by topic (order of the help), oldest mark first."""
+        self.lang, self.dark = lang, dark
+        self._measure_timer.stop()
+        marks = bookmarks.load()
+        cards: list[CardSpec] = []
+        for group in index["groups"]:
+            wanted = [item for item in marks if item.get("group") == group["id"]]
+            if not wanted:
+                continue
+            found = {bookmarks.card_key(spec): spec for spec in build_cards(group, lang)}
+            for item in sorted(wanted, key=lambda m: m.get("added", 0)):
+                spec = found.get(item["key"])
+                if spec is None:                       # the help changed: say so, keep the bookmark
+                    entry = next((e for e in group["articles"] if e["id"] == item.get("article")),
+                                 group["articles"][0])
+                    note = "這段內容已更新或移除。" if lang == "zh" else "This part of the help was updated or removed."
+                    spec = CardSpec("section", item.get("article", ""), section=Section(item.get("title", ""), note),
+                                    entry=entry, bookmark_key=item["key"])
+                spec.data["group"] = group["id"]
+                if origins and group["id"] in origins:        # pulled out of its own folder
+                    spec.data["origin"] = origins[group["id"]]
+                cards.append(spec)
+        if not cards:
+            text = ("還沒有典藏。按卡片右側的書籤標籤，就能把重要的說明收進這裡。" if lang == "zh"
+                    else "No bookmarks yet. Click the bookmark tab on a card's right edge to keep it here.")
+            first = index["groups"][0]
+            cards.append(CardSpec("section", first["articles"][0]["id"],
+                                  section=Section("珍藏" if lang == "zh" else "Bookmarks", text),
+                                  entry=first["articles"][0], empty=True))
+        self.group = {"id": "__bookmarks__", "articles": []}
+        self.collection = True
+        self.cards = cards
+        self._measured = []
+        self._width = 0
+        self._anchor = 0
+        self._layout()
+        self._anchor = None
+        self.scroll.jump(0.0)
+        self.origin = QPointF(self.width() - 40, 40)
+        self._springs = [self.scroll]
+        self.intro = []
+        for i, _card in enumerate(self.cards):
+            progress = self.spring(0.0, 140, 17)
+            progress.set(1.0, delay=min(i, 8) * 0.09)
+            self.intro.append(progress)
+        self._pulls = {}
+        self.animate()
+        self.setFocus()
+
+    def jump_to_key(self, key: str) -> None:
+        index = next((i for i, c in enumerate(self.cards) if bookmarks.card_key(c) == key), None)
+        if index is not None:
+            self.scroll.jump(min(self.max_scroll(), self.scroll_for(index)))
+            self.update()
+
+    def tint_of(self, card: CardSpec) -> QColor:
+        return QColor(self.tints.get(card.data.get("group", ""), "#0A84FF"))
+
+    def toggle_mark(self, index: int) -> bool:
+        card = self.cards[index]
+        if card.data.get("empty"):
+            return False
+        entry = card.data.get("entry") or {}
+        marked = bookmarks.toggle(card, entry.get("home") or card.data.get("group", ""))   # "New": its own topic
+        if marked:                                    # the tab slides onto the card's edge
+            pull = self.spring(0.0, 170, 18)
+            pull.set(1.0)
+            self._pulls[index] = pull
+            self.animate()
+        self.update()
+        return marked
+
+    def on_settled(self):
+        for index, pull in list(self._pulls.items()):
+            if pull.settled():
+                self._pulls.pop(index)
+                if pull in self._springs:
+                    self._springs.remove(pull)
+
     def _card_width(self) -> int:
-        return int(min(self.MAX_W, max(420, self.width() - 80)))
+        return int(min(self.MAX_W, max(420, self.width() - 120)))      # room for the bookmark tabs
 
     def _layout(self) -> None:
         width = self._card_width()
@@ -590,10 +775,19 @@ class CardStack(_Animated):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         point = event.position()
-        for card, rect, scale in reversed(self._placed):
+        for rect, index in reversed(self._tabs):
             if rect.contains(point):
+                self.toggle_mark(index)
+                return
+        for card, rect, scale in reversed(self._placed):
+            if rect.contains(point) and self.collection and not card.data.get("empty") and (
+                    card.image_rect is None or not card.image_rect.contains(
+                        QPointF((point.x() - rect.left()) / scale, (point.y() - rect.top()) / scale))):
+                self.open_original.emit(card.data.get("group", ""), bookmarks.card_key(card))
+                return
+            if rect.contains(point):
+                local = QPointF((point.x() - rect.left()) / scale, (point.y() - rect.top()) / scale)
                 if card.image_rect is not None:
-                    local = QPointF((point.x() - rect.left()) / scale, (point.y() - rect.top()) / scale)
                     if card.image_rect.contains(local):
                         path = image_path(card.data["step"].image, self.lang)
                         if path is not None:
@@ -603,10 +797,23 @@ class CardStack(_Animated):
     def mouseMoveEvent(self, event):  # noqa: N802 - Qt API spelling
         point = event.position()
         cursor = Qt.CursorShape.ArrowCursor
+        hover = next((index for rect, index in reversed(self._tabs) if rect.contains(point)), -1)
+        if hover != self._hover_tab:
+            self._hover_tab = hover
+            if hover >= 0:
+                marked = bookmarks.is_marked(self.cards[hover])
+                self.setToolTip(("取消典藏" if marked else "典藏這張卡片") if self.lang == "zh"
+                                else ("Remove bookmark" if marked else "Bookmark this card"))
+            else:
+                self.setToolTip("")
+            self.update()
+        if hover >= 0:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            return
         for card, rect, scale in reversed(self._placed):
             if rect.contains(point):
-                if card.image_rect is not None and card.image_rect.contains(
-                        QPointF((point.x() - rect.left()) / scale, (point.y() - rect.top()) / scale)):
+                local = QPointF((point.x() - rect.left()) / scale, (point.y() - rect.top()) / scale)
+                if any(r is not None and r.contains(local) for r in (card.image_rect,)):
                     cursor = Qt.CursorShape.PointingHandCursor
                 break
         self.setCursor(cursor)
@@ -661,9 +868,12 @@ class CardStack(_Animated):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        from app.gui import help_look
+
         colors = _colors(self.dark)
         painter.fillRect(self.rect(), colors["page"])
         self._placed = []
+        self._tabs = []
         for i, card, rect, scale, dim, clip in self.placements():
             if card.pixmap is None:
                 before = card.height
@@ -678,8 +888,9 @@ class CardStack(_Animated):
             if intro < 0.999:
                 # out of the folder: small and fanned at the folder, full size in its place
                 t = max(0.0, min(1.15, intro))
-                cx = self.origin.x() + (rect.center().x() - self.origin.x()) * t
-                cy = self.origin.y() + (rect.center().y() - self.origin.y()) * t
+                origin = card.data.get("origin", self.origin)
+                cx = origin.x() + (rect.center().x() - origin.x()) * t
+                cy = origin.y() + (rect.center().y() - origin.y()) * t
                 size = 0.2 + 0.8 * t
                 painter.translate(cx, cy)
                 painter.rotate((1 - min(t, 1.0)) * ((i % 3) - 1) * 14)
@@ -688,13 +899,11 @@ class CardStack(_Animated):
                 painter.setOpacity(max(0.0, min(1.0, t * 1.6)))
             path = QPainterPath()
             path.addRoundedRect(rect, 22 * scale, 22 * scale)
-            for spread, alpha in ((12, 7), (5, 11)):
-                shadow = QPainterPath()
-                shadow.addRoundedRect(rect.adjusted(-spread / 3, spread / 3, spread / 3, spread), 26, 26)
-                painter.fillPath(shadow, QColor(0, 0, 0, alpha + (30 if self.dark else 0)))
+            help_look.card_shadow(painter, rect, 22 * scale, self.dark)
             painter.fillPath(path, colors["card"])
             painter.setPen(QPen(colors["line"], 1))
             painter.drawPath(path)
+            help_look.card_edge(painter, path, rect)
             if card.pixmap is not None:
                 painter.save()
                 painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
@@ -702,11 +911,49 @@ class CardStack(_Animated):
                 painter.scale(scale, scale)
                 painter.drawPixmap(0, 0, card.pixmap)
                 painter.restore()
+            self._paint_tab(painter, i, card, rect, scale, dim, intro)
             if dim > 0.01:
                 painter.fillPath(path, QColor(0, 0, 0, int(255 * dim)))
             painter.restore()
             self._placed.append((card, rect, scale))
         self._paint_progress(painter, colors)
+
+    def _tab_rect(self, rect: QRectF, scale: float) -> QRectF:
+        return QRectF(rect.right() - 6, rect.top() + 30 * scale, self.TAB_W * scale, self.TAB_H * scale)
+
+    def _paint_tab(self, painter: QPainter, index: int, card: CardSpec, rect: QRectF, scale: float, dim: float,
+                   intro: float) -> None:
+        """The bookmark tab on the card's right edge: solid in the topic colour when bookmarked, a faint
+        outline on an uncovered card otherwise (it is also the button)."""
+        if card.data.get("empty"):
+            return
+        from app.gui.help_window import draw_glyph
+
+        marked = bookmarks.is_marked(card)
+        pull = self._pulls.get(index)
+        appear = 1.0 if pull is None else max(0.0, min(1.2, pull.value))
+        tab = self._tab_rect(rect, scale)
+        if marked and appear > 0:
+            painter.save()
+            painter.setOpacity(painter.opacity() * min(1.0, appear))
+            tab = tab.translated((1.0 - appear) * 34 * scale, 0)
+            tint = self.tint_of(card)
+            painter.setPen(QPen(QColor(255, 255, 255, 200), 1))
+            painter.setBrush(tint.darker(110) if index == self._hover_tab else tint)
+            painter.drawRoundedRect(tab, 8 * scale, 8 * scale)
+            draw_glyph(painter, "bookmark_filled", tab.adjusted(8 * scale, 16 * scale, -3 * scale, -16 * scale),
+                       QColor("#FFFFFF"))
+            painter.restore()
+        elif not marked and dim < 0.02 and intro > 0.98:
+            colors = _colors(self.dark)
+            hover = index == self._hover_tab
+            painter.setPen(QPen(self.tint_of(card) if hover else colors["line"], 1.2))
+            painter.setBrush(colors["card"])
+            painter.drawRoundedRect(tab, 8 * scale, 8 * scale)
+            draw_glyph(painter, "bookmark", tab.adjusted(8 * scale, 16 * scale, -3 * scale, -16 * scale),
+                       self.tint_of(card) if hover else colors["secondary"])
+        if dim < 0.02 and intro > 0.98:
+            self._tabs.append((tab, index))
 
     def _paint_progress(self, painter: QPainter, colors) -> None:
         """A thin bar on the right: how far through this folder you are."""
@@ -717,7 +964,7 @@ class CardStack(_Animated):
         painter.setPen(QPen(colors["line"], 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawLine(QPointF(x, top), QPointF(x, bottom))
         fraction = max(0.0, min(1.0, self.scroll.value / max(1.0, self.max_scroll())))
-        painter.setPen(QPen(QColor("#0A84FF"), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setPen(QPen(colors["accent"], 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawLine(QPointF(x, top), QPointF(x, top + (bottom - top) * max(0.02, fraction)))
         painter.setPen(colors["secondary"])
         font = QFont(painter.font())
@@ -858,17 +1105,25 @@ class GlassTabs(_Animated):
             return
         bar = QRectF(max(1.0, rects[0].left() - 6), 1, 0, self.height() - 2)
         bar.setRight(min(self.width() - 1.0, rects[-1].right() + 6))
+        from app.gui import help_look
+
+        colors = _colors(self.dark)
+        solara = help_look.solara() is not None
+        if solara:                                    # Solara: a raised bar in the shared light
+            help_look.raised(painter, bar, bar.height() / 2)
         # the glass bar: translucent body, light rim, soft highlight along the top
         body = QColor(255, 255, 255, 30) if self.dark else QColor(255, 255, 255, 150)
-        painter.setPen(QPen(QColor(255, 255, 255, 60) if self.dark else QColor(0, 0, 0, 22), 1))
-        painter.setBrush(body)
-        painter.drawRoundedRect(bar, bar.height() / 2, bar.height() / 2)
-        shine = QLinearGradient(0, bar.top(), 0, bar.bottom())
-        shine.setColorAt(0.0, QColor(255, 255, 255, 70 if self.dark else 170))
-        shine.setColorAt(0.5, QColor(255, 255, 255, 0))
+        if not solara:
+            painter.setPen(QPen(QColor(255, 255, 255, 60) if self.dark else QColor(0, 0, 0, 22), 1))
+            painter.setBrush(body)
+            painter.drawRoundedRect(bar, bar.height() / 2, bar.height() / 2)
+            shine = QLinearGradient(0, bar.top(), 0, bar.bottom())
+            shine.setColorAt(0.0, QColor(255, 255, 255, 70 if self.dark else 170))
+            shine.setColorAt(0.5, QColor(255, 255, 255, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(shine)
+            painter.drawRoundedRect(bar.adjusted(1, 1, -1, -1), bar.height() / 2, bar.height() / 2)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(shine)
-        painter.drawRoundedRect(bar.adjusted(1, 1, -1, -1), bar.height() / 2, bar.height() / 2)
         painter.save()
         clip = QPainterPath()
         clip.addRoundedRect(bar, bar.height() / 2, bar.height() / 2)
@@ -877,7 +1132,10 @@ class GlassTabs(_Animated):
             painter.setBrush(QColor(255, 255, 255, 22) if self.dark else QColor(0, 0, 0, 12))
             r = rects[self.hovered]
             painter.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        if self.selected >= 0:
+        if self.selected >= 0 and solara:
+            pill = QRectF(self.pill_x.value - self.offset, 7, self.pill_w.value, self.height() - 14)
+            help_look.raised(painter, pill, pill.height() / 2, accent=True)
+        elif self.selected >= 0:
             pill = QRectF(self.pill_x.value - self.offset, 7, self.pill_w.value, self.height() - 14)
             painter.setBrush(QColor(0, 0, 0, 30))
             painter.drawRoundedRect(pill.adjusted(0, 2, 0, 2), pill.height() / 2, pill.height() / 2)
@@ -889,9 +1147,8 @@ class GlassTabs(_Animated):
             painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
         painter.restore()
         painter.setFont(self._font())
-        colors = _colors(self.dark)
         for index, (rect, title) in enumerate(zip(rects, self.titles)):
-            chosen = QColor("#FFFFFF") if self.dark else QColor("#0A84FF")
+            chosen = help_look.on_accent() if solara else QColor("#FFFFFF") if self.dark else QColor("#0A84FF")
             painter.setPen(chosen if index == self.selected else colors["text"])
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, title)
         # more tabs out of sight: fade that edge (the wheel scrolls the bar)
@@ -940,6 +1197,14 @@ class ArticlePopover(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        from app.gui import help_look
+
+        if help_look.solara() is not None:                     # Solara: the surface colour, seam edge
+            colors = _colors(self.dark)
+            painter.setPen(QPen(colors["line"], 1))
+            painter.setBrush(colors["card"])
+            painter.drawRoundedRect(rect, 18, 18)
+            return
         painter.setPen(QPen(QColor(255, 255, 255, 50) if self.dark else QColor(0, 0, 0, 30), 1))
         painter.setBrush(QColor(44, 44, 46, 248) if self.dark else QColor(255, 255, 255, 250))
         painter.drawRoundedRect(rect, 18, 18)
@@ -950,6 +1215,36 @@ FOLDER_TINTS = {
     "start": "#FF9F0A", "browser": "#50B1FD", "viewer": "#5E5CE6", "three_d": "#30B0C7", "yig": "#FF375F",
     "tools": "#BF5AF2", "network": "#34C759", "settings": "#8E8E93", "data": "#AC8E68", "trouble": "#FF6961",
 }
+SECTION_HUES = (212, 268, 158)      # v1.0.11 trial: blue, purple, green — one family per section
+
+
+def section_tints(section: int, count: int) -> list[str]:
+    """Shades of one hue, lighter to darker, one per folder in the section."""
+    hue = SECTION_HUES[section % len(SECTION_HUES)]
+    tints = []
+    for i in range(count):
+        t = 0.0 if count == 1 else i / (count - 1)
+        tints.append(QColor.fromHslF(hue / 360, 0.78, 0.70 - 0.28 * t).name())
+    return tints
+
+
+def home_sections(index: dict) -> list[tuple[dict, list[str]]]:
+    groups = {g["id"] for g in index["groups"]}
+    sections = [(title, [g for g in ids if g in groups]) for title, ids in HOME_SECTIONS]
+    rest = [g["id"] for g in index["groups"] if not any(g["id"] in ids for _t, ids in HOME_SECTIONS)]
+    if rest:
+        sections[-1][1].extend(rest)
+    return sections
+
+
+def group_tints(index: dict) -> dict[str, str]:
+    """Every topic's folder colour: its section's family, lighter to darker."""
+    tints = {}
+    for number, (_title, ids) in enumerate(home_sections(index)):
+        tints.update(zip(ids, section_tints(number, len(ids))))
+    return tints
+
+
 HOME_SECTIONS = [
     ({"en": "Basics", "zh": "基本操作"}, ["start", "browser", "viewer"]),
     ({"en": "Analysis and figures", "zh": "分析與繪圖"}, ["three_d", "yig", "tools"]),
@@ -986,28 +1281,26 @@ class FolderHome(QScrollArea):
         per_row = self._per_row()
         self._columns = per_row
         listed = set()
-        sections = [(title, [g for g in ids if g in groups]) for title, ids in HOME_SECTIONS]
-        rest = [g["id"] for g in index["groups"] if not any(g["id"] in ids for _t, ids in HOME_SECTIONS)]
-        if rest:
-            sections[-1][1].extend(rest)
-        for title, ids in sections:
+        sections = home_sections(index)
+        for section_index, (title, ids) in enumerate(sections):
             if not ids:
                 continue
+            tints = dict(zip(ids, section_tints(section_index, len(ids))))
             head = QLabel(title[lang])
             font = QFont(head.font())
             font.setPixelSize(20)
             font.setBold(True)
             head.setFont(font)
             head.setStyleSheet(f"color: {colors['text'].name()}; background: transparent;")
-            column.addSpacing(14)
+            column.addSpacing(48 if section_index == 0 else 24)   # first: room for the headroom; others: clear of the labels above
             column.addWidget(head)
-            column.addSpacing(-30)          # the folders' headroom sits under the heading
+            column.addSpacing(-int(FolderWidget.HEADROOM * 0.56) + 20)   # the empty headroom sits under the heading
             for start in range(0, len(ids), per_row):
                 row = QHBoxLayout()
                 row.setSpacing(10)
                 for group_id in ids[start:start + per_row]:
                     group = dict(groups[group_id])
-                    group["tint"] = FOLDER_TINTS.get(group_id, "#50B1FD")
+                    group["tint"] = tints.get(group_id, FOLDER_TINTS.get(group_id, "#50B1FD"))
                     folder = FolderWidget(group, lang, dark)
                     folder.opened.connect(self._opened)
                     self.folders[group_id] = folder
@@ -1077,6 +1370,10 @@ class TopSearch(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        from app.gui import help_look
+
+        if help_look.well(painter, rect, rect.height() / 2):          # Solara: a recess in the light
+            return
         painter.setPen(QPen(_colors(self.dark)["line"], 1))
         painter.setBrush(QColor("#1C1C1E") if self.dark else QColor("#FFFFFF"))
         painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
@@ -1123,6 +1420,7 @@ class FolderMode(QWidget):
         self.tabs.tab_clicked.connect(self._tab_clicked)
         self.stack.back_requested.connect(self.show_folders)
         self.stack.image_clicked.connect(self.image_clicked)
+        self.stack.open_original.connect(self.open_bookmark)
         self.results.open_article.connect(self.open_article)
         self.search.edit.textChanged.connect(self._search)
         self.popover: ArticlePopover | None = None
@@ -1137,7 +1435,10 @@ class FolderMode(QWidget):
         self.search.edit.setPlaceholderText(placeholder)
         self.tabs.set_titles([g["title"][lang] for g in index["groups"]], dark)
         self.home.build(index, lang, dark)
-        if self.body.currentWidget() is self.stack and self.stack.group is not None:
+        self.stack.tints = group_tints(index)
+        if self.body.currentWidget() is self.stack and self.stack.collection:
+            self.show_collection()
+        elif self.body.currentWidget() is self.stack and self.stack.group is not None:
             self.open_group(self.stack.group["id"], article_id=self.stack.current_article(), animate=False)
         elif self.body.currentWidget() is self.results:
             self._search(self.search.edit.text())
@@ -1163,8 +1464,55 @@ class FolderMode(QWidget):
                 spring.jump(1.0)
         self.tabs.set_selected(self.index["groups"].index(group))
 
-    def open_article(self, article_id: str) -> None:
-        group = self.group_of(article_id)
+    PULL_DELAY_MS = 520          # the folders open this long before their tagged cards come out
+
+    def show_collection(self, animate: bool = True) -> None:
+        """v1.0.11: every bookmarked card in one stack. The folders that hold bookmarks open on the
+        home page first, then their tagged cards are pulled out of them and settle into the stack."""
+        if self.search.edit.text():
+            self.search.edit.blockSignals(True)
+            self.search.edit.clear()
+            self.search.edit.blockSignals(False)
+        self.tabs.selected = -1
+        self.tabs.update()
+        groups = {item.get("group") for item in bookmarks.load()}
+        folders = {gid: f for gid, f in self.home.folders.items() if gid in groups}
+        if not animate or not folders or not self.isVisible():
+            self._stack_collection({})
+            return
+        if self.body.currentWidget() is not self.home:
+            self.home.reset()
+            self.body.setCurrentWidget(self.home)
+        for folder in folders.values():
+            self.home.ensureWidgetVisible(folder, 0, 40)
+            folder.set_state("pull")
+        QTimer.singleShot(self.PULL_DELAY_MS, lambda: self._stack_collection(folders))
+
+    def _stack_collection(self, folders: dict) -> None:
+        origins = {}
+        for gid, folder in folders.items():
+            try:
+                centre = folder.mapToGlobal(folder.folder_center().toPoint())
+            except RuntimeError:
+                continue
+            origins[gid] = QPointF(self.stack.mapFromGlobal(centre))
+        self.body.setCurrentWidget(self.stack)
+        self.stack.set_collection(self.index, self.lang, self.dark, origins)
+        self.home.reset()
+
+    def open_bookmark(self, group_id: str, key: str) -> None:
+        """From the collection: the card in its own folder."""
+        if not any(g["id"] == group_id for g in self.index["groups"]):
+            return
+        self.open_group(group_id, animate=False)
+        self.stack.jump_to_key(key)
+
+    def open_article(self, article_id: str, group_id: str | None = None) -> None:
+        """Show a guide. ``group_id``: in that folder's deck — so a guide chosen under "New" opens in the New deck
+        (its own copy of the card), not in its home topic (2026-12-06)."""
+        group = next((g for g in self.index["groups"] if g["id"] == group_id
+                      and any(a["id"] == article_id for a in g["articles"])), None) if group_id else None
+        group = group or self.group_of(article_id)
         if group is None:
             return
         if self.search.edit.text():
@@ -1183,7 +1531,7 @@ class FolderMode(QWidget):
     def _tab_clicked(self, index: int, rect) -> None:
         group = self.index["groups"][index]
         self.popover = ArticlePopover(group, self.lang, self.dark, self)
-        self.popover.chosen.connect(self.open_article)
+        self.popover.chosen.connect(lambda article_id, gid=group["id"]: self.open_article(article_id, gid))
         self.popover.adjustSize()
         x = int(rect.x() + rect.width() / 2 - self.popover.width() / 2)
         screen = self.screen().availableGeometry()

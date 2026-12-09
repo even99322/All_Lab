@@ -313,7 +313,9 @@ def test_viewer_analysis_group_is_separated_and_uses_native_menu_actions():
     viewer = ViewerWindow()
     try:
         labels = [action.text().replace("&", "") for action in viewer.analysis_menu.actions()]
-        assert labels == ["YIG Mirror Analysis...", "3D Surface...", "Compare Traces..."]   # v0.18B 3D window
+        assert labels == ["YIG Mirror Analysis...", "3D Surface...", "Animation Demo (Beta)...",   # v1.1.0 animation
+                          "Compare Traces (Beta)..."]
+        assert not viewer.animation_action.isEnabled()                                  # needs a file
         assert not viewer.surface_3d_action.isEnabled()
         assert viewer.analysis_tool_button.menu() is viewer.analysis_menu
         assert not viewer.yig_fitting_action.isEnabled()

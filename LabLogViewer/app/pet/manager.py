@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
@@ -23,6 +24,8 @@ _MANAGER = None
 class PetManager(QObject):
     _alert = Signal(str)               # marshals notifications from any thread to the GUI thread
     _award = Signal(str, str, bool)
+    _award_done = Signal(dict, list)   # a finished measurement (info, paths) → GUI thread
+    _award_fit = Signal(str, int)      # a finished fit (key, traces) → GUI thread
     changed = Signal()
     level_up = Signal(str, int)
 
@@ -37,6 +40,8 @@ class PetManager(QObject):
         self._notices = []
         self._alert.connect(self._deliver)
         self._award.connect(self._do_award)
+        self._award_done.connect(self._do_award_measurement)
+        self._award_fit.connect(self._do_award_fit)
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self.shutdown)
@@ -232,9 +237,52 @@ class PetManager(QObject):
         if pet is None:
             return
         before = store.level_of(state, pet)
-        if progress.award(state, kind, key, per_day=per_day) <= 0:
+        if progress.award(state, kind, key, per_day=per_day) < 0:
+            return                                   # duplicate: nothing recorded
+        store.save(state)                            # also when the soft cap paid 0: the event is remembered
+        self._after_award(state, pet, before)
+
+    def award_measurement(self, info: dict, paths=()) -> None:
+        """A measurement Lab Control just finished (thread-safe)."""
+        self._award_done.emit(dict(info or {}), [str(p) for p in paths or ()])
+
+    def award_fit(self, key: str, traces: int) -> None:
+        """A finished fit (thread-safe); EXP on the fit curve, the same fit once a day."""
+        self._award_fit.emit(str(key or ""), int(traces or 1))
+
+    def _do_award_fit(self, key: str, traces: int) -> None:
+        try:
+            journal.record_research("analysis", key)
+            name = key.split("|", 1)[-1].replace("\\", "/").rsplit("/", 1)[-1]
+            journal.add_note("success", self.text("pet.note.analysis", "analysis").format(name=name))
+        except Exception:
+            pass
+        state = store.load()
+        pet = state["current"]
+        if pet is None:
+            return
+        before = store.level_of(state, pet)
+        if progress.award_fit(state, key, traces) < 0:
             return
         store.save(state)
+        self._after_award(state, pet, before)
+
+    def _do_award_measurement(self, info: dict, paths: list) -> None:
+        state = store.load()
+        pet = state["current"]
+        if pet is None:
+            return
+        before = store.level_of(state, pet)
+        if apply_measurement(state, info, paths) < 0:
+            return
+        store.save(state)
+        try:
+            journal.add_note("success", self.text("pet.note.measurement_done", "Measurement finished"))
+        except Exception:
+            pass
+        self._after_award(state, pet, before)
+
+    def _after_award(self, state: dict, pet: str, before: int) -> None:
         after = store.level_of(state, pet)
         if after > before:
             self.level_up.emit(pet, after)
@@ -337,6 +385,26 @@ class PetManager(QObject):
                 previous_thread(args)
 
             threading.excepthook = thread_hook
+
+
+def apply_measurement(state: dict, info: dict, paths=()) -> int:
+    """Pay a finished measurement into ``state`` (progress.award_measurement); used with or without the pet window."""
+    try:
+        minutes = float(info.get("minutes") or 0.0)
+        fraction = float(info.get("fraction", 1.0) if info.get("fraction") is not None else 1.0)
+        share = float(info.get("share", 1.0) if info.get("share") is not None else 1.0)
+    except (TypeError, ValueError):
+        return -1
+    run_key = str(info.get("run_id") or "")
+    if not run_key:
+        return -1
+    resolved = []
+    for p in paths or ():
+        try:
+            resolved.append(str(Path(p).resolve()))
+        except (OSError, ValueError):
+            resolved.append(str(p))
+    return progress.award_measurement(state, run_key, minutes, fraction, share, resolved)
 
 
 def manager() -> PetManager | None:

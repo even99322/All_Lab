@@ -117,3 +117,17 @@ def test_point_graph_stops_fps_measuring_and_follows_plot_appearance():
     ensure = inspect.getsource(SurfaceRenderer._ensure_scatter_graph)
     assert "setMeasureFps(False)" in fps
     assert "apply_scientific_plot_appearance(self._plot_colors)" in ensure
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
+def test_recreated_desktop_shortcut_carries_the_taskbar_app_id(tmp_path, monkeypatch):
+    """Settings > Recreate Desktop shortcut: same AppUserModelID as the running program."""
+    from app.gui import app_icon
+    from app.gui import windows_shortcuts as ws
+
+    (tmp_path / "Desktop").mkdir()
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(ws, "refresh_shell", lambda: None)
+    link = ws.create_desktop_shortcut(3)
+    assert link == str(tmp_path / "Desktop" / ws.SHORTCUT_NAME) and (tmp_path / "Desktop" / ws.SHORTCUT_NAME).is_file()
+    assert ws.shortcut_app_id(link) == app_icon.WINDOWS_APP_IDS["main"] == "LabLogViewer.App"

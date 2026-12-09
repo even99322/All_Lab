@@ -2,7 +2,7 @@
 > When all measurements are gathered in one very large folder (tens of thousands to millions of files), search all of it at once instead of only the open database.
 
 ## Shortest procedure
-1. **Set the largest folder.** **Settings → General → Largest data folder (Tag search) → Browse...** and choose that folder. ![](largest_setting.png)
+1. **Set the largest folder.** **Settings › Files & Storage › Largest data folder (Tag search) → Browse...** and choose that folder. ![](largest_setting.png)
 2. **Open Retrieve by Tags.** Browser toolbar **Retrieve by Tags**, tick Tags, choose AND / OR.
 3. **Choose the scope.** **Search in** → **Largest data folder** (greyed until set) → **Retrieve**. ![](largest_query.png)
 4. **Read the results.** Every match is listed; **Source folder** is its place relative to the largest folder. Select, preview, double-click, star or tag them as usual. ![](largest_results.png)

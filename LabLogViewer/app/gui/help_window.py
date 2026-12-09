@@ -40,19 +40,22 @@ CONTEXT_PAGES = {
     "TagQueryDialog": "tags-largest-folder", "DeBackgroundDialog": "browser-debackground",
 }
 
+
 UI_TEXT = {
     "en": {"title": "Help", "tips": "LabLogViewer Help", "subtitle": "Step-by-step guides for every window.",
            "search": "Search", "results": "Search Results", "none": "Nothing matches.", "export": "Export for AI…",
            "back": "Back", "enlarge": "Click a picture to enlarge it.",
            "to_list": "Show as a list", "to_folders": "Show as folders", "copy_ai": "Copy all guides for an AI assistant",
            "copied": "Copied for AI — paste it into your assistant", "home": "All topics",
-           "save_ai": "Export for AI (preview, save as file)…"},
+           "save_ai": "Export for AI (preview, save as file)…", "bookmarks": "Bookmarks: every card you marked",
+           "tutorial": "Start the beginner tutorial", "tutorial_note": "Follow the light through one real round"},
     "zh": {"title": "說明", "tips": "LabLogViewer 說明", "subtitle": "每個視窗的逐步教學。",
            "search": "搜尋", "results": "搜尋結果", "none": "沒有符合的項目。", "export": "匯出給 AI⋯",
            "back": "返回", "enlarge": "點圖片可以放大。",
            "to_list": "改用清單顯示", "to_folders": "改用資料夾顯示", "copy_ai": "一鍵複製全部說明給 AI",
            "copied": "已複製給 AI，貼到你的 AI 助理即可", "home": "全部主題",
-           "save_ai": "匯出給 AI（預覽、存成檔案）⋯"},
+           "save_ai": "匯出給 AI（預覽、存成檔案）⋯", "bookmarks": "珍藏：所有典藏的卡片",
+           "tutorial": "開始新手教學", "tutorial_note": "跟著光實際操作一輪"},
 }
 
 
@@ -74,27 +77,31 @@ def _dark() -> bool:
     return colors is not None and QColor(colors.window).lightness() < 128
 
 
+def _look(key: str) -> QColor:
+    """Glass light / dark, or the Solara light's colours (``app.gui.help_look``)."""
+    from app.gui import help_look
+
+    return help_look.colors(_dark())[key]
+
+
 def _card_color() -> QColor:
-    colors = _colors()
-    if colors is None:
-        return QColor("#FFFFFF")
-    return QColor("#1C1C1E") if _dark() else QColor("#FFFFFF")
+    return _look("card")
 
 
 def _page_color() -> QColor:
-    return QColor("#000000") if _dark() else QColor("#F2F2F7")
+    return _look("page")
 
 
 def _text_color() -> QColor:
-    return QColor("#FFFFFF") if _dark() else QColor("#1C1C1E")
+    return _look("text")
 
 
 def _secondary_color() -> QColor:
-    return QColor("#98989F") if _dark() else QColor("#6C6C70")
+    return _look("secondary")
 
 
 def _separator_color() -> QColor:
-    return QColor("#38383A") if _dark() else QColor("#D8D8DC")
+    return _look("line")
 
 
 # -- glyphs (vector, drawn in white on a coloured tile) -----------------------------------------
@@ -184,6 +191,18 @@ def draw_glyph(painter: QPainter, name: str, rect: QRectF, color: QColor) -> Non
     elif name == "magnifier":
         painter.drawEllipse(P(-0.2, -0.2), r * 0.65, r * 0.65)
         painter.drawLine(P(0.28, 0.28), P(0.95, 0.95))
+    elif name == "cap":                                  # graduation cap: the beginner tutorial
+        top = QPainterPath(P(0, -0.8))
+        for ax, ay in ((1.05, -0.3), (0, 0.2), (-1.05, -0.3)):
+            top.lineTo(P(ax, ay))
+        top.closeSubpath()
+        painter.drawPath(top)
+        body = QPainterPath(P(-0.6, -0.05))
+        body.lineTo(P(-0.6, 0.5))
+        body.quadTo(P(0, 0.95), P(0.6, 0.5))
+        body.lineTo(P(0.6, -0.05))
+        painter.drawPath(body)
+        painter.drawLine(P(1.05, -0.3), P(1.05, 0.45))
     elif name == "share":
         painter.drawLine(P(0, 0.3), P(0, -1))
         painter.drawLine(P(-0.4, -0.6), P(0, -1))
@@ -287,6 +306,14 @@ def draw_glyph(painter: QPainter, name: str, rect: QRectF, color: QColor) -> Non
     elif name == "window":
         painter.drawRoundedRect(QRectF(P(-1, -0.8), P(1, 0.8)), r * 0.2, r * 0.2)
         painter.drawLine(P(-1, -0.4), P(1, -0.4))
+    elif name in ("bookmark", "bookmark_filled"):
+        path = QPainterPath(P(-0.62, -1))
+        for ax, ay in ((0.62, -1), (0.62, 1), (0, 0.5), (-0.62, 1)):
+            path.lineTo(P(ax, ay))
+        path.closeSubpath()
+        if name == "bookmark_filled":
+            painter.fillPath(path, color)
+        painter.drawPath(path)
     else:
         painter.drawEllipse(c, r, r)
     painter.restore()
@@ -374,6 +401,12 @@ class ArticleRow(QWidget):
         if subtitle:
             texts.addWidget(_label(subtitle, 12, QFont.Weight.Normal, _secondary_color()))
         row.addLayout(texts, 1)
+        from app.gui import help_bookmarks
+
+        if help_bookmarks.article_marked(self.article_id):          # v1.0.11: this guide has bookmarks
+            mark = GlyphTile("bookmark_filled", "#FF9F0A", 22)
+            mark.setToolTip("典藏" if lang == "zh" else "Bookmarked")
+            row.addWidget(mark)
         row.addWidget(_label("›", 22, QFont.Weight.Normal, _secondary_color(), wrap=False))
         self._hover = False
 
@@ -762,6 +795,10 @@ class SearchCapsule(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        from app.gui import help_look
+
+        if help_look.well(painter, rect, rect.height() / 2):          # Solara: a recess in the light
+            return
         painter.setPen(QPen(_separator_color(), 1))
         color = QColor("#2C2C2E") if _dark() else QColor("#FFFFFF")
         color.setAlpha(245)
@@ -777,7 +814,7 @@ class RailButton(QAbstractButton):
         super().__init__(parent)
         self.glyph = glyph
         self.setObjectName(name)
-        self.setFixedSize(44, 44)
+        self.setFixedSize(48, 48)                     # a 40 px circle, room for the Solara shadow around it
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._hover = False
 
@@ -792,7 +829,12 @@ class RailButton(QAbstractButton):
     def paintEvent(self, _event):  # noqa: N802 - Qt API spelling
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        rect = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        from app.gui import help_look
+
+        if help_look.raised(painter, rect, rect.height() / 2, hover=self._hover or self.isDown()):
+            draw_glyph(painter, self.glyph, rect.adjusted(11, 11, -11, -11), _look("accent"))
+            return
         dark = _dark()
         base = QColor("#2C2C2E") if dark else QColor("#FFFFFF")
         if self._hover:
@@ -809,6 +851,36 @@ class RailButton(QAbstractButton):
         painter.setBrush(shine)
         painter.drawEllipse(rect.adjusted(1, 1, -1, -1))
         draw_glyph(painter, self.glyph, rect.adjusted(11, 11, -11, -11), QColor("#0A84FF"))
+
+
+class BookmarkRailButton(RailButton):
+    """v1.0.11: the bookmarks collection, with how many cards are marked."""
+
+    def __init__(self, parent=None):
+        super().__init__("bookmark", "helpRailBookmarks", parent)
+        from app.gui import help_bookmarks
+
+        help_bookmarks.hub().changed.connect(self.update)
+
+    def paintEvent(self, event):  # noqa: N802 - Qt API spelling
+        super().paintEvent(event)
+        from app.gui import help_bookmarks
+
+        count = len(help_bookmarks.load())
+        if not count:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        badge = QRectF(self.width() - 19, 0, 19, 17)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#FF9F0A"))
+        painter.drawRoundedRect(badge, 8.5, 8.5)
+        painter.setPen(QColor("#FFFFFF"))
+        font = QFont(painter.font())
+        font.setPixelSize(10)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(count) if count < 100 else "99+")
 
 
 class Toast(QLabel):
@@ -865,8 +937,8 @@ class HelpWindow(QMainWindow):
         self.rail = QWidget()
         self.rail.setObjectName("helpRail")
         rail = QVBoxLayout(self.rail)
-        rail.setContentsMargins(8, 18, 12, 18)
-        rail.setSpacing(12)
+        rail.setContentsMargins(6, 16, 10, 16)
+        rail.setSpacing(8)                             # 48 px buttons (40 px circles): the same 52 px pitch
         self.home_button = RailButton("grid", "helpRailHome")
         self.home_button.clicked.connect(self.go_home)
         self.mode_button = RailButton("panes", "helpRailMode")
@@ -875,7 +947,12 @@ class HelpWindow(QMainWindow):
         self.copy_ai_button.clicked.connect(self.copy_for_ai)
         self.save_ai_button = RailButton("share", "helpRailExportAi")
         self.save_ai_button.clicked.connect(lambda: AiExportDialog(self.localizer, self).exec())
-        for button in (self.home_button, self.mode_button, self.copy_ai_button, self.save_ai_button):
+        self.bookmarks_button = BookmarkRailButton()
+        self.bookmarks_button.clicked.connect(self.show_bookmarks)
+        self.tutorial_button = RailButton("cap", "helpRailTutorial")   # v1.1.0: the beginner tutorial
+        self.tutorial_button.clicked.connect(self.start_tutorial)
+        for button in (self.home_button, self.tutorial_button, self.bookmarks_button, self.mode_button, self.copy_ai_button,
+                       self.save_ai_button):
             rail.addWidget(button)
         rail.addStretch(1)
         central = QWidget()
@@ -920,6 +997,8 @@ class HelpWindow(QMainWindow):
         self.home_button.setToolTip(text["home"])
         self.copy_ai_button.setToolTip(text["copy_ai"])
         self.save_ai_button.setToolTip(text["save_ai"])
+        self.bookmarks_button.setToolTip(text["bookmarks"])
+        self.tutorial_button.setToolTip(f"{text['tutorial']} · {text['tutorial_note']}")
         page = _page_color().name()
         for widget in (self.centralWidget(), self.rail):
             palette = widget.palette()
@@ -932,6 +1011,20 @@ class HelpWindow(QMainWindow):
             self.show_home()
         else:
             self.show_article(self._current)
+
+    def start_tutorial(self) -> None:
+        """v1.1.0: the beginner tutorial on the home window (second button of the rail)."""
+        from app.tutorial.tour import start_from_anywhere
+
+        start_from_anywhere()
+
+    def show_bookmarks(self) -> None:
+        """v1.0.11: every bookmarked card (folder look; the list look switches to it)."""
+        if self.mode != "folders":
+            self.set_mode("folders")
+        self._current = None
+        self.search.setVisible(False)
+        self.folder_mode.show_collection()
 
     # -- modes -------------------------------------------------------------------------------------
     def set_mode(self, mode: str) -> None:

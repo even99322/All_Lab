@@ -2,7 +2,7 @@
 > A licence file (.llvkey) from the developer unlocks features early on one computer; send your machine code to ask for one.
 
 ## Shortest procedure
-1. **Open Licences.** **Settings → About → Licences...** (the same button is on **Settings → Personal → Colours**). ![](licenses.png)
+1. **Open Licences.** **Settings › Diagnostics & About › Licences...** (the same button is on **Settings › Personalization › Colours**). ![](licenses.png)
 2. **Copy the machine code.** **Copy** next to **Machine code** (`LLV-XXXX-XXXX-XXXX-XXXX`) and send it to the developer.
 3. **Install.** When you receive the `.llvkey`, **Install Licence...** and choose it. The list shows holder, features, valid-until date and days left; features work immediately.
 4. **Renew.** Licences usually last two months; after expiry the list says so — ask for a new one.

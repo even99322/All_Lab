@@ -56,9 +56,14 @@ def run_child(argv: list[str]) -> int:
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("LabLogViewer")
+    from app.core import gui_gc
+
+    gui_gc.install(app)                                  # v1.0.11: GC only on the GUI thread (see gui_gc.py)
     from app.gui.glass_scrollbars import install_glass_scrollbars
 
-    install_glass_scrollbars(app)
+    from app.solara.style import install_solara_style
+
+    install_solara_style(app)        # glass when Solara is off, Solara otherwise
     from app.core.data_location import data_root
     from app.core.external_state import restrict_writes
 

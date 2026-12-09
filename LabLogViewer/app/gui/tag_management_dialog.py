@@ -17,8 +17,9 @@ class TagManagementDialog(QDialog):
         self.tag_store = tag_store
         self.renamed_tags: dict[str, str] = {}
         self.deleted_tags: set[str] = set()
+        self.rules_changed = False                 # v1.0.11: the Browser re-applies the rules after
         self.setWindowTitle("Manage Tags")
-        self.resize(460, 520)
+        self.resize(560, 760)
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Available Tags"))
@@ -45,16 +46,27 @@ class TagManagementDialog(QDialog):
         actions.addStretch(1)
         layout.addLayout(actions)
 
+        from app.gui.auto_tag_rule_dialog import AutoTagRulesPanel
+
+        self.rules_panel = AutoTagRulesPanel(tag_store, self)
+        self.rules_panel.changed.connect(self._on_rules_changed)
+        layout.addWidget(self.rules_panel, 1)
+
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self._refresh()
 
+    def _on_rules_changed(self) -> None:
+        self.rules_changed = True
+
     def _refresh(self, selected: str | None = None) -> None:
         self.tag_list.clear()
         for category in self.tag_store.categories():
             for name in self.tag_store.tags_by_category()[category]:
-                item = QListWidgetItem(f"{name}    —    {category}")
+                from app.localization.manager import translate_for_display
+
+                item = QListWidgetItem(f"{name}    —    {translate_for_display(category)}")
                 item.setData(Qt.UserRole, name)
                 self.tag_list.addItem(item)
         if selected:
@@ -103,6 +115,7 @@ class TagManagementDialog(QDialog):
             return "missing"
         self.renamed_tags[old_name] = normalized
         self._refresh(normalized)
+        self.rules_panel.reload()
         return "renamed"
 
     def delete_tag(self, name: str) -> bool:
@@ -110,6 +123,7 @@ class TagManagementDialog(QDialog):
         if deleted:
             self.deleted_tags.add(name)
             self._refresh()
+            self.rules_panel.reload()
         return deleted
 
     def _prompt_create(self) -> None:

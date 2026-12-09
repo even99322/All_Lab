@@ -109,6 +109,30 @@ def _serialise_cell(value):
     return value
 
 
+def _column_text(values, row_count: int) -> list[str]:
+    """One column as the text csv.writer would write for its cells (quoted where needed), padded to ``row_count``."""
+    data = np.asarray(values)
+    if data.dtype.kind in "fiu":
+        to_text = repr if data.dtype.kind == "f" else str   # repr: shortest round-trip, what csv.writer writes
+        if data.size > 10000:
+            unique, index = np.unique(data, return_inverse=True)
+            if unique.size * 4 < data.size:                 # repeated values (frequency, sweep, trace number)
+                words = np.array(list(map(to_text, unique.tolist())), dtype=object)
+                text = words[index.reshape(-1)].tolist()
+            else:
+                text = list(map(to_text, data.tolist()))
+        else:
+            text = list(map(to_text, data.tolist()))
+    elif data.dtype.kind == "b":
+        text = ["True" if v else "False" for v in data.tolist()]
+    else:
+        text = ["" if v is None else str(_serialise_cell(v)) for v in data.tolist()]
+        text = [('"' + t.replace('"', '""') + '"') if any(c in t for c in ',"\n\r') else t for t in text]
+    if len(text) < row_count:
+        text.extend([""] * (row_count - len(text)))
+    return text
+
+
 def write_csv(path: str | Path, dataset: ExportDataset) -> None:
     """Write UTF-8 CSV with concise, comment-prefixed JSON provenance.
 
@@ -129,11 +153,12 @@ def write_csv(path: str | Path, dataset: ExportDataset) -> None:
             handle.write(f"# metadata: {metadata}\n")
             writer = csv.writer(handle, lineterminator="\n")
             writer.writerow([column.label for column in dataset.columns])
-            for row in range(row_count):
-                writer.writerow([
-                    _serialise_cell(np.asarray(column.values)[row]) if row < len(column.values) else ""
-                    for column in dataset.columns
-                ])
+            # 2026-12-06: a column at a time, turned into text once — the old cell-by-cell loop converted the
+            # whole column again for every cell (116 MB file: about 4 s with the window frozen)
+            texts = [_column_text(column.values, row_count) for column in dataset.columns]
+            if texts:
+                handle.write("\n".join(map(",".join, zip(*texts))))
+                handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_name, destination)

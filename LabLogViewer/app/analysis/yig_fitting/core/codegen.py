@@ -63,6 +63,20 @@ FREQ_UNITS = ("Hz", "kHz", "MHz", "GHz")
 UNIT_CHOICES = ["GHz", "MHz", "kHz", "Hz", "rad", "deg", "ns", "ps", "s", ""]
 
 ROLES = {"pos": "共振位置", "width": "線寬/耦合", "other": "其他"}
+ROLES_EN = {"pos": "Resonance position", "width": "Linewidth / coupling", "other": "Other"}
+
+
+def role_labels() -> dict:
+    """Role names in the interface language (the Builder's role list; 1.1.0: no Chinese in the English UI)."""
+    try:
+        from app.localization import get_localization_manager
+
+        manager = get_localization_manager()
+        if manager is not None and manager.language == "zh_TW":
+            return ROLES
+    except Exception:  # noqa: BLE001
+        pass
+    return ROLES_EN
 
 ENV_BASE = ("A", "phi_0", "t", "theta_fano")
 

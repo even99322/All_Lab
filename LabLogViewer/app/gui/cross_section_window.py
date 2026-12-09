@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.data_model import Grid2DData
-from app.gui.plot_2d_widget import DEFAULT_COLORMAP, Plot2DWidget, robust_color_limits
+from app.gui.plot_2d_widget import DEFAULT_COLORMAP, Plot2DWidget, is_db_magnitude, robust_color_limits
 
 HISTOGRAM_BINS = 200
 LEFT_AXIS_WIDTH = 64
@@ -91,6 +91,7 @@ class CrossSection:
         self.x_cut_plot.hideAxis("bottom")
         self.x_cut_plot.setXLink(plot2d.plot_item)
         self.y_cut_plot.setYLink(plot2d.plot_item)
+        self.y_cut_plot.getViewBox().invertX(True)           # left of the map: values grow away from it (mirrored)
 
         def line(angle):
             item = pg.InfiniteLine(angle=angle, movable=True, pen=pg.mkPen(LINE_COLOR, width=LINE_WIDTH),
@@ -111,21 +112,35 @@ class CrossSection:
         self.x_cut_plot.addItem(self.x_marker, ignoreBounds=True)
         self.y_cut_plot.addItem(self.y_marker, ignoreBounds=True)
 
-        # ---- contrast panel (left of the map): vertical intensity histogram + Max / Min + Auto / Full range ----
+        # ---- contrast: the intensity histogram sits in the top-left corner (left of the X cut, above the Y cut);
+        # the Max / Min boxes and Auto / Full buttons are kept as objects only (the sidebar Range and the colour
+        # bar handles do the same on screen) ----
         self.hist_plot = pg.PlotItem(viewBox=_HistViewBox(self._fit_hist_view))
         self.hist_plot.hideButtons()
         self.hist_plot.setMenuEnabled(False)
-        self.hist_plot.setMouseEnabled(x=False, y=True)
-        self.hist_plot.hideAxis("bottom")
-        self.hist_plot.getViewBox().invertX(True)            # bars grow towards the map
-        self.hist_bars = pg.BarGraphItem(x0=[0.0], y0=[0.0], width=[0.0], height=[1.0],
-                                         brush=(70, 90, 120, 230), pen=pg.mkPen(None))
-        self.hist_plot.addItem(self.hist_bars)
-        self.hist_region = pg.LinearRegionItem(values=(0.0, 1.0), orientation="horizontal",
-                                               brush=(40, 80, 220, 45),
-                                               pen=pg.mkPen((40, 80, 220), width=2))
-        self.hist_region.setZValue(10)
+        self.hist_plot.setMouseEnabled(x=True, y=False)      # intensity runs left to right, bars grow upwards
+        self.hist_plot.hideAxis("left")
+        # v1.0.11: a filled step outline (a cosmetic 1.5 px pen, so even a one-bin spike stays visible), heights
+        # log(1 + count) so a big peak does not flatten the rest, drawn above the contrast band; the bins are
+        # recut over the visible range whenever it changes (wheel zoom reveals the detail inside a peak).
+        self.hist_values = np.zeros(0)
+        self.hist_edges, self.hist_counts = np.array([0.0, 1.0]), np.zeros(1)
+        self.hist_curve = pg.PlotDataItem([0.0, 1.0], [0.0], stepMode="center", fillLevel=0.0,
+                                          pen=pg.mkPen(HIST_LINE, width=1.5, cosmetic=True),
+                                          brush=pg.mkBrush(*HIST_FILL))
+        self.hist_curve.setZValue(20)
+        self.hist_plot.addItem(self.hist_curve)
+        self.hist_region = pg.LinearRegionItem(values=(0.0, 1.0), orientation="vertical",
+                                               brush=(40, 80, 220, 40),
+                                               pen=pg.mkPen((40, 80, 220, 150), width=1),
+                                               hoverPen=pg.mkPen((40, 80, 220), width=2))
+        self.hist_region.setZValue(5)                         # under the histogram: it never hides the data
         self.hist_plot.addItem(self.hist_region, ignoreBounds=True)
+        self._rebin_timer = QTimer(plot2d)
+        self._rebin_timer.setSingleShot(True)
+        self._rebin_timer.setInterval(30)
+        self._rebin_timer.timeout.connect(self._rebin_histogram)
+        self.hist_plot.getViewBox().sigXRangeChanged.connect(lambda *_: self._rebin_timer.start())
         self._region_timer = QTimer(plot2d)
         self._region_timer.setSingleShot(True)
         self._region_timer.setInterval(40)
@@ -143,8 +158,7 @@ class CrossSection:
         panel_layout.addWidget(title)
         self.hist_view = pg.GraphicsLayoutWidget()
         self.hist_view.setObjectName("contrastHistogram")
-        self.hist_view.ci.addItem(self.hist_plot, row=0, col=0)
-        panel_layout.addWidget(self.hist_view, 1)
+        panel_layout.addWidget(self.hist_view, 1)       # empty: the histogram lives in the plot's corner
         self.controls = QWidget()
         grid = QGridLayout(self.controls)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -200,20 +214,27 @@ class CrossSection:
             self.attach()
 
     def _layout_items(self) -> None:
+        """Y cut left of the map, X cut above it, the histogram in the corner between them (both cuts)."""
         plot2d = self.plot2d
         ci = plot2d.graphics_widget.ci
-        for item in (self.x_cut_plot, self.y_cut_plot, plot2d.plot_item):
+        for item in (self.x_cut_plot, self.y_cut_plot, self.hist_plot, plot2d.plot_item):
             if item in ci.items:
                 ci.removeItem(item)
         show_x, show_y = self.parts["x"], self.parts["y"]
         row = 1 if show_x else 0
+        col = 1 if show_y else 0
         if show_x:
-            ci.addItem(self.x_cut_plot, row=0, col=0)
-        ci.addItem(plot2d.plot_item, row=row, col=0)
+            ci.addItem(self.x_cut_plot, row=0, col=col)
+        ci.addItem(plot2d.plot_item, row=row, col=col)
         if show_y:
-            ci.addItem(self.y_cut_plot, row=row, col=1)
+            ci.addItem(self.y_cut_plot, row=row, col=0)
+        corner = show_x and show_y
+        if corner:
+            ci.addItem(self.hist_plot, row=0, col=0)
+        self.hist_plot.setVisible(corner)
         for index in (0, 1, 2):
-            ci.layout.setColumnStretchFactor(index, (3 if index == 0 else 1 if index == 1 else 0) if show_y
+            ci.layout.setColumnStretchFactor(index, (Y_CUT_STRETCH if index == 0 else MAP_STRETCH if index == 1 else 0)
+                                             if show_y
                                              else (1 if index == 0 else 0))
             ci.layout.setRowStretchFactor(index, (1 if index == 0 else 3 if index == 1 else 0) if show_x
                                           else (1 if index == 0 else 0))
@@ -239,10 +260,6 @@ class CrossSection:
             plot.getAxis("bottom").setHeight(BOTTOM_AXIS_HEIGHT)
         plot2d._vline.setVisible(False)
         plot2d._hline.setVisible(False)
-        if self.panel.parent() is not plot2d.left_panel_host:
-            plot2d.left_panel_layout.addWidget(self.panel)
-        self.panel.show()
-        plot2d.left_panel_host.show()
         self._attached = True
         self.readout.setVisible(True)
         self._refit_layout()
@@ -260,7 +277,7 @@ class CrossSection:
             return
         plot2d = self.plot2d
         ci = plot2d.graphics_widget.ci
-        for item in (self.x_cut_plot, self.y_cut_plot, plot2d.plot_item):
+        for item in (self.x_cut_plot, self.y_cut_plot, self.hist_plot, plot2d.plot_item):
             if item in ci.items:
                 ci.removeItem(item)
         ci.addItem(plot2d.plot_item, row=0, col=0)
@@ -399,7 +416,7 @@ class CrossSection:
             return
         low, high = float(plot2d._z_min), float(plot2d._z_max)
         margin = max((high - low) * HIST_VIEW_MARGIN, 1e-300)
-        self.hist_plot.setYRange(low - margin, high + margin, padding=0)
+        self.hist_plot.setXRange(low - margin, high + margin, padding=0)
 
     def set_contrast(self, low: float, high: float) -> None:
         if not (np.isfinite(low) and np.isfinite(high)) or low == high:
@@ -412,7 +429,8 @@ class CrossSection:
     def auto_range(self) -> None:
         grid = self.plot2d._grid
         if grid is not None:
-            self.set_contrast(*robust_color_limits(np.asarray(grid.z_values, dtype=float)))
+            self.set_contrast(*robust_color_limits(np.asarray(grid.z_values, dtype=float),
+                                                   keep_low=is_db_magnitude(grid)))
 
     def full_range(self) -> None:
         grid = self.plot2d._grid
@@ -426,14 +444,35 @@ class CrossSection:
     def _update_histogram(self) -> None:
         grid = self.plot2d._grid
         if grid is None:
-            self.hist_bars.setOpts(x0=[0.0], y0=[0.0], width=[0.0], height=[1.0])
+            self.hist_values = np.zeros(0)
+            self.hist_curve.setData([0.0, 1.0], [0.0])
             return
-        edges, counts = intensity_histogram(np.asarray(grid.z_values, dtype=float))
-        self.hist_edges, self.hist_counts = edges, counts
-        self.hist_bars.setOpts(x0=np.zeros(counts.size), y0=edges[:-1], width=counts, height=np.diff(edges))
-        self.hist_plot.setLabel("left", f"{grid.z_name}")
+        values = np.asarray(grid.z_values, dtype=float).ravel()
+        self.hist_values = np.sort(values[np.isfinite(values)])
+        self.hist_plot.setLabel("bottom", f"{grid.z_name}")
         self._fit_hist_view()
-        self.hist_plot.setXRange(0.0, float(counts.max()) if counts.size else 1.0, padding=0.05)
+        self._rebin_histogram()
+
+    def _rebin_histogram(self) -> None:
+        """Cut HISTOGRAM_BINS bins over the visible intensity range (zooming in shows the detail of a peak)."""
+        values = self.hist_values
+        if values.size == 0:
+            return
+        low, high = self.hist_plot.getViewBox().viewRange()[0]
+        if not (np.isfinite(low) and np.isfinite(high)) or high <= low:
+            return
+        low, high = max(low, float(values[0])), min(high, float(values[-1]))   # bins only where data is
+        if high <= low:                                       # one value (or none visible): a single thin bin
+            span = max(abs(low) * 1e-9, 1e-12)
+            low, high = low - span, low + span
+        start = int(np.searchsorted(values, low, side="left"))
+        stop = int(np.searchsorted(values, high, side="right"))
+        edges = np.linspace(low, high, HISTOGRAM_BINS + 1)
+        counts = np.histogram(values[start:stop], bins=edges)[0].astype(float)
+        self.hist_edges, self.hist_counts = edges, counts
+        heights = np.log1p(counts)
+        self.hist_curve.setData(edges, heights)
+        self.hist_plot.setYRange(0.0, float(heights.max()) if heights.max() > 0 else 1.0, padding=0.05)
 
     def _on_region_changed(self) -> None:
         if self._updating:
@@ -469,6 +508,10 @@ class CrossSection:
             label = getattr(item, "label", None)
             if label is not None and hasattr(label, "setColor"):
                 label.setColor(colors.text)
+        self.hist_curve.setPen(pg.mkPen(colors.text, width=1.5, cosmetic=True))
+        fill = pg.mkColor(colors.text)
+        fill.setAlpha(110)
+        self.hist_curve.setBrush(pg.mkBrush(fill))
         self.hist_view.setBackground(colors.plot_background)
         self.panel.setStyleSheet(
             f"#contrastPanel, #contrastPanel QWidget {{ background: {colors.plot_background}; color: {colors.text}; }}"
@@ -479,10 +522,13 @@ class CrossSection:
 
 
 HIST_VIEW_MARGIN = 0.5
+Y_CUT_STRETCH, MAP_STRETCH = 2, 9     # Y cut (and the histogram above it) : map widths, about 18 % : 82 %
+HIST_LINE = (30, 45, 70)
+HIST_FILL = (70, 90, 120, 170)
 
 
 class _HistViewBox(pg.ViewBox):
-    """Histogram view: wheel zooms X, middle/left drag on empty space pans, double-click refits."""
+    """Histogram view: wheel zooms the intensity axis, drag on empty space pans, double-click refits."""
 
     allow_pan = True          # v1.0.8: also with the Viewer's Pointer tool (see plot_gestures.install_pointer_lock)
 

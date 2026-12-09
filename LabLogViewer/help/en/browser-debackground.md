@@ -3,9 +3,9 @@
 
 ## Shortest procedure
 1. **Open it.** Select the target in the Browser and click **De-background** in the toolbar (or **Processing → De-background...**). **Target Data** is filled with the selection. ![](debg_open.png)
-2. **Choose the background.** **Background Data** → **Select...** and pick a background measurement (a single trace). ![](debg_background.png)
+2. **Choose the background.** **Background Data** → **Select...** and pick a background measurement (a single trace). The picker opens in the target's folder (the background usually sits beside it). ![](debg_background.png)
 3. **Check compatibility.** Choose the **S Parameter**; the seven **COMPATIBILITY** checks turn to OK one by one: S Parameter, Target, Background shape, Frequency points, Frequency grid, Frequency range, Denominator. ![](debg_checks.png)
-4. **Generate.** **Output** defaults to "Targetname_debg.hdf5" beside the target; click **Generate**. The database refreshes and the new file opens in a Viewer; its name contains _debg, so it gets the **De-background** Tag automatically. ![](debg_done.png)
+4. **Generate.** **Output** defaults to "Targetname_debg.hdf5" beside the target; click **Generate**. The database refreshes and the Browser jumps to the new file's folder and selects it; click **Open in Viewer** in the window to look at it. Its name contains _debg, so it gets the **De-background** Tag automatically. ![](debg_done.png)
 
 ## Data requirements
 - Target: one complex S parameter, frequency × sweep (1D or 2D).
@@ -25,6 +25,10 @@
 - **Output on the NAS / a shared folder** works: such shares cannot make the "hard link" normally used to publish the finished file, so the program checks the name once more and renames the temporary file instead.
 - Processing runs in the background and **Cancel Processing** stops it without leaving a partial file (a temporary file is renamed only when complete).
 - The window is non-modal; the Browser stays usable (but renaming waits).
+
+
+## Lab Control .nc files
+- A `.nc` target gives "Targetname_debg.nc": a copy of the target whose chosen complex variable is replaced point by point; the output dialog asks for `.nc`. Labber targets still give `.hdf5`.
 
 ## If it does not work
 - **Generate is grey**: see which **COMPATIBILITY** row is not OK; the text explains why.

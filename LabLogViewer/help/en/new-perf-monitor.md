@@ -1,8 +1,8 @@
 # Performance Monitor
-> A live window that shows whether LabLogViewer is lagging, how much CPU and memory it uses, and which function the interface was busy in. New in 2.0.
+> A live window that shows whether LabLogViewer is lagging, how much CPU and memory it uses, and which function the interface was busy in.
 
 ## Shortest procedure
-1. **Open it.** **Settings → Appearance → Advanced → Performance Monitor...** ![](new_perf_button.png)
+1. **Open it.** **Settings › System performance › Processor › Performance Monitor...** ![](new_perf_button.png)
 2. **Watch the three curves.** *UI lag (ms)* is how late the interface answers (under about 50 ms feels smooth), *CPU* is percent of one core, *Memory* is the program's memory in MB. Use the program normally (open data, switch traces) while the window stays open. ![](new_perf_window.png)
 3. **Find what was slow.** *Where the UI thread spends its time* ranks the functions by share of time; *Recent stalls* lists every freeze of 0.15 s or longer with its time, duration and where it was stuck. ![](new_perf_stalls.png)
 4. **Keep a record.** **Copy Report** or **Save Report...** (saved to the data folder's `logs/performance-<time>.txt`) to send to the developer. **Pause** freezes the curves, **Reset** starts again.

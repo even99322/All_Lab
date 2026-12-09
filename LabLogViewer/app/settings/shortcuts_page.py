@@ -73,11 +73,51 @@ class ShortcutsPage(QWidget):
                 self.edits[action].setKeySequence(QKeySequence(key))
         self._show_conflicts()
 
+    RESERVED = {"Space", "Return", "Enter", "Tab", "Backspace", "Del", "Delete", "Up", "Down", "Left", "Right"}
+
     def _edited(self, action: str) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
         seq = self.edits[action].keySequence().toString()
-        if seq != shortcuts.key_for(action):
-            shortcuts.set_key(action, seq)
+        if seq == shortcuts.key_for(action):
+            return
+        if seq in self.RESERVED:                         # the system / text fields need these keys
+            QMessageBox.information(self, "Reserved key",
+                                    f"{seq} is reserved by the system and text fields; choose another key.")
+            self.load()
+            return
+        owner = next((other for other, key in shortcuts.bindings().items()
+                      if other != action and key and seq and key.casefold() == seq.casefold()), None)
+        if owner is not None:
+            if not self.ask_replace(owner, seq):
+                self.load()                               # keep the original: undo this edit
+                return
+            shortcuts.set_key(owner, "")                  # replace: the other command lets go of the key
+        shortcuts.set_key(action, seq)
+        self.load()
         self._show_conflicts()
+
+    def ask_replace(self, owner: str, seq: str) -> bool:
+        """The key is taken: True = give it to this command (Replace), False = Keep the original."""
+        from PySide6.QtWidgets import QMessageBox
+
+        text = self.localizer.text
+        box = QMessageBox(QMessageBox.Icon.Question, "Shortcut in use",
+                          f"{seq} is already used by “{text(f'shortcut.{owner}')}”.", parent=self)
+        replace = box.addButton("Replace", QMessageBox.ButtonRole.AcceptRole)
+        keep = box.addButton("Keep the original", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(keep)
+        box.exec()
+        return box.clickedButton() is replace
+
+    def filter(self, query: str) -> None:
+        """Show only the commands whose name or key contains ``query``."""
+        query = query.strip().casefold()
+        for action, edit in self.edits.items():
+            label = self.labels[action]
+            visible = not query or query in label.text().casefold() or \
+                query in edit.keySequence().toString().casefold()
+            self.form.setRowVisible(label, visible)
 
     def _cleared(self, action: str) -> None:
         if self.edits[action].keySequence().isEmpty() and shortcuts.key_for(action):

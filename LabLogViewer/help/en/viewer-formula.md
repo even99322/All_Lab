@@ -3,7 +3,7 @@
 
 ## Shortest procedure
 1. **Find the formula panel.** **FORMULA** on the Viewer's left side (1D and 2D; in 2D `x` and `y` are the heat-map axes and the second box rescales the colour values): `x = F(x, y)` above, `y = G(x, y)` below. ![](formula_panel.png)
-2. **Type expressions.** For example X `x/1e9`, Y `20*log10(|y|)`. The preview below shows the ordinary mathematical form (fractions, roots, absolute values) as you type. Blank means that axis is unchanged. ![](formula_preview.png)
+2. **Type expressions.** For example X `x/1e9`, Y `20*log10(|y|)`. While you type, a small preview pops up right under the box in ordinary mathematical form (`/` and `\frac` both show as stacked fractions; roots and absolute values too); it closes when you leave the box or press Enter. A mistake turns the box red, the preview says it cannot be shown, and the reason appears in the sidebar. Blank means that axis is unchanged (the light note beside FORMULA says so too). ![](formula_preview.png)
 3. **Switch on.** Press **Enable equations**. The button stays pressed while equations are on, and the plot updates. ![](formula_toggle_on.png)
 4. **Compare.** Press the button again to switch off: the plot returns to the plain data but the typed text is kept, so you can flip between e.g. `y^2` and `y` without retyping. Blank boxes mean no change.
 
@@ -31,6 +31,6 @@
 ## If it does not work
 - **Nothing changes after typing**: equations only apply while **Enable equations** is pressed.
 - **"Equations are available for 1D and 2D plots only."**: 3D has no equations.
-- **A red error**: the expression is malformed or uses a name that is not allowed; the message names it.
+- **A red error**: the expression is malformed or uses a name that is not allowed; the message says why (in Chinese when the interface is Chinese), e.g. "Syntax error: '(' was never closed." or "Unsupported name: z."
 - **Gaps or broken lines**: e.g. `log10` or `sqrt` of negative values, or division by zero, give non-finite points that are not drawn.
 - **"Saved Formula was invalid; identity was restored."**: a formula saved earlier is no longer valid and was cleared.

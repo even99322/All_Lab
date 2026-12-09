@@ -215,7 +215,7 @@ class FormulaBuilderDialog(QDialog):
             cu.currentTextChanged.connect(lambda _: self._timer.start())
             self.tbl.setCellWidget(r, C_UNIT, cu)
             cr = QComboBox()
-            for k, v in cg.ROLES.items():
+            for k, v in cg.role_labels().items():
                 cr.addItem(v, k)
             cr.setCurrentIndex(max(0, cr.findData(m.get("role", r0))))
             cr.currentIndexChanged.connect(lambda _: self._timer.start())

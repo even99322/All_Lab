@@ -4,6 +4,9 @@ Colours: overrides per group (light / dark application theme, white / dark
 scientific plots, annotation pens), stored in <data folder>/state/personal.json
 and applied on top of the palette defaults.
 
+Colour themes (v1.1.0): one liquid-glass preset per shade (palette.GLASS_PRESETS); free to choose,
+and the user's own colours apply on top of it.
+
 Icons: an uploaded SVG replaces a built-in icon. Only plain SVG is accepted:
 no scripts, event handlers, external links, embedded images, foreign
 content or DTD / entities; at most 256 KB; it must render.
@@ -43,6 +46,7 @@ def _data() -> dict:
         _cache = value if isinstance(value, dict) else {}
         _cache.setdefault("colors", {})
         _cache.setdefault("icons", {})
+        _cache.setdefault("presets", {})
     return _cache
 
 
@@ -64,13 +68,54 @@ def reset_cache() -> None:
     _cache = None
 
 
+# -- colour themes ---------------------------------------------------------------------
+def presets(shade: str) -> tuple[str, ...]:
+    from app.palette import GLASS_PRESETS
+
+    return tuple(GLASS_PRESETS[shade])
+
+
+def preset(shade: str) -> str:
+    """The chosen colour theme of a shade ("dark" / "light"); the first one when unset or unknown."""
+    chosen = _data().get("presets", {}).get(shade)
+    return chosen if chosen in presets(shade) else presets(shade)[0]
+
+
+def set_preset(shade: str, key: str) -> None:
+    if key not in presets(shade):
+        raise KeyError(key)
+    _data().setdefault("presets", {})[shade] = key
+    _save()
+
+
+def preset_colors(shade: str, key: str | None = None):
+    """(application colours, dark-plot colours or None) of a colour theme."""
+    from app.palette import GLASS_PRESETS
+
+    return GLASS_PRESETS[shade][key or preset(shade)]
+
+
+def base_colors(group: str):
+    """The palette object a group starts from: the chosen colour theme where there is one."""
+    from app import palette
+
+    if group == "app_dark":
+        return preset_colors("dark")[0]
+    if group == "app_light":
+        return preset_colors("light")[0]
+    if group == "plot_dark":
+        return preset_colors("dark")[1] or palette.PLOT_DARK
+    if group == "plot_white":
+        return palette.PLOT_WHITE
+    raise KeyError(group)
+
+
 # -- colours -------------------------------------------------------------------------
 def defaults(group: str) -> dict[str, str]:
     from app import palette
 
     if group in {"app_light", "app_dark", "plot_white", "plot_dark"}:
-        base = {"app_light": palette.APP_LIGHT, "app_dark": palette.APP_DARK,
-                "plot_white": palette.PLOT_WHITE, "plot_dark": palette.PLOT_DARK}[group]
+        base = base_colors(group)
         return {f.name: getattr(base, f.name) for f in dataclasses.fields(base)}
     if group == "pens":
         return dict(palette.ANNOTATION["pens"], laser=palette.ANNOTATION["laser"])
@@ -119,7 +164,10 @@ def reset_colors(group: str | None = None, key: str | None = None) -> None:
 
 
 def effective(group: str, base):
-    """``base`` (a palette dataclass) with this user's overrides applied (only once unlocked)."""
+    """``base`` (a palette dataclass) as the chosen colour theme, with this user's overrides applied (only
+    once unlocked)."""
+    if group in {"app_light", "app_dark", "plot_dark"}:
+        base = base_colors(group)
     if not overrides(group) or not colors_unlocked():
         return base
     changes = {k: v for k, v in overrides(group).items() if hasattr(base, k)}

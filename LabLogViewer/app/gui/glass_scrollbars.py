@@ -27,6 +27,16 @@ MIN_HANDLE = 28
 REFRESH_MS = 30
 
 
+def _scrollbars_fade() -> bool:
+    try:
+        from app.localization import get_localization_manager
+
+        store = getattr(get_localization_manager(), "store", None)
+        return store.scrollbar_fade() if store is not None and hasattr(store, "scrollbar_fade") else True
+    except Exception:
+        return True
+
+
 def _area_of(bar: QScrollBar) -> QAbstractScrollArea | None:
     parent = bar.parentWidget()
     while parent is not None and not isinstance(parent, QAbstractScrollArea):
@@ -108,7 +118,7 @@ class _BarGlass(QObject):
         inner = QRect(device_pad, device_pad, w - 2 * device_pad, h - 2 * device_pad)
         try:
             dark = QColor(bar.palette().color(bar.backgroundRole())).lightness() < 128
-            style = glass.DARK_STYLE if dark else glass.LIGHT_STYLE
+            style = glass.style_for(dark)
             refracted = self.renderer.refract(pixels, inner, _scaled(material, pad), dpr, edge_shade=style.edge_shade)
         except (ValueError, IndexError):
             self.image = None
@@ -161,7 +171,7 @@ class GlassScrollStyle(QProxyStyle):
 
     def styleHint(self, hint, option=None, widget=None, data=None):  # noqa: N802 - Qt API spelling
         if hint == QStyle.StyleHint.SH_ScrollBar_Transient:
-            return 1                                              # float over the content
+            return 1 if _scrollbars_fade() else 0                 # float and fade, or stay (Settings)
         if hint == QStyle.StyleHint.SH_ScrollBar_LeftClickAbsolutePosition:
             return 0
         return super().styleHint(hint, option, widget, data)
@@ -240,7 +250,7 @@ class GlassScrollStyle(QProxyStyle):
             return
         rect = handle_rect(widget)
         dark = QColor(widget.palette().color(widget.backgroundRole())).lightness() < 128
-        style = glass.DARK_STYLE if dark else glass.LIGHT_STYLE
+        style = glass.style_for(dark)
         image = helper.image if helper.image_rect == rect else None
         if helper.image_rect != rect:
             helper.schedule()

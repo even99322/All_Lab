@@ -273,6 +273,7 @@ def test_install_now_downloads_installs_and_quits(qapp, localizer, monkeypatch):
     monkeypatch.setattr(QMessageBox, "information", lambda *a: shown.append(a[2]))
     monkeypatch.setattr(QMessageBox, "warning", lambda *a: shown.append(("warn", a[2])))
     monkeypatch.setattr(QApplication, "quit", lambda: quits.append(1))
+    monkeypatch.setattr(hub_update, "exit_soon", lambda *a, **k: None)   # would os._exit the whole test run 15 s later
     assert hub_updates.install_now(None, localizer, {"version": "9.0.0", "install": {"url": "u"}})
     assert done == [{"url": "u"}] and quits == [1] and "9.0.0" in shown[-1]
 

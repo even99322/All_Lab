@@ -34,6 +34,24 @@ class AxisText:
     scale: float
 
 
+CJK_SERIF_FALLBACKS = ("Songti TC", "Songti SC", "PMingLiU", "MingLiU", "Noto Serif CJK TC", "Source Han Serif TC",
+                       "Heiti TC", "Microsoft JhengHei", "Noto Sans CJK TC")
+
+
+_families_cache: list[str] | None = None
+
+
+def _serif_families() -> list[str]:
+    global _families_cache
+    if _families_cache is None:
+        from matplotlib import font_manager
+
+        installed = {font.name for font in font_manager.fontManager.ttflist}
+        wanted = ["Times New Roman", "Times", "STIXGeneral", *CJK_SERIF_FALLBACKS]
+        _families_cache = [name for name in wanted if name in installed] + ["DejaVu Serif"]
+    return list(_families_cache)
+
+
 def si_axis(name: str, unit: str | None, values) -> AxisText:
     """Choose a readable SI prefix for an axis; non-SI units are unchanged."""
     name = str(name)
@@ -111,6 +129,10 @@ def _state(renderer) -> dict:
         "height": getattr(renderer, "_source_height", None) or getattr(renderer, "_source_height_grid", None),
         "color": getattr(renderer, "_source_color", None) or getattr(renderer, "_source_color_grid", None),
         "secondary": getattr(renderer, "_secondary_source", None),
+        "contours": int(getattr(renderer, "_contour_count", 0) or 0),
+        "cut_x": getattr(renderer, "_cut_x", None),
+        "cut_y": getattr(renderer, "_cut_y", None),
+        "ridge": list(getattr(renderer, "_ridge", []) or []),
         "secondary_opacity": float(getattr(renderer, "_secondary_opacity", 0.55)),
         "opacity": float(getattr(renderer, "_opacity", 1.0)),
         "colormap": str(getattr(renderer, "_colormap_name", "LabLog BWR")),
@@ -134,8 +156,10 @@ def _transform_text(grid) -> str:
 
 
 def _value_label(grid) -> str:
-    unit = f" ({grid.z_unit})" if getattr(grid, "z_unit", None) else ""
-    transform = _transform_text(grid)
+    from app.visualization3d.renderer import value_title
+
+    transform, unit = value_title(grid)
+    unit = f" ({unit})" if unit else ""
     return f"{grid.z_name} — {transform}{unit}" if transform not in {"Raw", "raw"} else f"{grid.z_name}{unit}"
 
 
@@ -215,6 +239,7 @@ def _render_surface_family(fig, ax, state, colors):
         # Dense fills are embedded as 300-dpi raster in PDF/SVG; text, ticks and
         # axes stay vector (small files, journal practice).
         floor_fill.set_rasterized(True)
+    _publication_overlays(ax, state, xs, ys, hz, cz, x_text, y_text, floor, (low, high), colors)
     xlim = (float(xs.min()) / x_text.scale, float(xs.max()) / x_text.scale)
     ylim = (float(ys.min()) / y_text.scale, float(ys.max()) / y_text.scale)
     reference = _reference_height(state["reference_mode"], state["reference_value"], z_low, z_high)
@@ -228,6 +253,38 @@ def _render_surface_family(fig, ax, state, colors):
     ax.set_zlabel(_value_label(height), labelpad=10)
     color_label = _value_label(color)
     _colorbar(fig, cmap, norm, color_label, colors)
+
+
+def _publication_overlays(ax, state, xs, ys, hz, cz, x_text, y_text, floor, limits, colors) -> None:
+    """v1.0.11: contour lines on the floor, the X / Y cut curves and the traced dip / peak, as in the 3D view."""
+    from app.visualization3d.overlays import CUT_RGB, RIDGE_RGB, contour_levels
+
+    if state.get("geometry") == "Waterfall":
+        return
+    levels = contour_levels(limits, state.get("contours", 0))
+    if levels.size:
+        grid = build_display_grid(xs, ys, cz, max_vertices=FLOOR_BUDGET)
+        FX, FY = np.meshgrid(grid.x_centers / x_text.scale, grid.y_centers / y_text.scale)
+        ax.contour(FX, FY, grid.heights, levels=levels, zdir="z", offset=floor, colors=[colors.text],
+                   linewidths=0.6)
+    cut = tuple(channel / 255 for channel in CUT_RGB)
+    if state.get("cut_x") is not None:
+        column = int(np.nanargmin(np.abs(xs - float(state["cut_x"]))))
+        ax.plot(np.full(ys.shape, xs[column] / x_text.scale), ys / y_text.scale, hz[:, column], color=cut,
+                linewidth=1.6, zorder=10)
+    if state.get("cut_y") is not None:
+        row = int(np.nanargmin(np.abs(ys - float(state["cut_y"]))))
+        ax.plot(xs / x_text.scale, np.full(xs.shape, ys[row] / y_text.scale), hz[row, :], color=cut,
+                linewidth=1.6, zorder=10)
+    ridge = state.get("ridge") or []
+    if ridge:
+        rx = np.array([x for x, _y in ridge])
+        ry = np.array([y for _x, y in ridge])
+        columns = [int(np.nanargmin(np.abs(xs - x))) for x in rx]
+        rows = [int(np.nanargmin(np.abs(ys - y))) for y in ry]
+        rz = hz[rows, columns]
+        ax.plot(rx / x_text.scale, ry / y_text.scale, rz, color=tuple(c / 255 for c in RIDGE_RGB),
+                linewidth=1.6, marker="o", markersize=2.5, zorder=11)
 
 
 def _render_points(fig, ax, state, colors):
@@ -285,8 +342,9 @@ def render_renderer_publication(renderer, *, image_format: str = "png", plot_col
     if image_format not in {"png", "pdf", "svg"}:
         raise ValueError(f"Unsupported publication format: {image_format}")
     style = {
-        "font.family": "serif",
-        "font.serif": ["Times New Roman", "Times", "STIXGeneral", "DejaVu Serif"],
+        # An explicit family list (Matplotlib falls back glyph by glyph only along font.family): Latin serif
+        # first, then an installed CJK face, so Chinese channel names (e.g. 磁鐵 A 電流) are not boxes.
+        "font.family": _serif_families(),
         "mathtext.fontset": "stix",
         "axes.labelsize": 13,
         "svg.fonttype": "none",

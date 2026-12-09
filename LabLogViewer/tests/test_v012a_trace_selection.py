@@ -168,7 +168,7 @@ def test_plain_click_and_sweep_jump_reset_selection(qapp, tmp_path):
     _click_row(window, 50)
     assert window.trace_selection.ordered_selection() == (50,)
     assert window.trace_selection.active_trace == window.trace_selection.anchor_trace == 50
-    window.entry_spin.setValue(100)
+    window.entry_spin.setValue(101)
     assert window.trace_selection.ordered_selection() == (100,)
     assert window.log_entries.current_row() == 100
     window.close()

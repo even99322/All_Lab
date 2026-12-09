@@ -39,8 +39,20 @@ _DRAG_INTERVAL_MS = 60     # throttle while a dial is being dragged
 _SETTLE_MS = 120
 
 
+def glass_quality() -> str:
+    """Settings › Appearance › Glass quality: auto / high / light / off."""
+    try:
+        from app.localization import get_localization_manager
+
+        store = getattr(get_localization_manager(), "store", None)
+        return store.glass_quality() if store is not None and hasattr(store, "glass_quality") else "auto"
+    except Exception:
+        return "auto"
+
+
 def optical_glass_available() -> bool:
-    return _OPTICAL_ENABLED
+    """Refraction runs for quality auto / high; light uses tint and rim only, off a solid surface."""
+    return _OPTICAL_ENABLED and glass_quality() in ("auto", "high")
 
 
 def _pixels(image: QImage) -> np.ndarray:
@@ -291,7 +303,7 @@ class GlassRenderer:
         if kernel is None:
             if len(self._kernels) > 24:
                 self._kernels.clear()
-            kernel = self._kernels[key] = material.build_kernel(w, h, h / 2.0, dpr)
+            kernel = self._kernels[key] = material.build_kernel(w, h, capsule_scale(h), dpr)
         gx, gy = rect.x() - pad, rect.y() - pad
         gw, gh = w + 2 * pad, h + 2 * pad
         bh, bw = backdrop.shape[:2]
@@ -341,11 +353,53 @@ def _glass_style(values: dict) -> GlassStyle:
 # Values: app/palette.py GLASS_MATERIAL.
 LIGHT_STYLE = _glass_style(GLASS_MATERIAL["light"])
 DARK_STYLE = _glass_style(GLASS_MATERIAL["dark"])
+_THEMED: dict = {}
+
+
+def style_for(dark: bool) -> GlassStyle:
+    """The glass of the current colour theme (v1.1.0): its own tint and shades, worked out from its colours
+    (palette.glass_material_for); the shipped look when the theme's shade is not the one asked for."""
+    try:
+        from app.palette import _is_dark, glass_material_for
+        from app.theme import current_theme_colors
+
+        colors = current_theme_colors()
+        if _is_dark(colors) != bool(dark):
+            return DARK_STYLE if dark else LIGHT_STYLE
+        style = _THEMED.get(colors)
+        if style is None:
+            if len(_THEMED) > 16:
+                _THEMED.clear()
+            style = _THEMED[colors] = _glass_style(glass_material_for(colors))
+        return style
+    except Exception:  # noqa: BLE001 - decoration only
+        return DARK_STYLE if dark else LIGHT_STYLE
+
+
+def capsule_scale(height: float) -> float:
+    """Corner scale of a glass capsule: min(h/2, 13) (v1.0.11, the G3 rule of the toolbar carriers)."""
+    return min(height / 2.0, 13.0)
 
 
 def paint_glass(painter: QPainter, rect: QRectF, refracted: QImage | None, style: GlassStyle) -> None:
-    """Composite shadow, refracted body, tint, sheen and Fresnel rim."""
-    radius = rect.height() / 2.0
+    """Composite shadow, refracted body, tint, sheen and Fresnel rim (quality off: a solid capsule).
+
+    v1.0.11: the outline is a G3 rounded rectangle with corner scale min(h/2, 13), like the Solara
+    toolbar carriers (thin scroll handles stay full capsules)."""
+    from app.solara.geometry import g3_path
+
+    radius = capsule_scale(rect.height())
+    if glass_quality() == "off":
+        from app.theme import current_theme_colors
+
+        colors = current_theme_colors()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QColor(colors.border))
+        painter.setBrush(QColor(colors.control))
+        painter.drawPath(g3_path(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5))
+        painter.restore()
+        return
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -353,11 +407,9 @@ def paint_glass(painter: QPainter, rect: QRectF, refracted: QImage | None, style
     for layer in range(style.shadow_layers, 0, -1):
         spread = layer * 0.9
         painter.setBrush(QColor(*GLASS_SHADOW_RGB, style.shadow_alpha))
-        painter.drawRoundedRect(rect.adjusted(-spread, -spread + 1.0, spread, spread + style.shadow_offset),
-                                radius + spread, radius + spread)
-    path = QPainterPath()
-    path.addRoundedRect(rect, radius, radius)
-    painter.setClipPath(path)
+        painter.drawPath(g3_path(rect.adjusted(-spread, -spread + 1.0, spread, spread + style.shadow_offset),
+                                 radius + spread))
+    painter.setClipPath(g3_path(rect, radius))
     if refracted is not None:
         painter.drawImage(rect, refracted)
     else:
@@ -378,13 +430,13 @@ def paint_glass(painter: QPainter, rect: QRectF, refracted: QImage | None, style
     painter.setClipping(False)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(style.hairline, 1.0))
-    painter.drawRoundedRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5), radius + 0.5, radius + 0.5)
+    painter.drawPath(g3_path(rect.adjusted(-0.5, -0.5, 0.5, 0.5), radius + 0.5))
     rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
     rim.setColorAt(0.0, QColor(*GLASS_SPECULAR_RGB, style.rim_top))
     rim.setColorAt(0.5, QColor(*GLASS_SPECULAR_RGB, style.rim_top // 5))
     rim.setColorAt(1.0, QColor(*GLASS_SPECULAR_RGB, style.rim_bottom))
     painter.setPen(QPen(QBrush(rim), 1.2))
-    painter.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), radius - 0.6, radius - 0.6)
+    painter.drawPath(g3_path(rect.adjusted(0.6, 0.6, -0.6, -0.6), radius - 0.6))
     painter.restore()
 
 
@@ -416,6 +468,7 @@ class _GlassPaint:
         self._glass_followup.setSingleShot(True)
         self._glass_followup.timeout.connect(self._refresh_glass)
         self.setAutoFillBackground(False)
+        self.setProperty("solaraSurface", True)
         self._connect_glass_manager()
 
     @property
@@ -468,6 +521,8 @@ class _GlassPaint:
         for group in self._glass_groups():
             clusters: list[QRect] = []
             for widget in sorted(group, key=lambda w: w.mapTo(self, QPoint(0, 0)).x()):
+                if widget.property("solaraOwnCarrier"):
+                    continue                       # e.g. the light switch draws its own capsule
                 geometry = QRect(widget.mapTo(self, QPoint(0, 0)), widget.size())
                 if clusters and geometry.left() - clusters[-1].right() <= _CAPSULE_GAP:
                     clusters[-1] = clusters[-1].united(geometry)
@@ -515,6 +570,14 @@ class _GlassPaint:
         return _pixels(backdrop), QPoint(round(origin.x() * dpr), round(origin.y() * dpr))
 
     def _refresh_glass(self) -> None:
+        from app.solara.engine import engine
+
+        if not engine().active:                  # Off: refract like the original program
+            return self._refresh_glass_optical()
+        self._glass_images = {}                  # Solara draws wells; no optical glass to refract
+        self.update()
+
+    def _refresh_glass_optical(self) -> None:
         self._connect_glass_manager()
         if not self._glass_enabled or not self.isVisible() or not self.parentWidget():
             self._glass_images = {}
@@ -525,7 +588,7 @@ class _GlassPaint:
             dpr = self.devicePixelRatioF()
             pad = material.pad_px(dpr)
             backdrop, origin = self._capture_backdrop(dpr, pad)
-            style = DARK_STYLE if self._glass_dark else LIGHT_STYLE
+            style = style_for(self._glass_dark)
             images = {}
             for rect in self.capsule_rects():
                 device = QRect(origin.x() + round(rect.x() * dpr), origin.y() + round(rect.y() * dpr),
@@ -540,6 +603,23 @@ class _GlassPaint:
         self.update()
 
     def _paint_glass(self) -> None:
+        """Solara: each group of related controls shares one well (toolbar carrier, L-1)."""
+        from app.solara.engine import engine
+
+        light = engine()
+        if not light.active:                       # Off: the program's own glass
+            return self._paint_glass_optical()
+        from app.solara.geometry import control_radius
+        from app.solara.paint import paint_well
+
+        painter = QPainter(self)
+        for rect in self.capsule_rects():
+            area = QRectF(rect).adjusted(0.5, 1.5, -0.5, -1.5)
+            paint_well(painter, area, min(area.height() / 2.0, 13.0), light.state, light.palette,
+                       density=light.density)
+        painter.end()
+
+    def _paint_glass_optical(self) -> None:
         rects = self.capsule_rects()
         if rects != self._glass_rects:
             # Controls moved (splitter drag, relayout): repaint now with the
@@ -547,7 +627,7 @@ class _GlassPaint:
             self._glass_rects = rects
             if self._glass_enabled and self.isVisible():
                 self._glass_timer.start(_SETTLE_MS)
-        style = DARK_STYLE if self._glass_dark else LIGHT_STYLE
+        style = style_for(self._glass_dark)
         by_size = {(key[2], key[3]): image for key, image in self._glass_images.items()}
         painter = QPainter(self)
         for rect in rects:

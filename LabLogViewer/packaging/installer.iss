@@ -37,9 +37,9 @@ Source: "..\dist\LabLogViewer\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 Source: "..\icons\app\*.ico"; DestDir: "{app}\shortcut_icons"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\LabLogViewer"; Filename: "{app}\LabLogViewer.exe"; IconFilename: "{app}\shortcut_icons\app_icon_{code:IconNumber}.ico"
+Name: "{group}\LabLogViewer"; Filename: "{app}\LabLogViewer.exe"; IconFilename: "{app}\shortcut_icons\app_icon_{code:IconNumber}.ico"; AppUserModelID: "LabLogViewer.App"
 Name: "{group}\{cm:UninstallProgram,LabLogViewer}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\LabLogViewer"; Filename: "{app}\LabLogViewer.exe"; Tasks: desktopicon; IconFilename: "{app}\shortcut_icons\app_icon_{code:IconNumber}.ico"
+Name: "{autodesktop}\LabLogViewer"; Filename: "{app}\LabLogViewer.exe"; Tasks: desktopicon; IconFilename: "{app}\shortcut_icons\app_icon_{code:IconNumber}.ico"; AppUserModelID: "LabLogViewer.App"
 
 [Registry]
 ; v1.0.5: lablogviewer:// links (the Hub web page "open in LabLogViewer" button)

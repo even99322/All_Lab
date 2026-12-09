@@ -98,3 +98,33 @@ def relative_luminance(color: tuple[int, int, int]) -> float:
 
 def contrast_against_white(color: tuple[int, int, int]) -> float:
     return 1.05 / (relative_luminance(color) + 0.05)
+
+
+def _contrast(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    la, lb = relative_luminance(a), relative_luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def readable_on(color: tuple[int, int, int], background: str | tuple[int, int, int],
+                minimum: float = 3.0) -> tuple[int, int, int]:
+    """``color`` itself when it stands out from ``background`` (contrast >= ``minimum``);
+    otherwise the same hue made lighter (dark backgrounds) or darker (light ones) until it does.
+    On the usual white plots the trace colours are never changed."""
+    import colorsys
+
+    if isinstance(background, str):
+        value = background.lstrip("#")
+        background = (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
+    color = tuple(int(c) for c in color[:3])
+    if relative_luminance(background) > 0.85 or _contrast(color, background) >= minimum:
+        return color                                   # white plots keep their exact colours
+    h, l, s = colorsys.rgb_to_hls(*(c / 255.0 for c in color))
+    lighter = relative_luminance(background) < 0.18
+    best = color
+    for step in range(1, 21):
+        l2 = l + (1.0 - l) * step / 20.0 if lighter else l * (1.0 - step / 20.0)
+        candidate = tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, l2, s))
+        best = candidate
+        if _contrast(candidate, background) >= minimum:
+            break
+    return best

@@ -7,6 +7,8 @@ interrupted batch can be resumed. Name clashes ask Replace / Skip / Keep both.
 """
 from __future__ import annotations
 
+from app.core.prefs import prefs
+
 import os
 import subprocess
 import sys
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import labber_db
+from app.gui.convert_dialog import _browser_marks
 
 INPUT_FILTER = "Measurement data (*.nc *.zip *.hdf5 *.h5);;All files (*)"
 
@@ -35,7 +38,33 @@ def _tr(text: str) -> str:
 
 
 def _settings() -> QSettings:
-    return QSettings("CCU QEL", "LabLogViewer")
+    return prefs()
+
+
+SKIPPED_KEY = "labberdb/skipped"          # v1.0.11: sources the user chose "Skip This File" for
+
+
+def skipped_sources() -> set[str]:
+    import json
+
+    try:
+        value = json.loads(str(_settings().value(SKIPPED_KEY, "[]") or "[]"))
+    except ValueError:
+        return set()
+    return {str(v) for v in value} if isinstance(value, list) else set()
+
+
+def _save_skipped(sources) -> None:
+    import json
+
+    _settings().setValue(SKIPPED_KEY, json.dumps(sorted(sources)))
+
+
+def _source_key(source) -> str:
+    try:
+        return str(Path(str(source)).expanduser().resolve())
+    except OSError:
+        return str(source)
 
 
 @dataclass
@@ -55,8 +84,10 @@ class _Worker(QObject):
     failed = Signal(str)
     finished = Signal()
 
-    def __init__(self, job: str, inputs, root: str, project: str, local_cache: bool, resume: bool, rebuild: bool):
+    def __init__(self, job: str, inputs, root: str, project: str, local_cache: bool, resume: bool, rebuild: bool,
+                 marks=None):
         super().__init__()
+        self.marks = marks or {}
         self.job, self.inputs, self.root, self.project = job, list(inputs), root, project
         self.local_cache, self.resume, self.rebuild = local_cache, resume, rebuild
         self.stop = False
@@ -72,7 +103,7 @@ class _Worker(QObject):
                     self.inputs, self.root, project=self.project,
                     progress=lambda a, b, name: self.progress.emit(a, b, name),
                     cancel=lambda: self.stop, on_conflict=self._ask, local_cache=self.local_cache,
-                    resume=self.resume, activity=self.activity.emit)
+                    resume=self.resume, activity=self.activity.emit, marks=self.marks)
             self.result.emit(out)
         except Exception as error:  # noqa: BLE001 - shown in the dialog
             self.failed.emit(f"{type(error).__name__}: {error}")
@@ -117,6 +148,7 @@ class LabberDatabaseDialog(QDialog):
     """Import Lab Control data into a Labber database folder (the folder that holds Database.hdf5)."""
 
     imported = Signal(str)                    # database root, after a batch that wrote something
+    marks_source = None                       # v1.0.11: callable -> {resolved path: Browser tags / star}
 
     def __init__(self, parent=None, inputs=(), root: str = ""):
         super().__init__(parent)
@@ -179,7 +211,23 @@ class LabberDatabaseDialog(QDialog):
         self.resume_check.setChecked(s.value("labberdb/resume", False) in (True, "true"))
         lay.addWidget(self.cache_check)
         lay.addWidget(self.resume_check)
+        skip_row = QHBoxLayout()
+        self.auto_skip_check = QCheckBox("Skip files I skipped before (no question when the name is taken)")
+        self.auto_skip_check.setObjectName("labberDbAutoSkip")
+        self.auto_skip_check.setChecked(s.value("labberdb/auto_skip", True) not in (False, "false"))
+        self.clear_skipped_button = QPushButton("Clear Skip List")
+        self.clear_skipped_button.setObjectName("labberDbClearSkipped")
+        self.clear_skipped_button.clicked.connect(self._clear_skipped)
+        skip_row.addWidget(self.auto_skip_check, 1)
+        skip_row.addWidget(self.clear_skipped_button)
+        lay.addLayout(skip_row)
+        self._refresh_skip_count()
 
+        self.busy_note = QLabel("⚠ " + 'While importing, keep the source files and this database closed in other programs (Labber, Lab Control, another LabLogViewer). A file in use is treated as still being written and is not imported, so nothing is written twice or half-written.')        # v1.0.11: the protection against files in use
+        self.busy_note.setObjectName("conversionBusyNote")
+        self.busy_note.setWordWrap(True)
+        self.busy_note.setStyleSheet("color: palette(placeholder-text);")
+        lay.addWidget(self.busy_note)
         self.progress = QProgressBar()
         self.progress.setValue(0)
         lay.addWidget(self.progress)
@@ -334,6 +382,7 @@ class LabberDatabaseDialog(QDialog):
         s.setValue("labberdb/project", self.project_edit.text().strip())
         s.setValue("labberdb/local_cache", self.cache_check.isChecked())
         s.setValue("labberdb/resume", self.resume_check.isChecked())
+        s.setValue("labberdb/auto_skip", self.auto_skip_check.isChecked())
         self.report = None
         self.log.clear()
         self.progress.setRange(0, 0)
@@ -341,7 +390,8 @@ class LabberDatabaseDialog(QDialog):
                                 .get(job, "Checking the inputs…")))
         self.thread = QThread(self)
         self.worker = _Worker(job, self.inputs(), self.root(), self.project_edit.text().strip(),
-                              self.cache_check.isChecked(), self.resume_check.isChecked(), rebuild)
+                              self.cache_check.isChecked(), self.resume_check.isChecked(), rebuild,
+                              _browser_marks(self.marks_source) if job == "import" else None)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self._on_progress)
@@ -372,7 +422,23 @@ class LabberDatabaseDialog(QDialog):
         elif stage in self.STAGES:
             self.status.setText(_tr(self.STAGES[stage]) + f" · {name}")
 
+    def _refresh_skip_count(self) -> None:
+        count = len(skipped_sources())
+        self.clear_skipped_button.setEnabled(count > 0)
+        self.clear_skipped_button.setToolTip(_tr("Files on the skip list:") + f" {count}")
+
+    def _clear_skipped(self) -> None:
+        _save_skipped(set())
+        self._refresh_skip_count()
+        self.log.appendPlainText(_tr("The skip list is empty: those files will be asked about again."))
+
     def _on_conflict(self, request: _Conflict) -> None:
+        key = _source_key(request.source)
+        if self.auto_skip_check.isChecked() and key in skipped_sources():
+            request.action = "skip"                    # skipped before: no question this time
+            self.log.appendPlainText(f"↷ {Path(str(request.source)).name} · " + _tr("skipped before, skipped again"))
+            request.ready.set()
+            return
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(_tr("A file with this name already exists"))
@@ -387,6 +453,9 @@ class LabberDatabaseDialog(QDialog):
         box.exec()
         clicked = box.clickedButton()
         request.action = "replace" if clicked is replace else "keep" if clicked is keep else "skip"
+        if request.action == "skip" and clicked is skip:   # remembered for next time
+            _save_skipped(skipped_sources() | {key})
+            self._refresh_skip_count()
         request.ready.set()
 
     def _on_result(self, report) -> None:
@@ -501,9 +570,10 @@ def report_lines(report) -> list[str]:
     return lines
 
 
-def open_labber_database(parent, inputs=(), root: str = "") -> LabberDatabaseDialog:
+def open_labber_database(parent, inputs=(), root: str = "", marks_source=None) -> LabberDatabaseDialog:
     """Open the dialog (non-modal); keeps a reference on ``parent``."""
     dialog = LabberDatabaseDialog(parent, inputs, root)
+    dialog.marks_source = marks_source
     dialogs = getattr(parent, "_labber_db_dialogs", None)
     if dialogs is None:
         dialogs = []

@@ -7,11 +7,11 @@ from io import BytesIO
 from matplotlib.figure import Figure
 from matplotlib.widgets import SpanSelector
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QMenu, QScrollArea, QToolButton,
-    QVBoxLayout, QWidget, QSplitter,
+    QSizePolicy, QVBoxLayout, QWidget, QSplitter,
 )
 from matplotlib.ticker import MaxNLocator
 from pathlib import Path
@@ -63,17 +63,151 @@ def _normalize_surfaces(surfaces, right, bottom):
              for surface in surfaces]
     return moved, QSize(max(1, right - left), max(1, bottom - top))
 
+def set_navigation(toolbars, tool):
+    """One tool for every pane of a view (the Viewer's way): "pan" = drag moves the plot, "zoom" = drag a box,
+    anything else = the pointer. Drives each pane's (hidden) matplotlib toolbar."""
+    want = {"pan": "PAN", "zoom": "ZOOM"}.get(tool, "NONE")
+    for tb in toolbars:
+        current = getattr(getattr(tb, "mode", None), "name", "NONE")
+        if current == want:
+            continue
+        if current == "PAN":
+            tb.pan()                                   # toggles it off
+        elif current == "ZOOM":
+            tb.zoom()
+        if want == "PAN":
+            tb.pan()
+        elif want == "ZOOM":
+            tb.zoom()
+
+
+def wire_navigation(controls, toolbars):
+    """Follow the tool row (Pointer / Move / Share / Zoom) on the panes ``toolbars()`` returns."""
+    def apply(*_):
+        set_navigation(toolbars(), controls.tool)
+    for signal in (controls.zoom_changed, controls.pan_changed, controls.mode_changed):
+        signal.connect(apply)
+
+
+def _fmt_value(value):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    return f"{value:.6g}" if np.isfinite(value) else "—"
+
+
+def _unit_of(text):
+    """The unit in an axis label: "Frequency (GHz)" → "GHz", "Magnitude (dB)" → "dB"; none → ""."""
+    import re
+
+    found = re.findall(r"[\(\[]([^()\[\]]{1,12})[\)\]]", text or "")
+    return found[-1].strip() if found else ""
+
+
+def cursor_readout(event):
+    """"x = … GHz    y = …    z = … dB" under the mouse (z: the value of a 2D map / image there), or None.
+    Compact (units only) so it fits in a tool row; the axis names are on the plot itself."""
+    ax = event.inaxes
+    if ax is None or event.xdata is None or event.ydata is None:
+        return None
+
+    def part(letter, value, label):
+        unit = _unit_of(label)
+        return f"{letter} = {_fmt_value(value)}" + (f" {unit}" if unit else "")
+
+    parts = [part("x", event.xdata, ax.get_xlabel()), part("y", event.ydata, ax.get_ylabel())]
+    for artist in list(ax.images) + [c for c in ax.collections if type(c).__name__ in ("QuadMesh", "PolyQuadMesh")]:
+        try:
+            if not artist.contains(event)[0]:
+                continue
+            value = artist.get_cursor_data(event)
+        except Exception:                                # noqa: BLE001 - a readout never breaks the plot
+            continue
+        if value is None:
+            continue
+        colorbar = getattr(artist, "colorbar", None)
+        label = (colorbar.ax.get_ylabel() if colorbar is not None else "") or ax.get_title()
+        value = np.ravel(np.ma.filled(np.ma.asarray(value, dtype=float), np.nan))
+        parts.append(part("z", value[0] if value.size else np.nan, label))
+        break
+    return "    ".join(parts)
+
+
+EMPTY_READOUT = "x = —    y = —"
+
+
+def readout_label(parent=None):
+    from PySide6.QtWidgets import QLabel
+    from app.gui.fonts import mono_family
+
+    label = QLabel(EMPTY_READOUT, parent)
+    label.setObjectName("plotReadout")
+    label.setStyleSheet(f"font-family: '{mono_family()}'; padding: 0 6px;")
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return label
+
+
+def attach_readout(label, canvases):
+    """Follow the mouse over ``canvases`` with ``label`` (the Viewer's X / Y / Z readout)."""
+    def moved(event):
+        text = cursor_readout(event)
+        if text is not None:
+            label.setText(text)
+
+    def left(_event):
+        label.setText(EMPTY_READOUT)
+    for canvas in canvases:
+        canvas.mpl_connect("motion_notify_event", moved)
+        canvas.mpl_connect("axes_leave_event", left)
+
+
+def add_navigation_actions(menu, toolbar):
+    """The matplotlib toolbar's other functions, now in the plot's right-click menu."""
+    menu.addSeparator()
+    menu.addAction("Back", toolbar.back)
+    menu.addAction("Forward", toolbar.forward)
+    menu.addAction("Subplots...", toolbar.configure_subplots)
+    if hasattr(toolbar, "edit_parameters"):
+        menu.addAction("Customize...", toolbar.edit_parameters)
+
+
 class _CanvasWidget(QWidget):
-    def __init__(self, figsize, parent=None, scroll=False):
+    def __init__(self, figsize, parent=None, scroll=False, tool_row=False):
         super().__init__(parent)
         self.setObjectName("analysisCanvasPane")
         self.fig = Figure(figsize=figsize)
         self.canvas = FigureCanvasQTAgg(self.fig)
         self._plot_colors = WHITE_PLOT
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        self.toolbar.hide()            # like the Viewer: one tool row per view, not one per pane
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.toolbar)
+        self.tool_row = None
+        if tool_row:                   # a stand-alone plot (one per tab): its own single tool row
+            self.tool_row = QWidget(self)
+            row = QHBoxLayout(self.tool_row)
+            row.setContentsMargins(4, 0, 4, 0)
+            row.setSpacing(3)
+            self.row_controls = PlotInteractionControls(self.tool_row, ANALYSIS_ICON_SIZE, zoom=True)
+            for wdg in (self.row_controls.btn_share, self.row_controls.scope_label, self.row_controls.scope_combo):
+                wdg.hide()             # sharing needs a multi-pane owner
+            wire_navigation(self.row_controls, lambda: [self.toolbar])
+            row.addWidget(self.row_controls)
+            row.addStretch(1)
+            self.readout = readout_label(self.tool_row)
+            attach_readout(self.readout, [self.canvas])
+            row.addWidget(self.readout)
+            # v1.1.0: one row high; the extra height goes to the plot (it used to split it with the plot)
+            self.tool_row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            for name, text, slot in (("view_all", "View All", lambda: self.view_all()),
+                                     ("copy", "Copy Plot", lambda: self.copy_plot()),
+                                     ("save", "Save Plot...", lambda: self.save_plot_dialog())):
+                button = make_icon_only(QToolButton(self.tool_row), name, text, ANALYSIS_ICON_SIZE, flat=True)
+                button.clicked.connect(slot)
+                row.addWidget(button)
+            lay.addWidget(self.tool_row)
         self.scroll = None
         if scroll:  # 空間不足時可捲動，不會把圖擠扁
             self.scroll = QScrollArea()
@@ -81,7 +215,8 @@ class _CanvasWidget(QWidget):
             self.scroll.setWidget(self.canvas)
             lay.addWidget(self.scroll)
         else:
-            lay.addWidget(self.canvas)
+            lay.addWidget(self.canvas, 1)
+        self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._share_mode = False
         self._plot_owner = None
         self._pane_id = None
@@ -136,6 +271,9 @@ class _CanvasWidget(QWidget):
                 legend.get_frame().set_edgecolor(colors.border)
                 for label in legend.get_texts():
                     label.set_color(colors.text)
+            from app.theme import recolour_guide_lines
+
+            recolour_guide_lines(axis, colors.secondary)    # neutral guides follow the theme (v1.1.0)
         if draw:
             self.canvas.draw_idle()
 
@@ -232,7 +370,8 @@ class _CanvasWidget(QWidget):
 
     def _show_context_menu(self, point):
         menu = QMenu(self.canvas)
-        menu.addAction("View All", self.view_all)
+        menu.addAction("View All", self.view_all)             # 2026-12-05: view first, then copy / save
+        add_navigation_actions(menu, self.toolbar)
         menu.addSeparator()
         menu.addAction("Copy Plot", self.copy_plot)
         menu.addAction("Save Plot...", self.save_plot_dialog)
@@ -260,16 +399,20 @@ class DataPlotWidget(QWidget):
             self, copy_active=self.copy_active, copy_all=self.copy_all,
             save_active=self.save_active_dialog, save_all=self.save_all_dialog,
         )
-        self.interaction_controls = PlotInteractionControls(self, ANALYSIS_ICON_SIZE)
+        self.interaction_controls = PlotInteractionControls(self, ANALYSIS_ICON_SIZE, zoom=True)
         self.pointer_button = self.interaction_controls.btn_pointer
         self.share_button = self.interaction_controls.btn_share
         self.cmb_drag_scope = self.interaction_controls.scope_combo
         self.interaction_controls.mode_changed.connect(self.set_share_mode)
+        wire_navigation(self.interaction_controls, lambda: [self.map_pane.toolbar, self.slice_pane.toolbar])
         actions = QHBoxLayout()
         for widget in (self.view_all_button, self.copy_button, self.save_button):
             actions.addWidget(widget)
         actions.addWidget(self.interaction_controls)
         actions.addStretch(1)
+        self.readout = readout_label(self)
+        attach_readout(self.readout, [self.map_pane.canvas, self.slice_pane.canvas])
+        actions.addWidget(self.readout)
         self.splitter = QSplitter(Qt.Orientation.Vertical, self)
         self.splitter.addWidget(self.map_pane)
         self.splitter.addWidget(self.slice_pane)
@@ -279,7 +422,14 @@ class DataPlotWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(actions)
-        layout.addWidget(self.splitter)
+        layout.addWidget(self.splitter, 1)            # the plots take the spare height, not the tool row
+        # After a resize, splitter drag or side-by-side / stacked flip, fit the margins to the new
+        # size once it settles (otherwise titles and labels keep the old margins and get cut off).
+        self._relayout_timer = QTimer(self)
+        self._relayout_timer.setSingleShot(True)
+        self._relayout_timer.setInterval(120)
+        self._relayout_timer.timeout.connect(self._relayout_figures)
+        self.splitter.splitterMoved.connect(lambda *_: self._relayout_timer.start())
         self.view_all_button.clicked.connect(self.view_all)
         self.f = None
         self.yv = None
@@ -580,6 +730,36 @@ class DataPlotWidget(QWidget):
         self.zoom = bool(on)
         if self.db is not None:
             self._update()
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt API
+        """Map and slice side by side; stacked only when the area is taller than wide (portrait).
+
+        v1.1.0: side by side is the fitting layout the user wants; the old 1.8–2.4 thresholds stacked them
+        as soon as the area grew a little taller (e.g. once the output row left the top)."""
+        super().resizeEvent(event)
+        w, h = self.width(), max(1, self.height())
+        current = self.splitter.orientation()
+        want = current
+        if current == Qt.Orientation.Vertical and w / h > 1.1:
+            want = Qt.Orientation.Horizontal
+        elif current == Qt.Orientation.Horizontal and w / h < 0.9:     # hysteresis: no flipping back and forth
+            want = Qt.Orientation.Vertical
+        if want != current:
+            sizes = self.splitter.sizes()
+            total = sum(sizes) or 1
+            ratio = sizes[0] / total
+            self.splitter.setOrientation(want)
+            self.splitter.setSizes([round(ratio * 1000), round((1 - ratio) * 1000)])
+        self._relayout_timer.start()
+
+    def _relayout_figures(self):
+        for pane in (self.map_pane, self.slice_pane):
+            if pane.fig.axes and pane.canvas.width() > 10 and pane.canvas.height() > 10:
+                try:
+                    pane.fig.tight_layout()
+                except Exception:          # a layout warning must never break the preview
+                    continue
+                pane.canvas.draw_idle()
 
     def layout_state(self):
         sizes = self.splitter.sizes()
@@ -1022,16 +1202,20 @@ class PhasePlotWidget(QWidget):
             self, copy_active=self.copy_active, copy_all=self.copy_all,
             save_active=self.save_active_dialog, save_all=self.save_all_dialog,
         )
-        self.interaction_controls = PlotInteractionControls(self, ANALYSIS_ICON_SIZE)
+        self.interaction_controls = PlotInteractionControls(self, ANALYSIS_ICON_SIZE, zoom=True)
         self.pointer_button = self.interaction_controls.btn_pointer
         self.share_button = self.interaction_controls.btn_share
         self.cmb_drag_scope = self.interaction_controls.scope_combo
         self.interaction_controls.mode_changed.connect(self.set_share_mode)
+        wire_navigation(self.interaction_controls, lambda: [pane.toolbar for pane in self.panes])
         toolbar = QHBoxLayout()
         for widget in (self.view_all_button, self.copy_button, self.save_button):
             toolbar.addWidget(widget)
         toolbar.addWidget(self.interaction_controls)
         toolbar.addStretch(1)
+        self.readout = readout_label(self)
+        attach_readout(self.readout, [pane.canvas for pane in self.panes])
+        toolbar.addWidget(self.readout)
 
         self.left_splitter = QSplitter(Qt.Orientation.Vertical)
         self.left_splitter.addWidget(self.panes[0])

@@ -39,9 +39,15 @@ def test_phase_delay_removes_a_cable_delay_and_is_fitted_back():
     tau = 37.5                                            # ns
     resonance = 1 - 0.8 / (1 + 2j * (f_ghz - 5.0) / 0.01)  # a dip in the middle
     measured = 0.3 * resonance * np.exp(-2j * np.pi * f_ghz * 1e9 * tau * 1e-9)
-    assert calculate_phase_delay_ns(f_ghz, measured, "GHz") == pytest.approx(tau, rel=1e-3)
+    # 2026-12-05: Auto makes the plain phase as smooth as possible (not the exact cable delay): with a resonance
+    # in the band that can be a hair off the cable delay, never rougher and never cut at ±180°
+    found = calculate_phase_delay_ns(f_ghz, measured, "GHz")
+    assert found == pytest.approx(tau, abs=0.1)
+    plain = lambda t: np.degrees(np.angle(measured * delay_phasor(f_ghz, t, "GHz")))
+    assert np.ptp(plain(found)) <= np.ptp(plain(tau)) + 1e-6
+    assert not np.any(np.abs(np.diff(plain(found))) > 180)
     # same data with X in Hz
-    assert calculate_phase_delay_ns(f_ghz * 1e9, measured, "Hz") == pytest.approx(tau, rel=1e-3)
+    assert calculate_phase_delay_ns(f_ghz * 1e9, measured, "Hz") == pytest.approx(found, abs=1e-3)
     fixed = rotate_complex(f_ghz, measured, PlotConfig(phase_delay_ns=tau), "GHz")
     assert np.allclose(fixed, 0.3 * resonance)
     assert np.allclose(np.abs(delay_phasor(f_ghz, tau, "GHz")), 1.0)
@@ -179,11 +185,62 @@ def test_settings_shortcuts_page(qapp, tmp_path, fresh_shortcuts):
     page.edits["point_mark"].setKeySequence(QKeySequence("K"))
     page._edited("point_mark")
     assert fresh_shortcuts.key_for("point_mark") == "K"
+    # v2.2: a key already in use asks "Replace" or "Keep the original"
+    page.ask_replace = lambda owner, seq: False             # keep the original
     page.edits["maximize"].setKeySequence(QKeySequence("K"))
     page._edited("maximize")
-    assert "K" in page.warning.text()
+    assert fresh_shortcuts.key_for("maximize") == "F" and fresh_shortcuts.key_for("point_mark") == "K"
+    page.ask_replace = lambda owner, seq: True              # replace
+    page.edits["maximize"].setKeySequence(QKeySequence("K"))
+    page._edited("maximize")
+    assert fresh_shortcuts.key_for("maximize") == "K" and fresh_shortcuts.key_for("point_mark") == ""
+    assert page.warning.text() == ""
     page._turn_off("maximize")
-    assert fresh_shortcuts.key_for("maximize") == "" and page.warning.text() == ""
+    assert fresh_shortcuts.key_for("maximize") == ""
     page._reset()
     assert page.edits["point_mark"].keySequence().toString() == "M"
     dialog.close()
+
+
+
+def _roughness(f, z, tau):
+    plain = np.degrees(np.angle(z * np.exp(2j * np.pi * f * tau * 1e-9)))
+    return float(np.ptp(plain)), plain
+
+
+def test_auto_delay_works_on_the_plain_phase_and_keeps_it_in_one_piece():
+    """2026-12-05: the old fit made the UNWRAPPED phase flattest and left this trace at −155° ± 30°, cut at ±180°
+    on screen. Now only the plain (not unwrapped) phase counts: it must come out in one piece."""
+    from app.core.plot_config import calculate_phase_delay_ns
+
+    f = np.linspace(4e9, 6e9, 4001)
+    ripple = 0.5 * np.sin(2 * np.pi * (f - 4e9) / 0.22e9) + 0.2 * np.sin(2 * np.pi * (f - 4e9) / 0.05e9)
+    z = 0.4 * np.exp(1j * (np.radians(-155) + ripple)) * np.exp(-2j * np.pi * f * 12.3e-9)
+    tau = calculate_phase_delay_ns(f, z, "Hz")
+    rough, plain = _roughness(f, z, tau)
+    assert not np.any(np.abs(np.diff(plain)) > 180)                 # no cut at ±180°
+    assert 180 - np.max(np.abs(plain)) >= 25                         # and not sitting on ±180°
+    assert rough <= _roughness(f, z, 12.3)[0] + 10                  # about as flat as the cable delay alone
+
+
+def test_auto_delay_keeps_the_current_value_unless_it_finds_a_smoother_one():
+    from app.core.plot_config import calculate_phase_delay_ns
+
+    f = np.linspace(4e9, 6e9, 2001)
+    z = 0.4 * np.exp(1j * 0.3 * np.sin(2 * np.pi * (f - 4e9) / 0.3e9)) * np.exp(-2j * np.pi * f * 3e-9)
+    best = calculate_phase_delay_ns(f, z, "Hz")
+    assert calculate_phase_delay_ns(f, z, "Hz", current_ns=best) == best          # nothing smoother: kept
+    worse = best + 0.07
+    assert calculate_phase_delay_ns(f, z, "Hz", current_ns=worse) != worse        # smoother found: taken
+    assert _roughness(f, z, calculate_phase_delay_ns(f, z, "Hz", current_ns=worse))[0] < _roughness(f, z, worse)[0]
+
+
+def test_auto_delay_for_a_map_keeps_every_trace_in_one_piece():
+    from app.core.plot_config import calculate_phase_delay_ns, delay_phasor
+
+    f = np.linspace(4e9, 6e9, 1001)
+    rows = np.array([0.5 * np.exp(1j * (np.radians(170) + 0.3 * np.sin(2 * np.pi * (f - 4e9) / 0.3e9 + k)))
+                     * np.exp(-2j * np.pi * f * 5e-9) for k in range(5)])
+    tau = calculate_phase_delay_ns(f, rows, "Hz")
+    plain = np.degrees(np.angle(rows * delay_phasor(f, tau, "Hz")[None, :]))
+    assert not np.any(np.abs(np.diff(plain, axis=1)) > 180)

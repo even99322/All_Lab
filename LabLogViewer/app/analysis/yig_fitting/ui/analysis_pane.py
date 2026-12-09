@@ -73,8 +73,9 @@ class AnalysisPlotPane(QWidget):
         layout.setSpacing(1)
         layout.addWidget(self.title_label)
         layout.addWidget(self.toolbar)
+        self.toolbar.hide()            # the view's tool row drives it (Move / Zoom), like the Viewer
         layout.addWidget(self.canvas, 1)
-        self.setMinimumSize(220, 150)
+        self.setMinimumSize(220, 110)
         self.set_active(False)
         self.canvas.mpl_connect("button_press_event", self._on_mouse)
         self.canvas.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -155,8 +156,8 @@ class AnalysisPlotPane(QWidget):
     def set_compact(self, compact: bool) -> None:
         self._compact = bool(compact)
         self.title_label.setVisible(not self._compact)
-        self.toolbar.setVisible(not self._compact)
-        self.setMinimumSize(54, 78) if self._compact else self.setMinimumSize(220, 150)
+        self.toolbar.hide()
+        self.setMinimumSize(54, 78) if self._compact else self.setMinimumSize(220, 110)
         for axis in self.figure.axes:
             axis.tick_params(labelsize=5 if self._compact else 8)
             axis.xaxis.label.set_size(6 if self._compact else 9)
@@ -196,6 +197,8 @@ class AnalysisPlotPane(QWidget):
         menu.addAction("Copy All Panes", self._host.copy_all)
         menu.addAction("Save This Pane...", self.save_active_dialog)
         menu.addAction("Save All Panes...", self._host.save_all_dialog)
+        from .plots import add_navigation_actions
+        add_navigation_actions(menu, self.toolbar)
         menu.exec(self.canvas.mapToGlobal(point))
 
     def copy_active(self) -> None:
@@ -256,7 +259,9 @@ class FitPlotWidget(QWidget):
             save_active=self.save_active_dialog, save_all=self.save_all_dialog,
         )
         self.btn_reset_layout = QPushButton("Reset Layout")
-        self.interaction_controls = PlotInteractionControls(self, ANALYSIS_ICON_SIZE)
+        self.interaction_controls = PlotInteractionControls(self, ANALYSIS_ICON_SIZE, zoom=True)
+        from .plots import wire_navigation
+        wire_navigation(self.interaction_controls, lambda: [pane.toolbar for pane in self.panes])
         self.btn_pointer = self.interaction_controls.btn_pointer
         self.btn_share = self.interaction_controls.btn_share
         self.cmb_drag_scope = self.interaction_controls.scope_combo
@@ -267,6 +272,10 @@ class FitPlotWidget(QWidget):
         bar.addSpacing(8)
         bar.addWidget(self.interaction_controls)
         bar.addStretch(1)
+        from .plots import attach_readout, readout_label
+        self.readout = readout_label(self)
+        attach_readout(self.readout, [pane.canvas for pane in self.panes])
+        bar.addWidget(self.readout)
         root.addLayout(bar)
 
         self.plot_area = QWidget(self)

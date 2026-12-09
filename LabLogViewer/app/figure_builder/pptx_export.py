@@ -180,8 +180,7 @@ def export_pptx(scene: Scene, path: str | Path) -> Path:
     for yig in sorted(scene.yigs, key=lambda y: proj.depth(y.x, y.y, 0)):
         group = slide.shapes.add_group_shape()
         group.name = f"YIG {yig.id}"
-        surface = scene.surface_height(yig.x, yig.y)
-        center = frame.point(*proj.project(yig.x, yig.y, surface + yig.lift + yig.radius))
+        center = frame.point(*proj.project(yig.x, yig.y, scene.yig_center_z(yig)))
         d = 2 * yig.radius * s
         sphere = group.shapes.add_shape(MSO_SHAPE.OVAL, Emu(int(center.x() - d / 2)), Emu(int(center.y() - d / 2)),
                                         Emu(int(d)), Emu(int(d)))
@@ -189,7 +188,7 @@ def export_pptx(scene: Scene, path: str | Path) -> Path:
         _style(sphere, yig.color)
         _insert_3d(sphere, tilt_deg=0, material="plastic", bevel_emu=d / 2, rotate=False)
         glyph = yig.radius * s * 0.3
-        for n, (u, v) in enumerate(spin_positions(yig.spins)):
+        for n, (u, v) in enumerate(spin_positions(yig.spins) if yig.show_spins else []):
             gx, gy = center.x() + u * yig.radius * s, center.y() + v * yig.radius * s
             head = [(gx, gy - glyph * 0.55), (gx + glyph * 0.2, gy - glyph * 0.22), (gx - glyph * 0.2, gy - glyph * 0.22)]
             arrow = _freeform(group.shapes, [head])

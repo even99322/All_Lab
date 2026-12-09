@@ -16,6 +16,21 @@ class FlowLayout(QtWidgets.QLayout):
     def addItem(self, item) -> None:  # noqa: N802
         self._items.append(item)
 
+    # v1.1.0: toolbar rows that wrap (no row may force the window wider than the screen) ----------------
+    def insertWidget(self, index: int, widget) -> None:  # noqa: N802 - QBoxLayout spelling
+        """Put ``widget`` before item ``index`` (QBoxLayout-compatible; index < 0 appends)."""
+        self.addChildWidget(widget)
+        item = QtWidgets.QWidgetItem(widget)
+        self._items.insert(index if 0 <= index <= len(self._items) else len(self._items), item)
+        self.invalidate()
+
+    def addSpacing(self, size: int) -> None:  # noqa: N802 - QBoxLayout spelling
+        self.addItem(QtWidgets.QSpacerItem(int(size), 0, QtWidgets.QSizePolicy.Policy.Fixed,
+                                           QtWidgets.QSizePolicy.Policy.Minimum))
+
+    def addStretch(self, _stretch: int = 0) -> None:  # noqa: N802 - QBoxLayout spelling
+        """A wrapping row is already left-aligned: nothing to add."""
+
     def count(self) -> int:
         return len(self._items)
 
@@ -64,20 +79,74 @@ class FlowLayout(QtWidgets.QLayout):
         return out
 
     def _do(self, rect, test: bool) -> int:
+        """Lay the items out line by line; items of one line are centred vertically on it (v1.1.0: toolbar
+        rows mix icon buttons and combo boxes), and a spacing item never starts a line."""
         m = self.contentsMargins()
         r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-        x, y, line_h = r.x(), r.y(), 0
+        lines, line, x = [], [], r.x()
         for it in self._items:
             wid = it.widget()
             if wid is not None and wid.isHidden():
                 continue
             hint = it.sizeHint()
-            if x + hint.width() > r.right() + 1 and line_h > 0:
-                x = r.x()
-                y += line_h + self._spacing
-                line_h = 0
-            if not test:
-                it.setGeometry(QtCore.QRect(QtCore.QPoint(x, y), hint))
+            spacer = it.spacerItem() is not None
+            if line and x + hint.width() > r.right() + 1:
+                lines.append(line)
+                line, x = [], r.x()
+            if spacer and not line:
+                continue
+            line.append((it, hint))
             x += hint.width() + self._spacing
-            line_h = max(line_h, hint.height())
-        return y + line_h - rect.y() + m.bottom()
+        if line:
+            lines.append(line)
+        y = r.y()
+        for index, line in enumerate(lines):
+            while line and line[-1][0].spacerItem() is not None:
+                line = line[:-1]
+            line_h = max((hint.height() for _it, hint in line), default=0)
+            if not test:
+                x = r.x()
+                for it, hint in line:
+                    it.setGeometry(QtCore.QRect(QtCore.QPoint(x, y + (line_h - hint.height()) // 2), hint))
+                    x += hint.width() + self._spacing
+            y += line_h + (self._spacing if index < len(lines) - 1 else 0)
+        return y - rect.y() + m.bottom()
+
+
+class WrapRow(QtWidgets.QWidget):
+    """A toolbar row that wraps (v1.1.0): exactly as tall as its lines at its current width.
+
+    Unlike a height-for-width widget it never makes the window's minimum height grow (Qt would size such a
+    row for its narrowest width: one item per line), so a window stays usable on any full screen.
+    """
+
+    def __init__(self, parent=None, spacing: int = 6) -> None:
+        super().__init__(parent)
+        self.flow = FlowLayout(self, spacing=spacing)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        self._last_height = -1
+
+    def _lines_height(self) -> int:
+        width = self.width() if self.width() > 1 else max(self.flow.minimumSize().width(), 640)
+        return self.flow.heightForWidth(width)
+
+    def sizeHint(self):  # noqa: N802
+        return QtCore.QSize(self.flow.minimumSize().width(), self._lines_height())
+
+    def minimumSizeHint(self):  # noqa: N802
+        return QtCore.QSize(self.flow.minimumSize().width(), self._lines_height())
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return False
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        height = self._lines_height()
+        if height != self._last_height:
+            self._last_height = height
+            self.updateGeometry()
+
+    def event(self, event) -> bool:
+        if event.type() == QtCore.QEvent.Type.LayoutRequest:   # an item was shown / hidden / re-labelled
+            self.updateGeometry()
+        return super().event(event)

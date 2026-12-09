@@ -1,8 +1,8 @@
 # App icon and Windows shortcuts
-> Choose one of seven icons or your own picture; on Windows the shortcuts follow it. New in 2.0.
+> Choose one of seven icons or your own picture; on Windows the shortcuts follow it.
 
 ## Shortest procedure
-1. **Pick the icon.** **Settings → Appearance → App icon**: click one of the seven icons (number 5 is the default). The Dock or taskbar icon and every window icon change at once. To use your own picture, press **Import picture...** and choose an image (PNG, JPG, BMP... at least 32 x 32 pixels); it appears as the **My picture** button next to the icons and can be selected again later. Non-square pictures are padded to a square, not stretched. Below, **3D window icon** gives the 3D Surface window its own icon: choose one of three, or press **Import picture...** in that group to use your own (it becomes the **My picture** button in the same row, works like the app icon one). Or tick **Use the same icon as the app** to make it follow the app icon. ![](settings_appearance.png)
+1. **Pick the icon.** **Settings › Appearance & Language › App icon**: click one of the seven icons (number 5 is the default). The Dock or taskbar icon and every window icon change at once. To use your own picture, press **Import picture...** and choose an image (PNG, JPG, BMP... at least 32 x 32 pixels); it appears as the **My picture** button next to the icons and can be selected again later. Non-square pictures are padded to a square, not stretched. Below, **3D window icon** gives the 3D Surface window its own icon: choose one of three, or press **Import picture...** in that group to use your own (it becomes the **My picture** button in the same row, works like the app icon one). Or tick **Use the same icon as the app** to make it follow the app icon. ![](settings_appearance.png)
 2. **Windows only.** The Desktop and Start-menu shortcuts made by the installer are rewritten to the chosen icon (Explorer may need a moment or a refresh to redraw it). If you pinned a shortcut yourself, press **Recreate Desktop shortcut** for a new one. ![](settings_appearance.png)
 
 ## What the result means

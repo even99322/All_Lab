@@ -85,7 +85,7 @@ def run() -> int:
             raise RuntimeError(f"missing icons: {', '.join(missing)}")
         if not icon_path(5).is_file():
             raise RuntimeError("app icons missing")
-        articles = sum(len(group["articles"]) for group in load_index()["groups"])
+        articles = sum(len(group["articles"]) for group in load_index()["groups"] if group.get("auto") != "new_in")
         images = len(list((help_directory() / "images").glob("*.png")))
         from app.analysis.yig_fitting.core.trust import BUNDLED_DIR
 

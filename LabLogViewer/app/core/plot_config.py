@@ -8,6 +8,7 @@ Smooth along Y -> equations.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, fields
 
 import numpy as np
@@ -20,6 +21,15 @@ OP_NONE, OP_SUB_MEAN, OP_NORMALIZE, OP_DDX, OP_FFT, OP_HIST, OP_HIST2D = OPERATI
 @dataclass
 class PlotConfig:
     phase_delay_ns: float = 0.0      # v2.1.6: electrical delay τ removed as exp(+i·2π·f·τ), f from the X axis
+    # Phase delay, advanced: the extra delay per VNA port (ns); a trace Sij gets port i + port j
+    # (S11: 2 × port 1). The ZNA's own port offsets are already in the data and are only shown.
+    phase_delay_advanced: bool = False
+    phase_delay_port1_ns: float = 0.0
+    phase_delay_port2_ns: float = 0.0
+    phase_delay_port3_ns: float = 0.0
+    phase_delay_port4_ns: float = 0.0
+    phase_delay_unit: str = "ns"     # display unit only: s, ms, µs, ns, ps
+    phase_delay_auto: bool = False   # refit the delay whenever the trace on screen changes
     rotation_per_x: float = 0.0      # degrees per x unit
     fixed_rotation: float = 0.0      # degrees
     auto_rotate: bool = False
@@ -66,13 +76,110 @@ class PlotConfig:
         config.smooth = max(1, min(config.smooth, 10001))
         config.third_smooth = max(1, min(config.third_smooth, 10001))
         config.bins = max(2, min(config.bins, 100000))
+        if config.phase_delay_unit not in DELAY_UNITS:
+            config.phase_delay_unit = "ns"
         return config
 
+    def port_delays_ns(self) -> list[float]:
+        return [self.phase_delay_port1_ns, self.phase_delay_port2_ns,
+                self.phase_delay_port3_ns, self.phase_delay_port4_ns]
+
+    def set_port_delay_ns(self, port: int, value: float) -> None:
+        if 1 <= port <= MAX_DELAY_PORTS:
+            setattr(self, f"phase_delay_port{port}_ns", float(value))
+
+    def delay_for(self, channel: str | None = None) -> float:
+        """Extra delay (ns) removed from ``channel``: the single value, or port i + port j when advanced."""
+        if self.phase_delay_advanced:
+            pair = sparam_ports(channel)
+            if pair is not None:
+                ports = self.port_delays_ns()
+                return sum(ports[p - 1] for p in pair if 1 <= p <= MAX_DELAY_PORTS)
+        return self.phase_delay_ns
+
     def rotates(self) -> bool:
-        return bool(self.phase_delay_ns or self.rotation_per_x or self.fixed_rotation or self.auto_rotate)
+        delay = self.phase_delay_ns or (self.phase_delay_advanced and any(self.port_delays_ns()))
+        return bool(delay or self.rotation_per_x or self.fixed_rotation or self.auto_rotate)
 
 
 # ---- phase delay (electrical delay) -----------------------------------------------------
+
+DELAY_UNITS = {"s": 1e9, "ms": 1e6, "µs": 1e3, "ns": 1.0, "ps": 1e-3}   # ns per display unit
+MAX_DELAY_PORTS = 4
+_SPARAM = re.compile(r"(?<![A-Za-z0-9])S([1-9])([1-9])(?![0-9])")
+_PORT_DELAY = re.compile(r"P(\d+)\s*=\s*([-+0-9.eE]+)\s*s")
+
+
+def sparam_ports(channel: str | None) -> tuple[int, int] | None:
+    """(i, j) of an S-parameter channel name ("S21", "VNA - S21", "VNA1 S11") or None."""
+    found = _SPARAM.findall(str(channel or ""))
+    return (int(found[-1][0]), int(found[-1][1])) if found else None
+
+
+def parse_port_delays(text) -> dict[int, float]:
+    """Lab Control's record "P1=0 s; P2=4e-09 s" → {1: 0.0, 2: 4.0} in ns."""
+    out: dict[int, float] = {}
+    for port, value in _PORT_DELAY.findall(str(text or "")):
+        try:
+            out[int(port)] = float(value) * 1e9
+        except ValueError:
+            pass
+    return out
+
+
+def _snapshot_port_delays(snapshot) -> dict[str, dict[int, float]]:
+    out = {}
+    for inst, settings in (snapshot or {}).items() if isinstance(snapshot, dict) else ():
+        record = ((settings or {}).get("parameters") or {}).get("port_delays") if isinstance(settings, dict) else None
+        value = record.get("value") if isinstance(record, dict) else record
+        delays = parse_port_delays(value)
+        if delays:
+            out[str(inst)] = delays
+    return out
+
+
+def zna_port_delays(experiment, channel: str | None = None) -> dict[int, float]:
+    """The VNA port offsets (ns) Lab Control recorded in this file; {} when the file has none.
+
+    They were applied by the ZNA before the data were saved, so they are shown, never applied again.
+    With several VNAs the one whose name matches the channel's instrument is used."""
+    found: dict[str, dict[int, float]] = {}
+    for inst, settings in (getattr(experiment, "instrument_config", None) or {}).items():
+        for key, value in (settings or {}).items() if isinstance(settings, dict) else ():
+            if "port_delays" in str(key):
+                delays = parse_port_delays(value)
+                if delays:
+                    found[str(inst)] = delays
+    if not found:
+        import json
+
+        root = ((getattr(experiment, "metadata_tree", None) or {}).get("root_attrs") or {})
+        raw = root.get("labcontrol")
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
+        try:
+            meta = json.loads(raw) if isinstance(raw, str) and raw else {}
+        except ValueError:
+            meta = {}
+        found = _snapshot_port_delays(meta.get("snapshot") if isinstance(meta, dict) else None)
+    if not found:
+        return {}
+    if len(found) == 1:
+        return next(iter(found.values()))
+    info = (getattr(experiment, "channels", None) or {}).get(channel) if channel else None
+    inst = str(getattr(info, "instrument", "") or "")
+    for name, delays in found.items():
+        if inst and (name == inst or name in inst or inst in name):
+            return delays
+    return {}
+
+
+def zna_total_ns(zna: dict[int, float], pair: tuple[int, int] | None) -> float:
+    """What the ZNA already removed from Sij: port i + port j (S11: 2 × port 1)."""
+    if not zna or pair is None:
+        return 0.0
+    return float(zna.get(pair[0], 0.0) + zna.get(pair[1], 0.0))
+
 
 _HZ = {"hz": 1.0, "khz": 1e3, "mhz": 1e6, "ghz": 1e9, "thz": 1e12}
 
@@ -88,31 +195,109 @@ def delay_phasor(x, phase_delay_ns: float, x_unit: str | None = None) -> np.ndar
     return np.exp(2j * np.pi * f * float(phase_delay_ns) * 1e-9)
 
 
-def calculate_phase_delay_ns(x, z, x_unit: str | None = None) -> float:
-    """τ (ns) from the slope of the unwrapped phase versus frequency.
+def calculate_phase_delay_ns(x, z, x_unit: str | None = None, current_ns: float | None = None) -> float:
+    """τ (ns) that makes the plain phase — as drawn, NOT unwrapped — as smooth as possible (2026-12-05).
 
-    With 20 points or more only the outer 15 % at each end are fitted, so a resonance in the middle of the
-    sweep does not bend the line. Returns 0 when it cannot be fitted."""
+    Smoothness is the peak-to-peak of the plain phase φ = angle(z·e^{i2πfτ}) in −180…180°: a phase cut at ±180°
+    scores about 360°, an unbroken one scores its real swing — so the block is kept in one piece when possible and
+    is then as flat as it gets; between nearly equal swings, the one further from ±180° wins (see
+    plain_roughness_deg). Nothing is unwrapped anywhere. It does not have to come out perfectly flat.
+
+    The search runs over τ around the median of the local delays −Δφ/(2π·Δf) of neighbouring points (each
+    taken from the plain phase), ±2 turns of the whole phase (a turn every 1/f̄), coarse then fine. With
+    ``current_ns`` (the delay in use) the result is only taken when it is smoother; otherwise ``current_ns`` stays.
+    ``z`` may be one trace or a map (rows = traces, one common τ). Returns ``current_ns`` (or 0) when nothing
+    can be fitted (real data, fewer than 3 points)."""
+    keep = float(current_ns) if current_ns is not None else 0.0
+    prepared = _plain_rows(x, z, x_unit)
+    if prepared is None:
+        return keep
+    f, base = prepared
+    df = np.diff(f)
+    steps = np.angle(np.exp(1j * np.diff(base, axis=1)))          # the step between neighbours, as drawn
+    local = (-steps / (2 * np.pi * df[None, :])).ravel()
+    weight = np.broadcast_to(df, steps.shape).ravel()
+    good = np.isfinite(local) & (weight > 0)
+    if not np.any(good):
+        return keep
+    order = np.argsort(local[good])
+    cumulative = np.cumsum(weight[good][order])
+    seed = float(local[good][order][np.searchsorted(cumulative, cumulative[-1] / 2.0)] * 1e9)
+    turn = 1e9 / max(float(np.mean(np.abs(f))), 1.0)
+    candidates = np.concatenate([seed + np.linspace(-2 * turn, 2 * turn, 801), [keep]])
+    best = _pick(f, base, candidates)
+    step = 4 * turn / 800
+    best = _pick(f, base, np.concatenate([best + np.linspace(-step, step, 81), [best]]))
+    best_score = float(plain_roughness_deg(f, base, [best])[0][0])
+    current_score = float(plain_roughness_deg(f, base, [keep])[0][0])
+    return best if best_score < current_score - 1e-9 else keep
+
+
+TIE_DEG = 1.0                # swings this close count as equal: then the phase further from ±180° wins
+
+
+def _pick(f, base, taus) -> float:
+    score, edge = plain_roughness_deg(f, base, taus)
+    near = score <= np.min(score) + TIE_DEG
+    return float(np.asarray(taus, float)[near][np.argmax(edge[near])])
+
+
+def _plain_rows(x, z, x_unit: str | None):
+    """(f in Hz sorted, plain phase of each trace in rad) — a sample of at most 24 traces × 4000 points."""
+    x = np.asarray(x, dtype=float).reshape(-1)
+    z = np.asarray(z)
+    if not np.iscomplexobj(z) or x.size < 3:
+        return None
+    rows = z.reshape(-1, x.size) if z.size % max(x.size, 1) == 0 else None
+    if rows is None:
+        return None
+    ok = np.isfinite(x) & np.all(np.isfinite(rows), axis=0) & np.all(np.abs(rows) > 0, axis=0)
+    if ok.sum() < 3:
+        return None
+    order = np.argsort(x[ok])
+    f = x[ok][order] * hz_per_x_unit(x_unit)
+    rows = rows[:, ok][:, order]
+    if rows.shape[0] > 24:
+        rows = rows[np.linspace(0, rows.shape[0] - 1, 24).astype(int)]
+    if f.size > 4000:
+        pick = np.linspace(0, f.size - 1, 4000).astype(int)
+        f, rows = f[pick], rows[:, pick]
+    return f, np.angle(rows)
+
+
+EDGE_MARGIN_DEG = 30.0   # closer than this to ±180°, every degree counts as a degree of swing
+
+
+def plain_roughness_deg(f_hz, base_phase, taus):
+    """For each τ: (score, edge) in degrees. score = peak-to-peak of the plain phase angle(z·e^{i2πfτ}) (worst trace
+    of a map) plus a penalty for sitting within EDGE_MARGIN_DEG of ±180° (there a little noise or the next trace
+    cuts it); edge = how far the phase stays from ±180°."""
+    taus = np.atleast_1d(np.asarray(taus, float))
+    base = np.atleast_2d(base_phase)
+    worst = np.zeros(taus.size)
+    nearest = np.full(taus.size, 180.0)
+    for row in base:
+        for start in range(0, taus.size, 128):                     # chunks keep the memory small
+            chunk = taus[start:start + 128]
+            plain = np.angle(np.exp(1j * (row[None, :] + 2 * np.pi * f_hz[None, :] * chunk[:, None] * 1e-9)))
+            edge = np.degrees(np.pi - np.max(np.abs(plain), axis=1))
+            score = np.degrees(np.ptp(plain, axis=1)) + np.maximum(0.0, EDGE_MARGIN_DEG - edge)
+            part = slice(start, start + chunk.size)
+            worst[part] = np.maximum(worst[part], score)
+            nearest[part] = np.minimum(nearest[part], edge)
+    return worst, nearest
+
+
+def phase_span_deg(x, z, tau_ns: float, x_unit: str | None = None) -> float:
+    """Peak-to-peak of the unwrapped phase (degrees) after removing ``tau_ns``: below 360 the plain phase
+    needs no unwrap (with Fixed Rotation centring it)."""
     x = np.asarray(x, dtype=float).reshape(-1)
     z = np.asarray(z).reshape(-1)
-    if x.size != z.size or not np.iscomplexobj(z):
-        return 0.0
-    ok = np.isfinite(x) & np.isfinite(z) & (np.abs(z) > 0)
-    x, z = x[ok], z[ok]
-    if x.size < 2:
+    if x.size != z.size or x.size < 2 or not np.iscomplexobj(z):
         return 0.0
     order = np.argsort(x)
-    x, z = x[order], z[order]
-    phase = np.unwrap(np.angle(z))
-    f = x * hz_per_x_unit(x_unit)
-    if f.size >= 20:
-        edge = max(3, int(round(f.size * 0.15)))
-        pick = np.r_[0:edge, f.size - edge:f.size]
-        f, phase = f[pick], phase[pick]
-    if np.ptp(f) == 0:
-        return 0.0
-    slope = np.polyfit(f, phase, 1)[0]                 # rad / Hz
-    return float(-slope / (2 * np.pi) * 1e9)
+    corrected = z[order] * delay_phasor(x[order], tau_ns, x_unit)
+    return float(np.degrees(np.ptp(np.unwrap(np.angle(corrected)))))
 
 
 # ---- complex rotation ---------------------------------------------------------
@@ -170,14 +355,17 @@ def calculate_fixed_rotation(x, z, rotation_per_x: float = 0.0) -> float:
     return float(np.rad2deg(np.angle(mean))) if mean != 0 else 0.0
 
 
-def rotate_complex(x, z, config: PlotConfig, x_unit: str | None = None) -> np.ndarray:
-    """Apply Phase delay, Rotation/x, Fixed rotation and Auto-rotate to complex data."""
+def rotate_complex(x, z, config: PlotConfig, x_unit: str | None = None, channel: str | None = None) -> np.ndarray:
+    """Apply Phase delay, Rotation/x, Fixed rotation and Auto-rotate to complex data.
+
+    ``channel`` picks the per-port delay (advanced Phase delay: Sij gets port i + port j)."""
     z = np.asarray(z)
     if not np.iscomplexobj(z) or not config.rotates():
         return z
     out = z
-    if config.phase_delay_ns:
-        out = out * delay_phasor(x, config.phase_delay_ns, x_unit)
+    delay = config.delay_for(channel)
+    if delay:
+        out = out * delay_phasor(x, delay, x_unit)
     if config.rotation_per_x or config.fixed_rotation:
         out = out * rotation_phasor(x, config.rotation_per_x, config.fixed_rotation)
     if config.auto_rotate:

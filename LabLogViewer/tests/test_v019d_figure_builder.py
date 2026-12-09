@@ -27,7 +27,7 @@ def _cpw_dxf(path: Path) -> Path:
     """A small coplanar-waveguide drawing made of loose lines (like real drawings)."""
     import ezdxf
 
-    doc = ezdxf.new("R2013")
+    doc = ezdxf.new("R2013", units=ezdxf.units.MM)
     msp = doc.modelspace()
     for name in ("db", "ub", "g", "h", "v"):
         doc.layers.add(name.upper() if name == "ub" else name)       # layer names are case-insensitive

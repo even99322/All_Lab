@@ -66,6 +66,7 @@ class SessionManager(QObject):
         main_total = sum(main_sizes)
         main_splitter_ratio = (main_sizes[0] / main_total
                                if len(main_sizes) == 2 and main_total else 0.22)
+        main_fractions = [size / main_total for size in main_sizes] if main_total else []
 
         if c.data is not None:
             data = dict(path=c.data["path"], s_name=w.cmb_s.currentText(),
@@ -80,6 +81,9 @@ class SessionManager(QObject):
                         tab=w.tabs.currentIndex(),
                         main_splitter=bytes(w.main_splitter.saveState().toHex()).decode(),
                         main_splitter_ratio=main_splitter_ratio,
+                        main_fractions=main_fractions, layout="steps-v4",
+                        settings_open=w.btn_settings.isChecked(), settings_pinned=w.btn_settings_pin.isChecked(),
+                        mode=getattr(w, "_mode", "general"),
                         right_splitter=bytes(w.right_splitter.saveState().toHex()).decode(),
                         right_splitter_ratio=self._splitter_ratio(w.right_splitter, 0.74),
                         preview_splitter=w.data_plot.layout_state(),
@@ -125,13 +129,19 @@ class SessionManager(QObject):
             win = st.get("window", {})
             if win.get("geometry"):
                 w.restoreGeometry(QByteArray.fromHex(win["geometry"].encode()))
-            restored_main = self._restore_splitter_ratio(
-                w.main_splitter, win.get("main_splitter_ratio"), (0.18, 0.65)
-            )
-            if not restored_main and win.get("main_splitter"):
-                w.main_splitter.restoreState(QByteArray.fromHex(win["main_splitter"].encode()))
+            if win.get("layout") == "steps-v4":
+                # plots over results; older layouts split the window differently: keep this layout's defaults
+                fractions = [float(x) for x in win.get("main_fractions") or [] if isinstance(x, (int, float))]
+                if len(fractions) == w.main_splitter.count() and all(0 < x < 1 for x in fractions):
+                    def apply_main():
+                        total = max(400, w.main_splitter.height())
+                        w.main_splitter.setSizes([max(60, round(total * x)) for x in fractions])
+                    QTimer.singleShot(0, apply_main)
+                w.btn_settings_pin.setChecked(bool(win.get("settings_pinned", True)))
+                w.btn_settings.setChecked(bool(win.get("settings_open", True)))
+            same_layout = win.get("layout") == "steps-v4"      # right_splitter meant something else before
             for splitter, ratio_key, state_key, bounds in (
-                    (w.right_splitter, "right_splitter_ratio", "right_splitter", (0.3, 0.9)),
+                    *(((w.right_splitter, "right_splitter_ratio", "right_splitter", (0.3, 0.9)),) if same_layout else ()),
                     (w.phase_panel.main_splitter, "phase_main_splitter_ratio", "phase_main_splitter", (0.2, 0.65)),
                     (w.phase_panel.plot_splitter, "phase_plot_splitter_ratio", "phase_plot_splitter", (0.35, 0.9)),
                     (w.phase_panel.result_splitter, "phase_result_splitter_ratio", "phase_result_splitter", (0.25, 0.8))):
@@ -167,7 +177,7 @@ class SessionManager(QObject):
 
             if has_data:
                 c.load_data_path(data["path"])
-            if "tab" in win:
+            if "tab" in win and 0 <= int(win["tab"]) < w.tabs.count():
                 w.tabs.setCurrentIndex(int(win["tab"]))
             c.status(f"已還原上次的操作設定（{os.path.basename(self.store.path)}）")
         except Exception:

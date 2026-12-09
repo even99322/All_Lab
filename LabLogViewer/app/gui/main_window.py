@@ -29,6 +29,8 @@ deferred to later phases per the project plan.
 
 from __future__ import annotations
 
+from app.core.prefs import prefs
+
 from datetime import datetime, timezone
 from dataclasses import replace
 from pathlib import Path
@@ -40,17 +42,20 @@ import weakref
 import numpy as np
 
 from PySide6.QtCore import (
-    QByteArray, QEvent, QObject, QPoint, QRect, QSize, QSignalBlocker, QStandardPaths,
+    QByteArray, QEvent, QObject, QPoint, QRect, QSettings, QSize, QSignalBlocker, QStandardPaths,
     QTimer, Qt, Signal,
 )
 from PySide6.QtGui import QAction, QGuiApplication, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
+    QFrame,
     QCheckBox,
     QComboBox,
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
+    QGroupBox,
     QGridLayout,
     QFileDialog,
     QHeaderView,
@@ -85,6 +90,7 @@ from PySide6.QtWidgets import (
 from app.palette import STATUS
 from app.core.cache import CachedExperiment, LRUDataCache
 from app.gui.glass import GlassToolBar
+from app.solara.frames import floating_panel_flags
 from app.core.axis_preset_store import AxisPreset, AxisPresetStore, AxisRef
 from app.core.channel_manager import AxisCandidate, ChannelManager
 from app.core.data_model import ChannelNotFound, Data2DError, Experiment, Grid2DData, SliceError
@@ -116,8 +122,9 @@ from app.core.viewer_display_state_store import ViewerDisplayStateStore
 from app.core.comment_store import CommentStore
 from app.core.named_view_store import NamedViewStore
 from app.core.plot_config import (
-    OP_FFT, OP_HIST, OP_HIST2D, PlotConfig, apply_grid_operations, apply_trace_operation,
+    OP_FFT, OP_HIST, OP_HIST2D, OP_NONE, PlotConfig, apply_grid_operations, apply_trace_operation,
     calculate_fixed_rotation, calculate_phase_delay_ns, calculate_rotation_per_x, delay_phasor, fft_rows, histogram_columns,
+    sparam_ports, zna_port_delays, phase_span_deg,
     histogram_iq, operation_unit, principal_angle_deg, principal_angles_deg, rotate_complex, rotation_phasor,
 )
 from app.core.formula import FormulaError, apply_formulas, apply_formulas_grid, formula_terms, formula_to_display, parse_formula
@@ -178,6 +185,9 @@ from app.visualization3d.mapping import (
     prepare_trajectory_trace,
     prepare_waterfall_grid, transform_grid_3d,
 )
+from app.visualization3d.processing import (
+    EXTRA_LABELS, EXTRA_TRANSFORMS, X_OPERATIONS, Y_OPERATIONS, ThreeDProcessing, log_grid, process_grid,
+)
 from app.gui.multi_pane import (
     FOUR_PANES, ONE_PANE, PANE_LAYOUTS, THREE_PANES, TWO_SIDE, TWO_STACKED,
     PaneFrame, PaneState,
@@ -217,7 +227,7 @@ def _smooth_heatmap_setting() -> bool:
 
     from app.gui.plot_2d_widget import Plot2DWidget
 
-    on = str(QSettings("CCU QEL", "LabLogViewer").value("view/smooth_heatmap", "true")).lower() != "false"
+    on = str(prefs().value("view/smooth_heatmap", "true")).lower() != "false"
     Plot2DWidget.smooth = on
     return on
 
@@ -227,8 +237,34 @@ def _set_smooth_heatmap(on: bool) -> None:
 
     from app.gui.plot_2d_widget import Plot2DWidget
 
-    QSettings("CCU QEL", "LabLogViewer").setValue("view/smooth_heatmap", "true" if on else "false")
+    prefs().setValue("view/smooth_heatmap", "true" if on else "false")
     Plot2DWidget.set_smooth_all(on)
+
+class _FormulaFocusWatcher(QObject):
+    """Shows / hides the formula preview pop-up when an equation box gains or loses focus."""
+
+    def __init__(self, on_focus_in, on_focus_out, parent=None):
+        super().__init__(parent)
+        self._in, self._out = on_focus_in, on_focus_out
+
+    def eventFilter(self, obj, event):  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.FocusIn:
+            self._in(obj)
+        elif event.type() == QEvent.Type.FocusOut:
+            self._out(obj)
+        return False
+
+
+
+def _row_group(*widgets) -> QWidget:
+    """A label and its control(s) kept on one line inside a wrapping toolbar row (v1.1.0)."""
+    group = QWidget()
+    layout = QHBoxLayout(group)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    for widget in widgets:
+        layout.addWidget(widget)
+    return group
 
 class MainWindow(QMainWindow):
     workspace_state_changed = Signal()
@@ -436,6 +472,19 @@ class MainWindow(QMainWindow):
         # same export command implementation.
         self.export_data_context_action = QAction("Export Data...", self)
         self.export_data_context_action.triggered.connect(self._export_context_pane_data)
+        # 2026-12-05: ⌘S / Ctrl+S saves the plot, ⌘E / Ctrl+E exports its data (File › Export holds them, so they
+        # work anywhere in the window); the right-click copies only display the keys (no second, ambiguous binding)
+        self.save_plot_action.setShortcut(QKeySequence.StandardKey.Save)
+        self.export_data_action.setShortcut(QKeySequence("Ctrl+E"))
+        for action, keys in ((self.save_context_action, QKeySequence.StandardKey.Save),
+                             (self.export_data_context_action, QKeySequence("Ctrl+E"))):
+            action.setShortcut(keys)
+            action.setShortcutContext(Qt.WidgetShortcut)
+        # macOS hides shortcuts in context menus by default (Windows shows them): show them on both
+        for action in (self.copy_plot_action, self.copy_context_action, self.copy_all_panes_action,
+                       self.save_plot_action, self.save_context_action,
+                       self.export_data_action, self.export_data_context_action):
+            action.setShortcutVisibleInContextMenu(True)
         self.export_menu = QMenu("&Export", file_menu)
         self.export_menu.addAction(self.copy_plot_action)
         self.export_menu.addAction(self.copy_all_panes_action)
@@ -522,7 +571,11 @@ class MainWindow(QMainWindow):
         self.surface_3d_action.setEnabled(False)
         self.surface_3d_action.triggered.connect(self.open_3d_window)
         analysis_menu.addAction(self.surface_3d_action)
-        self.compare_action = QAction("Compare Traces...", self)
+        self.animation_action = QAction("Animation Demo (Beta)...", self)        # v1.1.0: app/animation
+        self.animation_action.setEnabled(False)
+        self.animation_action.triggered.connect(self.open_animation_window)
+        analysis_menu.addAction(self.animation_action)
+        self.compare_action = QAction("Compare Traces (Beta)...", self)   # v1.1.0: Beta like Animation Demo
         self.compare_action.triggered.connect(self._open_compare_window)
         analysis_menu.addAction(self.compare_action)
         self.analysis_menu = analysis_menu
@@ -673,6 +726,7 @@ class MainWindow(QMainWindow):
             "point_z": self.point_z_mapping_combo.currentData(),
             "point_color": self.point_color_mapping_combo.currentData(),
             "point_size": self.point_size_spin.value(),
+            "processing": self._nd_processing.to_dict(),
             "camera": (self.nd_surface_renderer.camera_state().to_dict()
                        if self.nd_surface_renderer is not None else None),
         }
@@ -822,12 +876,16 @@ class MainWindow(QMainWindow):
                 str(k): int(v) for k, v in fixed.items() if isinstance(v, (int, float))
             }
         for axis in ("x", "y"):
-            value = payload.get(f"{axis}_range")
+            field = f"{axis}_range"
+            if field not in payload:
+                continue
+            value = payload[field]
+            setattr(state, field, None)
             if isinstance(value, list) and len(value) == 2:
                 try:
                     bounds = (float(value[0]), float(value[1]))
                     if np.isfinite(bounds).all() and bounds[0] != bounds[1]:
-                        setattr(state, f"{axis}_range", bounds)
+                        setattr(state, field, bounds)
                 except (TypeError, ValueError):
                     pass
 
@@ -899,6 +957,7 @@ class MainWindow(QMainWindow):
             except FormulaError:
                 x_formula, y_formula = "", ""
                 self.formula_status_label.setText("Saved Formula was invalid; identity was restored.")
+                self.formula_status_label.show()
             pane_state = self._pane_states.get(self._active_pane_id)
             if pane_state is not None:
                 pane_state.x_formula = x_formula
@@ -1014,6 +1073,8 @@ class MainWindow(QMainWindow):
                 self.surface_z_scale_slider.setValue(int(three_d.get("z_scale", 10)))
                 self.surface_reference_value.setValue(float(three_d.get("reference_value", 0.0)))
                 self.point_size_spin.setValue(float(three_d.get("point_size", 0.018)))
+                self._nd_processing = ThreeDProcessing.from_dict(three_d.get("processing"))
+                self._set_nd_processing_widgets(self._nd_processing)
                 low = float(three_d.get("color_minimum", self.zmin_spin_nd.value()))
                 high = float(three_d.get("color_maximum", self.zmax_spin_nd.value()))
                 if np.isfinite([low, high]).all() and low < high:
@@ -1159,7 +1220,8 @@ class MainWindow(QMainWindow):
                     self._load_pane_controls(pane_state)
                     if pane_state.plot_mode == 0:
                         self.update_plot(preserve_view=True)
-                        view_box = self.plot_widget.plot_widget.getViewBox()
+                        self.plot_widget.restore_trace_ranges(pane_state.x_range, pane_state.y_range)
+                        view_box = None
                     elif pane_state.plot_mode == 1:
                         self._rebuild_2d_plot()
                         view_box = self.plot_2d_widget.view_box
@@ -1254,7 +1316,27 @@ class MainWindow(QMainWindow):
         self._refresh_mark_ui()
 
     def _on_language_changed_limits(self, *_args) -> None:
-        QTimer.singleShot(0, self._apply_controls_width_limits)
+        self._schedule_width_limits()
+
+    def _schedule_width_limits(self) -> None:
+        """Re-fit the sidebar width once the content settled (new language, mode, shown rows)."""
+        timer = getattr(self, "_width_limits_timer", None)
+        if timer is None:
+            timer = self._width_limits_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(60)
+            timer.timeout.connect(self._content_settled)
+        timer.start()
+
+    def _content_settled(self) -> None:
+        self._apply_controls_width_limits()
+        # v1.1.0: portrait — the settings below the plot changed height (rows shown / hidden, a wrapped row,
+        # another language): split the height again so they are never cut off.
+        if getattr(self, "_portrait", False) and not getattr(self, "_portrait_user_sized", True):
+            content = self.controls_scroll_area.widget()
+            needed = content.sizeHint().height() if content is not None else 0
+            if needed != getattr(self, "_portrait_fitted_for", None):
+                self._fit_portrait_sizes()
 
     def _build_central_widget(self) -> None:
         central = QWidget()
@@ -1275,13 +1357,19 @@ class MainWindow(QMainWindow):
         top_layout = QVBoxLayout(top)
         top_layout.setContentsMargins(4, 4, 4, 4)
 
-        mode_row = QHBoxLayout()
+        # v1.1.0: the toolbar rows wrap to a new line when the window is narrow (a 1080-px portrait screen),
+        # so no row forces the window wider than the screen; a label stays with its control.
+        from app.gui.flow_layout import WrapRow
+
+        self.mode_row_host = WrapRow(spacing=6)
+        self.mode_row_host.setObjectName("viewerModeRow")
+        mode_row = self.mode_row_host.flow
         self.toggle_channels_button = QPushButton("\u25c0 Hide Controls")
         self.toggle_channels_button.setCheckable(True)
         self.toggle_channels_button.toggled.connect(self._on_toggle_channel_browser)
         mode_row.addWidget(self.toggle_channels_button)
-        mode_row.addSpacing(12)
-        mode_row.addWidget(QLabel("Plot Mode:"))
+        mode_row.addSpacing(6)
+        plot_mode_label = QLabel("Plot Mode:")
         self.mode_combo = QComboBox()
         # 3D Surface lives in its own window (Analysis > 3D Surface...).
         self.mode_combo.addItems([
@@ -1289,20 +1377,19 @@ class MainWindow(QMainWindow):
             self.localizer.text("viewer.two_d"),
         ])
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
-        mode_row.addWidget(self.mode_combo)
         self.maximize_plot_button = make_icon_only(QToolButton(), "maximize", "Maximize Plot")
         self.maximize_plot_button.setCheckable(True)
         self.maximize_plot_button.toggled.connect(self._on_maximize_plot_toggled)
-        mode_row.addWidget(self.maximize_plot_button)
-        mode_row.addSpacing(12)
-        mode_row.addWidget(QLabel("Mark Tool:"))
+        mode_row.addWidget(_row_group(plot_mode_label, self.mode_combo, self.maximize_plot_button))
+        mode_row.addSpacing(6)
+        mark_tool_label = QLabel("Mark Tool:")
         self.mark_tool_combo = QComboBox()
         self.mark_tool_combo.setMinimumWidth(155)
         self.mark_tool_combo.addItem("Choose Mark", userData=None)
         for tool in MARK_TOOLS:
             self.mark_tool_combo.addItem(mark_tool_icon(tool), TOOL_LABELS[tool], userData=tool)
         self.mark_tool_combo.currentIndexChanged.connect(self._on_mark_tool_changed)
-        mode_row.addWidget(self.mark_tool_combo)
+        mode_row.addWidget(_row_group(mark_tool_label, self.mark_tool_combo))
         self.add_mark_button = QPushButton("Add")
         self.add_mark_button.setCheckable(True)
         self.add_mark_button.setEnabled(False)
@@ -1316,20 +1403,19 @@ class MainWindow(QMainWindow):
         self.clear_marks_button.setEnabled(False)
         self.clear_marks_button.clicked.connect(self._clear_marks)
         mode_row.addWidget(self.clear_marks_button)
-        mode_row.addStretch(1)
-        central_layout.addLayout(mode_row)
+        self.marks_window_button = QPushButton("Marks")
+        self.marks_window_button.setObjectName("marksWindowButton")
+        self.marks_window_button.setToolTip("Show the Marks & Local Analysis window (or its place in the sidebar)")
+        self.marks_window_button.clicked.connect(self._show_marks_panel)
+        mode_row.addWidget(self.marks_window_button)
+        central_layout.addWidget(self.mode_row_host)
 
-        self.pane_controls_host = QWidget()
-        self.pane_controls_host.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        pane_controls = QHBoxLayout(self.pane_controls_host)
-        pane_controls.setContentsMargins(0, 0, 0, 0)
-        pane_controls.addWidget(QLabel("Pane Layout:"))
+        self.pane_controls_host = WrapRow(spacing=6)
+        pane_controls = self.pane_controls_host.flow
         self.pane_layout_combo = QComboBox()
         self.pane_layout_combo.addItems(PANE_LAYOUTS)
         self.pane_layout_combo.setMinimumWidth(180)
-        pane_controls.addWidget(self.pane_layout_combo)
+        pane_controls.addWidget(_row_group(QLabel("Pane Layout:"), self.pane_layout_combo))
         self.sync_trace_checkbox = QCheckBox("Sync Trace")
         self.sync_trace_checkbox.setChecked(True)
         pane_controls.addWidget(self.sync_trace_checkbox)
@@ -1342,6 +1428,7 @@ class MainWindow(QMainWindow):
         self.reset_layout_button = QPushButton("Reset Layout")
         self.reset_layout_button.clicked.connect(self._reset_pane_geometry)
         pane_controls.addWidget(self.reset_layout_button)
+        self._pane_controls_layout = pane_controls      # the View Preset bar joins this row (built later)
         pane_controls.addStretch(1)
         central_layout.addWidget(self.pane_controls_host)
 
@@ -1350,6 +1437,15 @@ class MainWindow(QMainWindow):
         self.mode_stack.addWidget(self._build_2d_page())
         self._nd_plot_page = self._build_nd_page()
         top_layout.addWidget(self.mode_stack)
+
+        # 2026-12-05: in a multi-pane layout the Trace / Sweep row sits here, where it is in a single pane; the
+        # jump acts on the active pane (all panes with Sync Trace)
+        self.multi_trace_row_host = QWidget()
+        self.multi_trace_row_host.setObjectName("multiTraceRowHost")
+        multi_row_layout = QVBoxLayout(self.multi_trace_row_host)
+        multi_row_layout.setContentsMargins(0, 0, 0, 0)
+        self.multi_trace_row_host.hide()
+        top_layout.addWidget(self.multi_trace_row_host)
 
         self.multi_pane_splitter = QSplitter(Qt.Vertical)
         self.pane_grid_host = QWidget()
@@ -1366,6 +1462,9 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.controls_panel)
         self._apply_controls_width_limits()
         self.localizer.language_changed.connect(self._on_language_changed_limits)
+        self._controls_content_watch = self.controls_scroll_area.widget()
+        if self._controls_content_watch is not None:
+            self._controls_content_watch.installEventFilter(self)
         self._channel_browser_last_width = 280
 
         right_splitter.addWidget(top)
@@ -1395,6 +1494,7 @@ class MainWindow(QMainWindow):
                          self.plot_2d_splitter, self.multi_pane_splitter):
             splitter.splitterMoved.connect(lambda *_args: self.workspace_state_changed.emit())
         self.plot_1d_splitter.splitterMoved.connect(lambda *_args: self._remember_trace_area_ratio())
+        self.main_splitter.splitterMoved.connect(self._on_main_splitter_moved)
         self.multi_pane_splitter.splitterMoved.connect(lambda *_args: self._remember_trace_area_ratio())
 
     def _create_tool_dialog(self, title: str, content: QWidget, width: int, height: int) -> QDialog:
@@ -1424,6 +1524,9 @@ class MainWindow(QMainWindow):
         self._open_coarse_in_analysis()
 
     def _open_coarse_in_analysis(self) -> None:
+        if self._fitting_in_child():
+            self._open_fitting_process(coarse=True)
+            return
         self._open_yig_fitting_window()
         if self.experiment is None:
             return
@@ -1472,9 +1575,92 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, name="analysis-prewarm", daemon=True).start()
 
+    def _fitting_in_child(self) -> bool:
+        """The analysis window runs in the 3D process (so fitting never stalls the Viewer),
+        except while a Network Workspace is in use: sharing it needs the window here."""
+        if self.experiment is None or self._three_d_in_process():
+            return False
+        if getattr(self, "_network_mirror", False):
+            return False
+        try:
+            from app.network.workspace import workspace
+
+            if workspace().role != "offline":
+                return False
+        except Exception:
+            return False
+        return Path(str(self.experiment.source_path)).is_file()
+
+    def _open_fitting_process(self, coarse: bool = False) -> None:
+        if self.experiment is None:
+            return
+        host = self._three_d_host()
+        host.open_fitting(str(self.experiment.source_path), coarse=coarse)
+        host.relay_network()
+        self._journal_operation("YIG Mirror Analysis opened (separate process)")
+
+    # ---- Animation Demo (v1.1.0) -----------------------------------------------------------------------------
+    def _animation_start(self) -> dict:
+        """What the Animation Demo starts from: this Viewer's channel and trace."""
+        try:
+            trace = self._fitting_trace_snapshot()
+        except Exception:
+            trace = {}
+        return {"channel": trace.get("channel"), "entry": int(trace.get("entry") or 0)}
+
+    def open_animation_window(self, *_args, start: dict | None = None):
+        """Analysis › Animation Demo…: in the analysis child process (like 3D), here when that is off."""
+        if self.experiment is None:
+            return None
+        start = start or self._animation_start()
+        if self._fitting_in_child():
+            host = self._three_d_host()
+            host.open_animation(str(self.experiment.source_path), start)
+            host.relay_network()
+            self._journal_operation("Animation Demo opened (separate process)")
+            return None
+        return self.show_animation_window(start)
+
+    def send_to_animation(self, data: dict):
+        """A fit result for the Animation Demo ("Send to Animation Demo" in a fitting window)."""
+        window = self.show_animation_window()
+        window.receive(data)
+        return window
+
+    def show_animation_window(self, start: dict | None = None):
+        from app.animation.window import AnimationWindow
+
+        window = getattr(self, "_animation_window", None)
+        if window is None:
+            window = self._animation_window = AnimationWindow(self, start or self._animation_start())
+            window.closed.connect(lambda: setattr(self, "_animation_window", None))
+            self.localizer.bind(window)
+        window.showNormal()
+        window.raise_()
+        window.activateWindow()
+        self._journal_operation("Animation Demo opened")
+        return window
+
+    def _fitting_trace_snapshot(self) -> dict:
+        """What the analysis window's "From Viewer" needs: this Viewer's current trace."""
+        if self.experiment is None:
+            return {"identity": None}
+        from app.gui.yig_fitting_window import YigMirrorFittingWindow
+
+        channel, entry = YigMirrorFittingWindow._viewer_trace(self)
+        return {
+            "identity": self.experiment.data_identity,
+            "channel": channel,
+            "entry": int(entry),
+            "selection": [int(index) for index in self.trace_selection.ordered_selection()],
+        }
+
     def _open_yig_fitting_window(self) -> None:
         if self.experiment is None:
             return
+        if self._fitting_in_child():
+            self._open_fitting_process()
+            return None
         self._journal_operation("YIG Mirror Analysis opened")
         identity = self.experiment.data_identity
         window = self._yig_fitting_windows.get(identity)
@@ -1499,6 +1685,10 @@ class MainWindow(QMainWindow):
     def _open_compare_window(self) -> None:
         self._journal_operation("Compare Traces opened")
         window = getattr(self, "_compare_window", None)
+        from shiboken6 import isValid
+
+        if window is not None and not (isValid(window) and window.isVisible()):
+            window = self._compare_window = None          # closed: it is being deleted, open a new one
         if window is not None:
             window.show()
             window.raise_()
@@ -1594,6 +1784,17 @@ class MainWindow(QMainWindow):
         self._journal_operation("3D Surface window opened (separate process)")
 
     def _on_3d_process_message(self, message: dict) -> None:
+        if message.get("cmd") == "trace_request":
+            try:
+                trace = self._fitting_trace_snapshot()
+            except Exception:
+                trace = {"identity": None}
+            self._three_d_host().send({"cmd": "trace_reply", "id": message.get("id"), "trace": trace})
+            return
+        if message.get("cmd") == "journal":
+            details = message.get("details") if isinstance(message.get("details"), dict) else {}
+            self._journal_operation(str(message.get("label", "")), **details)
+            return
         if message.get("cmd") == "show_network":
             from app.gui.network_panel import open_network_panel
 
@@ -1615,7 +1816,19 @@ class MainWindow(QMainWindow):
         reopen = box.addButton(self.localizer.text("three_d.reopen"), QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Close)
         box.setModal(False)
-        box.buttonClicked.connect(lambda button: self._open_3d_process() if button is reopen else None)
+        opened = set(getattr(self._three_d_process, "opened", ()) or {"3d"})
+
+        def reopen_windows(button) -> None:
+            if button is not reopen:
+                return
+            if "3d" in opened:
+                self._open_3d_process()
+            if "fitting" in opened:
+                self._open_fitting_process()
+            if "animation" in opened:
+                self.open_animation_window()
+
+        box.buttonClicked.connect(reopen_windows)
         box.show()
 
     def _show_3d_window(self):
@@ -1814,6 +2027,26 @@ class MainWindow(QMainWindow):
         self._update_export_action_labels()
         self._context_export_pane_id = pane_id or self._active_pane_id
         menu = QMenu(surface)
+        # 2026-12-05 order: View All, X / Y axis, Mouse Mode, Plot Options first; then copy, save, export.
+        # pyqtgraph's own navigation actions are reused (not reimplemented); its generic "Export..." is replaced
+        # by LabLogViewer's explicit Save Plot / Export Data commands.
+        view_box = plot_item.getViewBox() if plot_item is not None else None
+        if view_box is not None:
+            native_menu = view_box.getMenu(None)
+            if native_menu is not None:
+                menu.addActions(native_menu.actions())
+        if plot_item is not None:
+            plot_options = plot_item.getMenu()
+            if plot_options is not None and plot_options.actions():
+                menu.addMenu(plot_options)
+            scene = plot_item.scene()
+            if scene is not None and getattr(scene, "contextMenu", None):
+                # pyqtgraph's own "Export..." is always scene.contextMenu[0]; it is merged into Export Data… (one
+                # export item). Matched by identity, not by its text, which may be translated (Export…, 匯出⋯).
+                native_export = scene.contextMenu[0] if scene.contextMenu else None
+                menu.addActions([action for action in scene.contextMenu if action is not native_export])
+        if menu.actions():
+            menu.addSeparator()
         if self._is_multi_pane_export():
             self.copy_context_action.setText("Copy This Pane")
             self.save_context_action.setText("Save This Pane As...")
@@ -1827,30 +2060,7 @@ class MainWindow(QMainWindow):
             self.save_context_action.setText("Save Plot As...")
             menu.addAction(self.copy_plot_action)
             menu.addAction(self.save_plot_action)
-        menu.addSeparator()
         menu.addAction(self.export_data_context_action)
-
-        # Preserve pyqtgraph's established navigation affordances.  Their
-        # QAction instances (and their nested menus) remain pyqtgraph owned,
-        # so we do not create competing axis/mouse commands.  LabLogViewer's
-        # explicit Save Plot / Export Data commands replace only pyqtgraph's
-        # ambiguous generic ``Export...`` action in this wrapper menu.
-        view_box = plot_item.getViewBox() if plot_item is not None else None
-        if view_box is not None:
-            native_menu = view_box.getMenu(None)
-            if native_menu is not None:
-                menu.addSeparator()
-                menu.addActions(native_menu.actions())
-        if plot_item is not None:
-            plot_options = plot_item.getMenu()
-            if plot_options is not None and plot_options.actions():
-                menu.addMenu(plot_options)
-            scene = plot_item.scene()
-            if scene is not None and getattr(scene, "contextMenu", None):
-                menu.addActions([
-                    action for action in scene.contextMenu
-                    if action.text().replace("&", "") != "Export..."
-                ])
         return menu
 
     def _copy_context_pane(self) -> None:
@@ -2045,13 +2255,28 @@ class MainWindow(QMainWindow):
         try:
             if not self._has_3d_scene():
                 raise ValueError("No 3D scientific view is available for export.")
-            image = self.nd_surface_renderer.render_plot_image()
+            image = self._with_3d_export_colors(self.nd_surface_renderer.render_plot_image)
             if image.isNull():
                 raise ValueError("The native 3D renderer produced no image.")
             return image
         except Exception as error:
             self.statusBar().showMessage(f"3D export failed: {error}", 5000)
             return None
+
+    def _with_3d_export_colors(self, render):
+        """v1.0.11: the screen-style 3D capture uses the export colours (Settings: export plot "Always white" /
+        "Follow theme"), then puts the on-screen colours back."""
+        renderer = self.nd_surface_renderer
+        manager = getattr(self, "theme_manager", None) or get_theme_manager()
+        apply = getattr(renderer, "apply_scientific_plot_appearance", None)
+        if manager is None or not callable(apply) \
+                or manager.scientific_plot_appearance == manager.export_plot_background:
+            return render()
+        apply(manager.export_plot_colors)
+        try:
+            return render()
+        finally:
+            apply(manager.plot_colors)
 
     def _show_3d_export_menu(self, global_position: QPoint) -> None:
         menu = QMenu(self._three_d_window or self)
@@ -2062,7 +2287,7 @@ class MainWindow(QMainWindow):
     def _start_3d_share_drag(self) -> None:
         if not self._drag_share_is_available():
             return
-        image = self._render_3d_export_image()
+        image = self._render_3d_image_for_export()          # v1.0.11: same picture as Copy (style + colours)
         if image is None:
             return
         filename = self._drag_share_filename(None, False)
@@ -2553,8 +2778,30 @@ class MainWindow(QMainWindow):
         if scope == SELECTED_TRACES:
             return self.trace_selection.ordered_selection() or (int(active),)
         if scope == VISIBLE_TRACES:
+            if not self._export_config(getattr(self, "_export_pane_id", self._active_pane_id)).show_individual:
+                return (int(active),)          # 2026-12-06: the plot shows only the active trace, so does the file
             return self.trace_selection.visible_selection() or (int(active),)
         return (int(active),)
+
+    def _export_config(self, pane_id: int):
+        """The plot settings of the pane being exported."""
+        if self._is_multi_pane_export() and pane_id in self._pane_states:
+            return self._pane_states[pane_id].config
+        return self._active_config()
+
+    def _export_formula_on(self, pane_id: int) -> bool:
+        state = self._pane_states.get(pane_id) or self._pane_states.get(self._active_pane_id)
+        return bool(state and state.formula_enabled and ((state.x_formula or "").strip() or (state.y_formula or "").strip()))
+
+    def _export_display_x(self, pane_id, x_cand, y_cand, spec, trace) -> np.ndarray:
+        """X of one trace as drawn (formula applied): what the visible range on screen is measured in."""
+        if self._is_multi_pane_export():
+            x_values, _values, _t = self._pane_plot_arrays(x_cand, y_cand, trace, self._pane_states[pane_id],
+                                                           apply_formula=True, apply_config=True)
+        else:
+            x_values, _values, _t, _s = self._plot_arrays_for_entry(x_cand, y_cand, trace, spec,
+                                                                     apply_formula=True, apply_config=True)
+        return np.asarray(x_values, float)
 
     def _trace_sweep_values(self, trace: int) -> dict[str, object]:
         """Recorded per-entry step values make exported trace rows traceable."""
@@ -2590,6 +2837,8 @@ class MainWindow(QMainWindow):
             )
         if representation == DISPLAYED:
             return np.asarray(x_values), np.asarray(displayed_values), displayed_transform
+        if y_cand.source == "point_index":
+            return np.asarray(x_values), np.asarray(self.mgr.get_axis_data(y_cand)), "raw"
         if y_cand.domain == "points":
             raw_values = np.asarray(
                 self.cached.get_data(y_cand.base_channel, transform="raw", entry_slice=trace)
@@ -2607,12 +2856,15 @@ class MainWindow(QMainWindow):
             values = unwrap_phase(values, unit="deg" if transform == "phase_deg" else "rad")
         return np.asarray(x_values), values, transform
 
-    def _build_1d_trace_export(self, pane_id: int, options: ExportOptions) -> ExportDataset:
+    def _build_1d_trace_export(self, pane_id: int, options: ExportOptions,
+                               traces: tuple[int, ...] | None = None) -> ExportDataset:
         assert self.experiment is not None
         x_cand, y_cand, spec, active = self._export_1d_context(pane_id)
         if not self.mgr.axis_domains_compatible(x_cand, y_cand):
             raise ValueError("The selected 1D axes are incompatible.")
-        traces = self._export_trace_indices(options.scope, active, x_cand.domain == y_cand.domain == "points")
+        self._export_pane_id = pane_id
+        if traces is None:
+            traces = self._export_trace_indices(options.scope, active, x_cand.domain == y_cand.domain == "points")
         visible = self._export_visible_x_range(pane_id, 0) if options.range_kind == VISIBLE_X_RANGE else None
         x_label = f"{x_cand.name}_{x_cand.unit}" if x_cand.unit else x_cand.name
         rows: list[ExportColumn] = []
@@ -2624,8 +2876,15 @@ class MainWindow(QMainWindow):
                 pane_id, x_cand, y_cand, spec, trace, options.representation
             )
             if visible is not None:
-                mask = np.isfinite(x_values) & (x_values >= visible[0]) & (x_values <= visible[1])
-                x_values, values = x_values[mask], values[mask]
+                shown_x = x_values
+                if options.representation != DISPLAYED and self._export_formula_on(pane_id):
+                    # 2026-12-06: the range on screen is in the formula's X (e.g. GHz from x/1e9); compare there
+                    candidate = self._export_display_x(pane_id, x_cand, y_cand, spec, trace)
+                    if candidate.size == np.asarray(x_values).size:
+                        shown_x = candidate
+                shown_x = np.asarray(shown_x, float)
+                mask = np.isfinite(shown_x) & (shown_x >= visible[0]) & (shown_x <= visible[1])
+                x_values, values = np.asarray(x_values)[mask], np.asarray(values)[mask]
             pieces.append((trace, x_values, values, transform))
             trace_arrays[f"trace_{trace + 1}_x"] = x_values
             trace_arrays[f"trace_{trace + 1}_values"] = values
@@ -2635,10 +2894,12 @@ class MainWindow(QMainWindow):
                 "sweep_values": self._trace_sweep_values(trace),
             })
         transform_name = pieces[0][3] if pieces else "raw"
-        value_label = (
-            y_cand.base_channel if options.representation == RAW
-            else f"{y_cand.base_channel}_{TRANSFORM_LABELS.get(transform_name, transform_name)}"
-        )
+        if y_cand.source == "point_index":
+            value_label = y_cand.name
+        elif options.representation == RAW:
+            value_label = y_cand.base_channel
+        else:
+            value_label = f"{y_cand.base_channel}_{TRANSFORM_LABELS.get(transform_name, transform_name)}"
         multi = len(pieces) > 1
         for trace, x_values, values, _transform in pieces:
             count = x_values.size
@@ -2665,6 +2926,15 @@ class MainWindow(QMainWindow):
         else:
             columns = rows
         metadata = self._export_base_metadata(pane_id, options)
+        status = None
+        try:
+            status = self.experiment.acquisition_status(y_cand.base_channel)
+        except Exception:  # noqa: BLE001 - no status: treated as complete, as before
+            status = None
+        if status is not None and status.is_partial:       # 2026-12-06: 1D says so too (was always False)
+            metadata["partial_acquisition"] = True
+            metadata["acquisition"] = {"acquired_entries": int(status.acquired_entries),
+                                       "nominal_entries": int(status.nominal_entries), "reason": str(status.reason)}
         metadata.update({
             "mode": "1d",
             "channel": y_cand.base_channel,
@@ -2679,6 +2949,17 @@ class MainWindow(QMainWindow):
     def _build_full_data_export(self, pane_id: int, options: ExportOptions) -> ExportDataset:
         assert self.experiment is not None and self.cached is not None
         x_cand, y_cand, spec, _active = self._export_1d_context(pane_id)
+        config = self._export_config(pane_id)
+        changes_values = (self._export_formula_on(pane_id) or config.rotates()
+                          or config.operation != OP_NONE or int(config.smooth or 1) > 1)
+        if (options.representation == DISPLAYED and changes_values
+                and x_cand.domain == y_cand.domain == "points"):
+            # 2026-12-06: "Displayed" full data is what is drawn — every trace through the plot path (formula,
+            # phase delay, rotation, operation, smoothing), not the stored array
+            total = int(self.log_entries.total_entries() or self.log_entries.row_count())
+            dataset = self._build_1d_trace_export(pane_id, options, traces=tuple(range(total)))
+            dataset.metadata["scope_detail"] = "full data as displayed (every trace)"
+            return dataset
         transform = self._export_transform_key(y_cand, spec, options.representation)
         dimensions, values = self.cached.get_full_nd_array(y_cand.base_channel, transform=transform)
         values = np.asarray(values)
@@ -3390,7 +3671,12 @@ class MainWindow(QMainWindow):
         controls_hidden = self.controls_panel.isHidden()
         if portrait:
             self._landscape_sizes = list(splitter.sizes())
+            self._landscape_trace_ratio = self._trace_area_ratio
         self._portrait = portrait
+        from app.gui.portrait import apply_portrait_margin
+
+        apply_portrait_margin(self, portrait)       # the bottom of a portrait monitor is hard to see
+        self._set_controls_columns(portrait)
         splitter.setOrientation(Qt.Vertical if portrait else Qt.Horizontal)
         splitter.insertWidget(0, self.right_splitter if portrait else self.controls_panel)
         splitter.setStretchFactor(0 if portrait else 1, 1)
@@ -3407,9 +3693,13 @@ class MainWindow(QMainWindow):
         if controls_hidden:
             self._set_main_sizes(0, total)
         elif portrait:
-            panel = max(220, int(total * 0.38))
-            self._set_main_sizes(panel, total - panel)
+            self._portrait_user_sized = False
+            self._fit_portrait_sizes()
+            QTimer.singleShot(0, self._fit_portrait_sizes)           # again once the window has its size
         else:
+            ratio = getattr(self, "_landscape_trace_ratio", None)
+            if ratio is not None:
+                self._restore_trace_area_ratio(ratio)
             sizes = self._landscape_sizes
             if sizes and len(sizes) == 2 and sum(sizes) > 0:
                 splitter.setSizes(sizes)
@@ -3424,6 +3714,57 @@ class MainWindow(QMainWindow):
     def moveEvent(self, event) -> None:  # noqa: N802 - Qt API spelling
         super().moveEvent(event)
         self._update_orientation()
+
+    PORTRAIT_PLOT_ASPECT = 1.25          # largest plot on portrait screens: width : height (still wider than tall)
+    PORTRAIT_TRACE_HEIGHT = 230          # the Log Entries / Trace list under the 1D plot
+
+    def _portrait_plot_area(self) -> tuple[int, int]:
+        """(plot height, list height) for a portrait screen: the plot as wide as the window and
+        PORTRAIT_PLOT_ASPECT wider than tall, the Trace list below it in 1D."""
+        width = max(300, self.main_splitter.width())
+        plot = int(width / self.PORTRAIT_PLOT_ASPECT)
+        trace = self.PORTRAIT_TRACE_HEIGHT if self.mode_combo.currentIndex() == 0 else 0
+        return plot, trace
+
+    def _fit_portrait_sizes(self) -> None:
+        """Portrait: plot on top at a landscape-like shape; the settings (two columns) get the rest."""
+        if not self._portrait or getattr(self, "_portrait_user_sized", False) or self.controls_panel.isHidden():
+            return
+        total = self._main_extent()
+        if total < 400:
+            return
+        plot, trace = self._portrait_plot_area()
+        header = 48                                   # Trace n / N row above the plot
+        content = self.controls_scroll_area.widget()
+        needed = content.sizeHint().height() + 12 if content is not None else 300
+        self._portrait_fitted_for = needed - 12
+        room = total - max(needed, 300) - header - 8  # what the two columns of settings leave
+        if trace:                                     # 1D: the plot up to 1.25 : 1, the list below gets the rest
+            plot = max(200, min(plot, room - trace))
+            trace = max(trace, room - plot)
+        else:
+            plot = max(200, min(plot, room))
+            spare = room - plot                       # 2D: what is left after the plot reached 1.25 : 1
+            gap = int(max(8, min(14, 8 + spare / 30)))
+            if gap != getattr(self, "_portrait_gap", 8):
+                self._portrait_gap = gap
+                self._loosen_controls(True, gap)
+                needed = content.sizeHint().height() + 12 if content is not None else 300
+                plot = max(200, min(plot, total - max(needed, 300) - header - 8))
+        area = min(total - 300, plot + trace + header + 8)
+        area = max(area, min(total - 200, int(total * 0.55)))   # a short window: the plot still gets most of it
+        self._set_main_sizes(total - area, area)
+        if trace and self._trace_area_splitter() is self.plot_1d_splitter:
+            self._restore_trace_area_ratio(trace / float(max(plot + trace, 1)))
+
+    def _on_main_splitter_moved(self, *_args) -> None:
+        if self._portrait:
+            self._portrait_user_sized = True          # the user chose the split: keep it
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API spelling
+        super().resizeEvent(event)
+        if getattr(self, "_portrait", False) and not getattr(self, "_portrait_user_sized", True):
+            QTimer.singleShot(0, self._fit_portrait_sizes)
 
     def _apply_controls_width_limits(self) -> None:
         # The left panel never goes narrower than its widest row, so no button is clipped.
@@ -3487,56 +3828,77 @@ class MainWindow(QMainWindow):
         self.localizer.bind(self._nd_controls_page)
         self.localizer.bind(self._nd_plot_page)
         self.plot_controls_stack.currentChanged.connect(self._fit_plot_controls_stack)
+        self.plot_controls_stack.currentChanged.connect(self._sync_controls_right_stack)
         self._fit_plot_controls_stack(self.plot_controls_stack.currentIndex())
         self.plot_controls_stack.currentChanged.connect(lambda *_: QTimer.singleShot(0, self._apply_controls_width_limits))
         layout.addWidget(self.plot_controls_stack)
-        layout.addWidget(self._section_label("VIEW PRESET"))
+        # View Preset: on the pane row before Sync Trace (it saves the whole view, not one plot setting)
+        self.view_preset_bar = QWidget()
+        self.view_preset_bar.setObjectName("viewPresetBar")
+        preset_buttons = QHBoxLayout(self.view_preset_bar)
+        preset_buttons.addWidget(QLabel("View Preset:"))
         self.view_preset_combo = QComboBox()
         self.view_preset_combo.setObjectName("viewPresetSelector")
-        self.view_preset_combo.setMinimumWidth(0)
+        self.view_preset_combo.setMinimumWidth(160)
         self.view_preset_combo.addItem("Select View Preset", userData=None)
-        layout.addWidget(self.view_preset_combo)
-        preset_buttons = QHBoxLayout()
-        self.save_view_preset_button = QToolButton()
-        self.save_view_preset_button.setIcon(
-            icon("save", fallback=self.style().standardIcon(QStyle.SP_DialogSaveButton))
-        )
+        preset_buttons.addWidget(self.view_preset_combo)
+        # 2026-12-05: real buttons (icon + word) like Reset Layout, so they are seen and look like Solara buttons
+        self.save_view_preset_button = QPushButton(icon("save"), "Save")
         self.save_view_preset_button.setToolTip("Save View Preset")
         self.save_view_preset_button.setAccessibleName("Save View Preset")
-        self.update_view_preset_button = QToolButton()
-        self.update_view_preset_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        self.update_view_preset_button = QPushButton(icon("reload"), "Update")
         self.update_view_preset_button.setToolTip("Update selected View Preset")
         self.update_view_preset_button.setAccessibleName("Update View Preset")
-        self.delete_view_preset_button = QToolButton()
-        self.delete_view_preset_button.setIcon(self.style().standardIcon(QStyle.SP_TrashIcon))
+        self.delete_view_preset_button = QPushButton(icon("delete"), "Delete")
         self.delete_view_preset_button.setToolTip("Delete selected View Preset")
         self.delete_view_preset_button.setAccessibleName("Delete View Preset")
         for button in (self.save_view_preset_button, self.update_view_preset_button,
                        self.delete_view_preset_button):
-            button.setFixedSize(28, 28)
-            button.setAutoRaise(True)
+            button.setObjectName("viewPresetButton")
+            button.setIconSize(QSize(15, 15))
             preset_buttons.addWidget(button)
-        preset_buttons.setContentsMargins(0, 0, 0, 0)
-        preset_buttons.setSpacing(2)
-        preset_buttons.addStretch(1)
-        layout.addLayout(preset_buttons)
+        preset_buttons.setContentsMargins(8, 0, 8, 0)
+        preset_buttons.setSpacing(4)
+        row = getattr(self, "_pane_controls_layout", None)
+        if row is not None:
+            row.insertWidget(row.indexOf(self.sync_trace_checkbox), self.view_preset_bar)
+            row.insertWidget(row.indexOf(self.sync_trace_checkbox), self.colormap_bar)
+            self._show_mode_bars(self.mode_combo.currentIndex())
+        else:
+            layout.addWidget(self.view_preset_bar)
         self.view_preset_combo.currentIndexChanged.connect(self._on_view_preset_selected)
         self.save_view_preset_button.clicked.connect(self._save_view_preset)
         self.update_view_preset_button.clicked.connect(self._update_view_preset)
         self.delete_view_preset_button.clicked.connect(self._delete_view_preset)
         self._update_view_preset_controls()
 
-        layout.addWidget(self._section_label("FORMULA"))
+        formula_head = QWidget()
+        formula_head_layout = QHBoxLayout(formula_head)
+        formula_head_layout.setContentsMargins(0, 0, 0, 0)
+        formula_head_layout.setSpacing(6)
+        formula_head_layout.addWidget(self._section_label("FORMULA"))
+        formula_hint = QLabel("(blank = that axis unchanged)")
+        formula_hint.setObjectName("formulaHint")
+        formula_hint.setStyleSheet("color: palette(placeholder-text); padding-top: 5px;")
+        formula_head_layout.addWidget(formula_hint)
+        formula_head_layout.addStretch(1)
+        # v1.1.0: whether the equations act on this pane, visible even with the boxes scrolled away
+        self.formula_on_badge = QLabel("● Enabled")
+        self.formula_on_badge.setObjectName("formulaOnBadge")
+        self.formula_on_badge.setStyleSheet("color: %s; font-weight: 600; padding-top: 5px;" % STATUS["ok"])
+        self.formula_on_badge.hide()
+        formula_head_layout.addWidget(self.formula_on_badge)
+        layout.addWidget(formula_head)
         self.formula_controls = QWidget()
         formula_layout = QVBoxLayout(self.formula_controls)
         formula_layout.setContentsMargins(0, 0, 0, 0)
         formula_layout.setSpacing(2)
         self.x_formula_edit = QLineEdit()
         self.x_formula_edit.setObjectName("xFormulaInput")
-        self.x_formula_edit.setPlaceholderText("blank = x")
+        self.x_formula_edit.setPlaceholderText("x")
         self.y_formula_edit = QLineEdit()
         self.y_formula_edit.setObjectName("yFormulaInput")
-        self.y_formula_edit.setPlaceholderText("blank = y")
+        self.y_formula_edit.setPlaceholderText("y")
         from app.gui.math_render import FormulaPreviewLabel
 
         self.x_formula_preview = FormulaPreviewLabel("x′ = x")
@@ -3546,15 +3908,36 @@ class MainWindow(QMainWindow):
             preview.setMinimumHeight(24)
             preview.setTextInteractionFlags(Qt.TextSelectableByMouse)
             preview.setObjectName("formulaPreview")
-        for label, editor, preview in (("x", self.x_formula_edit, self.x_formula_preview),
-                                       ("y", self.y_formula_edit, self.y_formula_preview)):
-            formula_layout.addWidget(QLabel(f"{label} = F(x, y)" if label == "x" else f"{label} = G(x, y)"))
-            formula_layout.addWidget(editor)
-            formula_layout.addWidget(preview)
-        self.formula_status_label = QLabel("Blank formula keeps that axis unchanged.")
+        # v1.1.0: one line per axis ("x = [x]", "y = [y]"), two lines shorter so the sidebar needs no scroll bar.
+        for label, editor in (("x", self.x_formula_edit), ("y", self.y_formula_edit)):
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(6)
+            name = QLabel(f"{label} =")
+            name.setObjectName("formulaAxisName")
+            line.addWidget(name)
+            line.addWidget(editor, 1)
+            formula_layout.addLayout(line)
+        # The typeset preview (fractions as real fractions) pops up under the box being typed in and
+        # disappears when you leave it, instead of taking two permanent lines.
+        self.formula_popup = QFrame(self, floating_panel_flags())
+        self.formula_popup.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.formula_popup.setObjectName("formulaPreviewPopup")
+        self.formula_popup.setFrameShape(QFrame.Shape.NoFrame)   # its round G3 panel: app/solara/frames.py
+        popup_layout = QVBoxLayout(self.formula_popup)
+        popup_layout.setContentsMargins(8, 4, 8, 4)
+        popup_layout.addWidget(self.x_formula_preview)
+        popup_layout.addWidget(self.y_formula_preview)
+        self.formula_popup.hide()
+        self._formula_focus_watcher = _FormulaFocusWatcher(self._formula_box_focused, self._formula_box_left, self)
+        for editor in (self.x_formula_edit, self.y_formula_edit):
+            editor.installEventFilter(self._formula_focus_watcher)
+            editor.returnPressed.connect(self.formula_popup.hide)
+        self.formula_status_label = QLabel("")
         self.formula_status_label.setWordWrap(True)
+        self.formula_status_label.hide()             # appears only when there is something to report
         formula_layout.addWidget(self.formula_status_label)
-        self.formula_enable_button = QPushButton("Enable equations")
+        self.formula_enable_button = QPushButton("Equations: Off")
         self.formula_enable_button.setObjectName("formulaEnableButton")
         self.formula_enable_button.setCheckable(True)
         self.formula_enable_button.setToolTip(
@@ -3575,11 +3958,141 @@ class MainWindow(QMainWindow):
         self.formula_enable_button.toggled.connect(self._on_formula_toggled)
         layout.addWidget(self.formula_controls)
 
-        layout.addWidget(self._section_label("MARKS"))
-        layout.addWidget(self.marks_widget)
-        self.controls_scroll_area.setWidget(content)
+        # Marks & Local Analysis: a small window by default; can be put back into this sidebar
+        self.marks_dock_section = QWidget()
+        self.marks_dock_section.setObjectName("marksDockSection")
+        self._marks_dock_layout = QVBoxLayout(self.marks_dock_section)
+        self._marks_dock_layout.setContentsMargins(0, 0, 0, 0)
+        marks_head = QHBoxLayout()
+        self._marks_dock_layout.addLayout(marks_head)   # attach first, then fill (see batch_panel)
+        marks_head.addWidget(self._section_label("MARKS"))
+        marks_head.addStretch(1)
+        self.marks_popout_button = QToolButton()
+        self.marks_popout_button.setText("Pop Out")
+        self.marks_popout_button.setToolTip("Show Marks & Local Analysis in their own small window")
+        self.marks_popout_button.clicked.connect(lambda: self._set_marks_docked(False))
+        marks_head.addWidget(self.marks_popout_button)
+        layout.addWidget(self.marks_dock_section)
+        layout.addStretch(1)     # leftover height goes below everything, not into the plot settings
+        self.marks_window = QWidget(self, Qt.WindowType.Tool)
+        self.marks_window.setObjectName("marksWindow")
+        self.marks_window.setWindowTitle("Marks & Local Analysis")
+        self._marks_window_layout = QVBoxLayout(self.marks_window)
+        self._marks_window_layout.setContentsMargins(6, 6, 6, 6)
+        window_head = QHBoxLayout()
+        self._marks_window_layout.addLayout(window_head)
+        self.marks_on_top_checkbox = QCheckBox("Always on top")
+        self.marks_on_top_checkbox.toggled.connect(self._set_marks_on_top)
+        window_head.addWidget(self.marks_on_top_checkbox)
+        window_head.addStretch(1)
+        self.marks_dock_button = QToolButton()
+        self.marks_dock_button.setText("Dock to Sidebar")
+        self.marks_dock_button.setToolTip("Put Marks & Local Analysis back into the left sidebar")
+        self.marks_dock_button.clicked.connect(lambda: self._set_marks_docked(True))
+        window_head.addWidget(self.marks_dock_button)
+        self.marks_window.resize(380, 620)
+        store = prefs()
+        self.marks_on_top_checkbox.setChecked(store.value("viewer/marks_on_top", False, type=bool))
+        self._set_marks_docked(store.value("viewer/marks_docked", False, type=bool), show=False)
+        # Portrait screens: the settings sit below the plot in two columns. The right column takes the
+        # Fixed Rotation / Traces / Third dimension box (see _set_controls_columns); in landscape it is
+        # hidden and the panel is exactly the single column it always was.
+        columns = QWidget()
+        columns_layout = QHBoxLayout(columns)
+        columns_layout.setContentsMargins(0, 0, 0, 0)
+        columns_layout.setSpacing(0)
+        columns_layout.addWidget(content, 1)
+        self.controls_right_column = QWidget()
+        self.controls_right_column.setObjectName("controlsRightColumn")
+        right_layout = QVBoxLayout(self.controls_right_column)
+        right_layout.setContentsMargins(6, 4, 6, 4)
+        right_layout.setSpacing(4)
+        self.controls_right_stack = QStackedWidget()
+        right_layout.addWidget(self.controls_right_stack)
+        right_layout.addStretch(1)
+        self.controls_right_column.hide()
+        columns_layout.addWidget(self.controls_right_column, 1)
+        self._controls_columns_portrait = False
+        self._config_form_rows: dict = {}
+        self.controls_scroll_area.setWidget(columns)
         panel_layout.addWidget(self.controls_scroll_area)
         return panel
+
+    def _set_controls_columns(self, portrait: bool) -> None:
+        """Portrait: move the plot config boxes (Fixed Rotation, Traces / Third dimension) into the right
+        column, so the settings are two columns of normal height instead of one long strip."""
+        if portrait == self._controls_columns_portrait:
+            return
+        self._controls_columns_portrait = portrait
+        pairs = ((getattr(self, "_controls_form_1d", None), self.plot_config_1d),
+                 (getattr(self, "_controls_form_2d", None), self.plot_config_2d))
+        for form, panel in pairs:
+            if form is None:
+                continue
+            if portrait:
+                row, _role = form.getWidgetPosition(panel)
+                if row < 0:
+                    continue
+                self._config_form_rows[id(panel)] = row
+                form.takeRow(panel)
+                self.controls_right_stack.addWidget(panel)   # the stack shows only the current mode's box
+            else:
+                self.controls_right_stack.removeWidget(panel)
+                form.insertRow(self._config_form_rows.get(id(panel), form.rowCount()), panel)
+                panel.show()
+        self.controls_right_column.setVisible(portrait)
+        self._loosen_controls(portrait)
+        self._sync_controls_right_stack()
+        self._fit_plot_controls_stack(self.plot_controls_stack.currentIndex())
+
+    def _loosen_controls(self, portrait: bool, gap: int = 8) -> None:
+        """Portrait: more air between the rows of the two columns (they have the height); ``gap`` px."""
+        content = self.controls_scroll_area.widget()
+        layouts = [content.layout()] if content is not None else []
+        layouts.append(self.controls_right_column.layout())
+        for form in (getattr(self, "_controls_form_1d", None), getattr(self, "_controls_form_2d", None)):
+            if form is not None:
+                layouts.append(form)
+        layouts += [panel.layout() for panel in (self.plot_config_1d, self.plot_config_2d)]
+        saved = self.__dict__.setdefault("_landscape_spacing", {})
+        for layout in layouts:
+            if layout is None:
+                continue
+            key = id(layout)
+            if portrait:
+                if key not in saved:
+                    saved[key] = (layout.spacing(),
+                                  layout.verticalSpacing() if hasattr(layout, "verticalSpacing") else None)
+                spacing, vertical = saved[key]
+                if hasattr(layout, "setVerticalSpacing"):
+                    layout.setVerticalSpacing(max(gap, vertical if vertical is not None and vertical >= 0 else 0))
+                else:
+                    layout.setSpacing(max(gap + 2, spacing))
+            elif key in saved:
+                spacing, vertical = saved.pop(key)
+                if hasattr(layout, "setVerticalSpacing") and vertical is not None:
+                    layout.setVerticalSpacing(vertical)
+                else:
+                    layout.setSpacing(spacing)
+
+    def _sync_controls_right_stack(self, *_args) -> None:
+        if not getattr(self, "_controls_columns_portrait", False):
+            return
+        index = self.plot_controls_stack.currentIndex()
+        panel = (self.plot_config_1d, self.plot_config_2d)[index] if index in (0, 1) else None
+        stack = self.controls_right_stack
+        for page_index in range(stack.count()):
+            page = stack.widget(page_index)
+            policy = page.sizePolicy()
+            policy.setVerticalPolicy(QSizePolicy.Policy.Preferred if page is panel else QSizePolicy.Policy.Ignored)
+            page.setSizePolicy(policy)
+        if panel is not None and stack.indexOf(panel) >= 0:
+            stack.setCurrentWidget(panel)
+        for page_index in range(stack.count()):      # v1.1.0: only that box: the other mode's box was shown on
+            page = stack.widget(page_index)          # top of it (the "Traces" / Fixed Rotation overlap)
+            page.setVisible(page is stack.currentWidget())
+        self.controls_right_column.setVisible(panel is not None)
+        stack.updateGeometry()
 
     # ---- Plot config (Fixed Rotation / Third dimension) --------------------------
 
@@ -3642,7 +4155,7 @@ class MainWindow(QMainWindow):
         try:
             x_values, z_values = self._rotation_probe()
             if np.iscomplexobj(z_values):
-                z_values = rotate_complex(x_values, z_values, config, self._probe_x_unit())
+                z_values = rotate_complex(x_values, z_values, config, self._probe_x_unit(), self._delay_channel())
         except Exception as error:
             self.statusBar().showMessage(f"Histogram-2D unavailable: {error}")
             return
@@ -3669,18 +4182,76 @@ class MainWindow(QMainWindow):
             return
         panel = self.plot_config_2d if self.mode_combo.currentIndex() == 1 else self.plot_config_1d
         if kind == "phase_delay":
-            tau = calculate_phase_delay_ns(x_values, z_values, self._probe_x_unit())
-            panel.phase_delay_spin.setValue(tau)
-            self.statusBar().showMessage(f"Phase delay τ = {tau:.4g} ns (fitted on the unwrapped phase)", 6000)
+            tau = calculate_phase_delay_ns(x_values, z_values, self._probe_x_unit(),
+                                           current_ns=config.delay_for(self._delay_channel()))
+            self._auto_delay_key = self._auto_delay_probe_key()
+            panel.apply_auto_delay(tau)
+            span = phase_span_deg(x_values, z_values, tau, self._probe_x_unit())
+            self.statusBar().showMessage(
+                f"Phase delay τ = {tau:.4g} ns: the phase now spans {span:.0f}° "
+                + ("(no unwrap needed)" if span < 360 else "(still more than 360°: resonance or noise)"), 8000)
             return
-        if config.phase_delay_ns:                       # Rotation/x and Fixed are fitted after the delay
-            z_values = z_values * delay_phasor(x_values, config.phase_delay_ns, self._probe_x_unit())
+        delay = config.delay_for(self._delay_channel())
+        if delay:                                       # Rotation/x and Fixed are fitted after the delay
+            z_values = z_values * delay_phasor(x_values, delay, self._probe_x_unit())
         if kind == "rotation_per_x":
             panel.rotation_per_x_spin.setValue(calculate_rotation_per_x(x_values, z_values))
         else:
             panel.fixed_rotation_spin.setValue(
                 calculate_fixed_rotation(x_values, z_values, config.rotation_per_x)
             )
+
+    def _delay_channel(self) -> str | None:
+        """Channel of the trace on screen (picks the per-port Phase delay and the ZNA port offsets)."""
+        try:
+            if self.mode_combo.currentIndex() == 1:
+                return self.z_combo_2d.currentText() or None
+            y_cand = self.y_combo.currentData()
+            return getattr(y_cand, "base_channel", None) or getattr(y_cand, "name", None)
+        except Exception:
+            return None
+
+    def _update_delay_context(self) -> None:
+        """Tell both Plot config panels which S-parameter is on screen and the file's ZNA port offsets."""
+        channel = self._delay_channel()
+        key = (id(self.experiment), channel)
+        if getattr(self, "_zna_delay_key", None) != key:
+            try:
+                self._zna_delay = zna_port_delays(self.experiment, channel) if self.experiment is not None else {}
+            except Exception:
+                self._zna_delay = {}
+            self._zna_delay_key = key
+        pair = sparam_ports(channel)
+        for panel in (self.plot_config_1d, self.plot_config_2d):
+            panel.set_delay_context(pair, self._zna_delay)
+
+    def _auto_delay_probe_key(self):
+        try:
+            entry = self.log_entries.current_row() if self.mode_combo.currentIndex() == 0 else None
+        except Exception:
+            entry = None
+        x = self.x_combo_2d.currentText() if self.mode_combo.currentIndex() == 1 else self.x_combo.currentText()
+        return (id(self.experiment), self.mode_combo.currentIndex(), self._delay_channel(), x, entry)
+
+    def _auto_phase_delay(self) -> None:
+        """Phase delay "Auto": refit when the trace on screen changed (file, channel, X axis, entry)."""
+        config = self._active_config()
+        if not config.phase_delay_auto or self.experiment is None:
+            return
+        key = self._auto_delay_probe_key()
+        if key == getattr(self, "_auto_delay_key", None):
+            return
+        self._auto_delay_key = key
+        try:
+            x_values, z_values = self._rotation_probe()
+        except Exception:
+            return
+        if not np.iscomplexobj(z_values):
+            return
+        tau = calculate_phase_delay_ns(x_values, z_values, self._probe_x_unit(),
+                                       current_ns=self._active_config().delay_for(self._delay_channel()))
+        panel = self.plot_config_2d if self.mode_combo.currentIndex() == 1 else self.plot_config_1d
+        panel.apply_auto_delay(tau)
 
     def _probe_x_unit(self) -> str | None:
         """Unit of the X axis that ``_rotation_probe`` returns (for the phase delay: Hz, MHz, GHz …)."""
@@ -3719,6 +4290,8 @@ class MainWindow(QMainWindow):
         return x, z
 
     def _redraw_current_plot(self) -> None:
+        if getattr(self, "_disposed", False):
+            return
         if self.mode_combo.currentIndex() == 1:
             self._rebuild_2d_plot()
         else:
@@ -3784,8 +4357,9 @@ class MainWindow(QMainWindow):
                 raw_complex = raw
         if raw_complex is not None:
             rotated = raw_complex
-            if config.phase_delay_ns:
-                rotated = rotated * delay_phasor(grid.x_values, config.phase_delay_ns, grid.x_unit)[None, :]
+            delay = config.delay_for(z_name)
+            if delay:
+                rotated = rotated * delay_phasor(grid.x_values, delay, grid.x_unit)[None, :]
             if config.rotation_per_x or config.fixed_rotation:
                 rotated = rotated * rotation_phasor(
                     grid.x_values, config.rotation_per_x, config.fixed_rotation)[None, :]
@@ -3867,6 +4441,28 @@ class MainWindow(QMainWindow):
             return grid.display_unit or None
         return MainWindow._transformed_unit(grid.transform, grid.z_unit)
 
+    def _formula_box_focused(self, editor) -> None:
+        self._formula_editor = editor
+        self._refresh_formula_previews()
+
+    def _formula_box_left(self, _editor) -> None:
+        self._formula_editor = None
+        self.formula_popup.hide()
+
+    def _place_formula_popup(self) -> None:
+        """Show the preview of the box that has focus, just under it."""
+        editor = getattr(self, "_formula_editor", None)
+        if editor is None or not editor.hasFocus() or not editor.isVisible():
+            self.formula_popup.hide()
+            return
+        self.x_formula_preview.setVisible(editor is self.x_formula_edit)
+        self.y_formula_preview.setVisible(editor is self.y_formula_edit)
+        self.formula_popup.setFixedWidth(max(160, editor.width()))
+        self.formula_popup.adjustSize()
+        self.formula_popup.move(editor.mapToGlobal(editor.rect().bottomLeft()) + QPoint(0, 2))
+        self.formula_popup.show()
+        self.formula_popup.raise_()
+
     def _on_formula_text_changed(self, *_args) -> None:
         self._formula_preview_timer.start()
         self._formula_apply_timer.start()
@@ -3894,8 +4490,10 @@ class MainWindow(QMainWindow):
         self.formula_status_label.setStyleSheet("")
         self.formula_status_label.setText(
             "Equations are on." if self.formula_enable_button.isChecked()
-            else "Equations are off; press Enable equations to use them. Blank means identity."
+            else "Equations are off; switch Equations: Off to On to use them. Blank means identity."
         )
+        self.formula_status_label.hide()             # the button already shows on / off
+        self._place_formula_popup()
         self._refresh_formula_availability()
 
     def _refresh_formula_availability(self) -> None:
@@ -3903,6 +4501,23 @@ class MainWindow(QMainWindow):
         self.formula_controls.setEnabled(available)
         if not available:
             self.formula_status_label.setText("Equations are available for 1D and 2D plots only.")
+            self.formula_status_label.show()
+        self._sync_formula_indicator()
+
+    def _sync_formula_indicator(self) -> None:
+        """v1.1.0: the switch reads On / Off (accent fill when on) and FORMULA gets a ● Enabled badge
+        while equations really change this pane's plot (switch on and at least one axis typed)."""
+        button = self.formula_enable_button
+        on = button.isChecked()
+        text = "Equations: On" if on else "Equations: Off"
+        if button.text() != text:
+            button.setText(text)
+        if bool(button.property("primary")) != on:
+            button.setProperty("primary", on)        # Solara paints it as the accent (primary) button
+            button.update()
+        typed = bool(self.x_formula_edit.text().strip() or self.y_formula_edit.text().strip())
+        available = self.experiment is not None and self.mode_combo.currentIndex() in (0, 1)
+        self.formula_on_badge.setVisible(on and typed and available)
 
     def _formula_probe(self):
         """Current pre-formula data used to test an equation before it is committed."""
@@ -3938,6 +4553,7 @@ class MainWindow(QMainWindow):
                     apply_formulas_grid(probe[1].x_values, probe[1].z_values, x_formula, y_formula)
         except (FormulaError, ValueError, TypeError, FloatingPointError) as error:
             self.formula_status_label.setText(str(error))
+            self.formula_status_label.show()
             self.formula_status_label.setStyleSheet("color: %s;" % STATUS["error"])
             return False
         changed = (state.x_formula, state.y_formula) != (x_formula, y_formula)
@@ -3948,8 +4564,10 @@ class MainWindow(QMainWindow):
         self.formula_status_label.setStyleSheet("color: %s;" % STATUS["ok"] if enabled else "")
         self.formula_status_label.setText(
             "Equations applied to the displayed data." if enabled else
-            "Equations are off; press Enable equations to use them. Blank means identity."
+            "Equations are off; switch Equations: Off to On to use them. Blank means identity."
         )
+        self.formula_status_label.hide()             # routine: the plot and the button already show it
+        self._sync_formula_indicator()
         if redraw:
             self._note_data_operation()
             self._redraw_current_plot()
@@ -3957,6 +4575,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _on_formula_toggled(self, _checked: bool) -> None:
+        self._sync_formula_indicator()
         if self._multi_pane_loading:
             return
         self._apply_formula_inputs()
@@ -3967,6 +4586,7 @@ class MainWindow(QMainWindow):
         self.formula_enable_button.blockSignals(False)
         self.x_formula_edit.clear()
         self.y_formula_edit.clear()
+        self._sync_formula_indicator()
         state = self._pane_states.get(self._active_pane_id)
         if state is not None:
             state.x_formula = ""
@@ -3974,6 +4594,7 @@ class MainWindow(QMainWindow):
             state.formula_enabled = False
         self.formula_status_label.setStyleSheet("")
         self.formula_status_label.setText("Equations cleared; both axes use identity values.")
+        self.formula_status_label.show()
         if self.experiment is not None and self.mode_combo.currentIndex() in (0, 1):
             self._redraw_current_plot()
             self._schedule_display_state_save()
@@ -3994,6 +4615,7 @@ class MainWindow(QMainWindow):
         self._form_row(form, "Y Axis", self.y_combo)
         self._form_row(form, "Transform", self.transform_combo)
         self._form_row(form, "Axis Preset", self.axis_preset_combo)
+        form.setRowVisible(self.axis_preset_combo, False)   # presets are entries of the Transform list
         form.addRow(self.save_transform_button)
         preset_management = QWidget()
         preset_management_layout = QHBoxLayout(preset_management)
@@ -4006,8 +4628,8 @@ class MainWindow(QMainWindow):
         modifier_layout = QHBoxLayout(modifier_row)
         modifier_layout.setContentsMargins(0, 0, 0, 0)
         modifier_layout.addWidget(self.db_checkbox)
-        modifier_layout.addWidget(self.unwrap_checkbox)
         form.addRow(modifier_row)
+        modifier_row.hide()     # dB: the box's "Plot in dB" is the same switch (kept in sync); Unwrap: in the box
         form.addRow(self.show_data_points_checkbox)
         point_size_row = QWidget()
         point_size_layout = QHBoxLayout(point_size_row)
@@ -4017,7 +4639,9 @@ class MainWindow(QMainWindow):
         point_size_layout.addWidget(self.manual_point_size_spin)
         form.addRow("Point Size", point_size_row)
         self.plot_config_1d = PlotConfigPanel("1d")
+        self.plot_config_1d.add_row_after_db(self.unwrap_checkbox)   # with Plot in dB, in the same box
         form.addRow(self.plot_config_1d)
+        self._controls_form_1d = form
         self._connect_plot_config_panel(self.plot_config_1d)
         return page
 
@@ -4025,36 +4649,65 @@ class MainWindow(QMainWindow):
         page = QWidget()
         form = QFormLayout(page)
         form.setContentsMargins(0, 0, 0, 0)
+        form.setVerticalSpacing(4)                        # compact: no scroll bar at 1500 x 900
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         for combo in (self.z_combo_2d, self.x_combo_2d, self.y_combo_2d,
                       self.transform_combo_2d, self.colormap_combo):
             combo.setMinimumWidth(145)
             combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.swap_axes_2d_button = QPushButton("Swap X / Y")
+        self.swap_axes_2d_button = QPushButton("")
+        self.swap_axes_2d_button.setObjectName("swapAxes2dButton")
         self.swap_axes_2d_button.setIcon(icon("swap_axes"))
-        self.swap_axes_2d_button.setToolTip("Exchange the X and Y axes (transpose the 2D plot)")
+        self.swap_axes_2d_button.setToolTip("Swap X / Y: exchange the X and Y axes (transpose the 2D plot)")
+        self.swap_axes_2d_button.setAccessibleName("Swap X / Y")
+        self.swap_axes_2d_button.setFixedSize(24, 22)
         self.swap_axes_2d_button.clicked.connect(self._swap_2d_axes)
-        for label, widget in (("Z", self.z_combo_2d), ("X", self.x_combo_2d),
-                              ("Y", self.y_combo_2d), ("", self.swap_axes_2d_button),
-                              ("Transform", self.transform_combo_2d),
-                              ("Colormap", self.colormap_combo)):
+        y_label = QWidget()                              # "Y ⇅": the swap button sits beside the Y label
+        y_label_layout = QHBoxLayout(y_label)
+        y_label_layout.setContentsMargins(0, 0, 0, 0)
+        y_label_layout.setSpacing(4)
+        y_label_layout.addWidget(QLabel("Y"))
+        y_label_layout.addWidget(self.swap_axes_2d_button)
+        y_label_layout.addStretch(1)
+        for label, widget in (("Z", self.z_combo_2d), ("X", self.x_combo_2d), (y_label, self.y_combo_2d),
+                              ("Transform", self.transform_combo_2d)):
             form.addRow(label, widget)
-        form.addRow(self.auto_range_checkbox)
-        form.addRow("Minimum", self.zmin_spin)
-        form.addRow("Maximum", self.zmax_spin)
-        range_row = QWidget()
-        range_layout = QHBoxLayout(range_row)
-        range_layout.setContentsMargins(0, 0, 0, 0)
-        range_layout.setSpacing(6)
-        range_layout.addWidget(self.auto_range_button, 1)
-        range_layout.addWidget(self.full_range_button, 1)
-        form.addRow(range_row)
+        # Colormap: on the pane row in 2D, where View Preset is in the other modes
+        self.colormap_bar = QWidget()
+        self.colormap_bar.setObjectName("colormapBar")
+        colormap_layout = QHBoxLayout(self.colormap_bar)
+        colormap_layout.setContentsMargins(8, 0, 8, 0)
+        colormap_layout.setSpacing(4)
+        colormap_layout.addWidget(QLabel("Colormap:"))
+        colormap_layout.addWidget(self.colormap_combo)
+        self.colormap_bar.hide()
+        self.auto_range_checkbox.hide()                  # Auto Range / Full Range / typing Min-Max set the mode
+        range_values = QWidget()
+        range_values_layout = QHBoxLayout(range_values)
+        range_values_layout.setContentsMargins(0, 0, 0, 0)
+        range_values_layout.setSpacing(4)
+        for spin in (self.zmin_spin, self.zmax_spin):
+            spin.setMinimumWidth(80)                      # a narrower default sidebar (v2.2: -10 %)
+        range_values_layout.addWidget(self.zmin_spin, 1)
+        range_values_layout.addWidget(QLabel("–"))
+        range_values_layout.addWidget(self.zmax_spin, 1)
+        # Auto Range / Full Range as two compact buttons at the end of the Range row (saves a row)
+        for button, short, name in ((self.auto_range_button, "Auto", "Auto Range"),
+                                    (self.full_range_button, "Full", "Full Range")):
+            button.setText(short)
+            button.setAccessibleName(name)
+            button.setToolTip(f"{name}: {button.toolTip()}")
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            button.setStyleSheet("padding: 3px 5px;")    # compact: only the short word inside
+            range_values_layout.addWidget(button)
+        form.addRow("Range", range_values)
         self.slice_explorer_2d = SliceExplorerWidget()
         self.slice_explorer_2d.setVisible(False)
         self.slice_explorer_2d.slice_changed.connect(self._on_2d_slice_changed)
         form.addRow(self.slice_explorer_2d)
         self.plot_config_2d = PlotConfigPanel("2d")
         form.addRow(self.plot_config_2d)
+        self._controls_form_2d = form
         self._connect_plot_config_panel(self.plot_config_2d)
         self.plot_config_2d.third_channel_selected.connect(self._on_third_channel_selected)
         return page
@@ -4072,92 +4725,163 @@ class MainWindow(QMainWindow):
             form.addRow(label, widget)
             self._three_d_control_rows[key] = (label, widget)
 
-        geometry_form = QFormLayout()
-        geometry_form.setContentsMargins(0, 0, 0, 0)
-        add_control_row(geometry_form, "geometry", "Geometry Type", self.geometry_combo)
-        layout.addLayout(geometry_form)
+        # v1.0.11: seven groups in G3 group boxes — Data, Processing, Appearance, Color, Reference & Marks,
+        # View Angle, Advanced (each control in the group it belongs to; nothing added or removed)
+        def group(title: str) -> tuple[QGroupBox, QVBoxLayout]:
+            box = QGroupBox(title)
+            box_layout = QVBoxLayout(box)
+            box_layout.setContentsMargins(6, 4, 6, 6)
+            box_layout.setSpacing(4)
+            return box, box_layout
 
-        axes = QFormLayout()
-        axes.setContentsMargins(0, 0, 0, 0)
-        add_control_row(axes, "x_axis", self.localizer.text("viewer.axis_x"), self.x_combo_nd)
-        add_control_row(axes, "y_axis", self.localizer.text("viewer.axis_y"), self.y_combo_nd)
-        add_control_row(axes, "height_axis", self.localizer.text("viewer.height_z"), self.z_combo_nd)
-        add_control_row(axes, "height_transform", self.localizer.text("viewer.transform"), self.transform_combo_nd)
-        add_control_row(axes, "unwrap_axis", "Unwrap Along", self.phase_unwrap_axis_combo)
-        layout.addLayout(axes)
+        def form() -> QFormLayout:
+            created = QFormLayout()
+            created.setContentsMargins(0, 0, 0, 0)
+            return created
 
-        layout.addWidget(self._section_label(self.localizer.text("viewer.surface")))
-        surface = QFormLayout()
-        surface.setContentsMargins(0, 0, 0, 0)
-        surface.addRow(self.localizer.text("viewer.rendering"), self.surface_rendering_combo)
+        data_box, data_layout = group("Data Mapping")
+        data_form = form()
+        add_control_row(data_form, "geometry", "Geometry Type", self.geometry_combo)
+        add_control_row(data_form, "x_axis", self.localizer.text("viewer.axis_x"), self.x_combo_nd)
+        add_control_row(data_form, "y_axis", self.localizer.text("viewer.axis_y"), self.y_combo_nd)
+        add_control_row(data_form, "height_axis", self.localizer.text("viewer.height_z"), self.z_combo_nd)
+        add_control_row(data_form, "height_transform", self.localizer.text("viewer.transform"), self.transform_combo_nd)
+        add_control_row(data_form, "unwrap_axis", "Unwrap Along", self.phase_unwrap_axis_combo)
+        self.surface_log_z_check = QCheckBox("Logarithmic Z")
+        self.surface_log_z_check.setToolTip("log₁₀ of the height (positive values: Magnitude, Power)")
+        add_control_row(data_form, "log_z", "", self.surface_log_z_check)
+        add_control_row(data_form, "point_x", "Point X", self.point_x_mapping_combo)
+        add_control_row(data_form, "point_y", "Point Y", self.point_y_mapping_combo)
+        add_control_row(data_form, "point_z", "Point Z", self.point_z_mapping_combo)
+        add_control_row(data_form, "point_color", "Point Color", self.point_color_mapping_combo)
+        add_control_row(data_form, "point_size", "Point Size", self.point_size_spin)
+        data_layout.addLayout(data_form)
+
+        processing_box, processing_layout = group("Processing")
+        processing_layout.addLayout(self._build_nd_processing_form())
+
+        look_box, look_layout = group("Appearance")
+        look = form()
+        look.addRow(self.localizer.text("viewer.rendering"), self.surface_rendering_combo)
+        opacity_row = QWidget()
+        opacity_layout = QHBoxLayout(opacity_row)
+        opacity_layout.setContentsMargins(0, 0, 0, 0)
+        opacity_layout.addWidget(self.surface_opacity_slider, 1)
+        opacity_layout.addWidget(self.surface_opacity_label)
+        add_control_row(look, "opacity", "Opacity", opacity_row)
+        dual_opacity_row = QWidget()
+        dual_opacity_layout = QHBoxLayout(dual_opacity_row)
+        dual_opacity_layout.setContentsMargins(0, 0, 0, 0)
+        dual_opacity_layout.addWidget(self.surface_b_opacity_slider, 1)
+        dual_opacity_layout.addWidget(self.surface_b_opacity_label)
+        add_control_row(look, "surface_b", "Surface B Mapping", self.surface_b_transform_combo)
+        add_control_row(look, "opacity_b", "Surface B Opacity", dual_opacity_row)
         z_scale_row = QWidget()
         z_scale_layout = QHBoxLayout(z_scale_row)
         z_scale_layout.setContentsMargins(0, 0, 0, 0)
         z_scale_layout.addWidget(self.surface_z_scale_slider, 1)
         z_scale_layout.addWidget(self.surface_z_scale_label)
         z_scale_layout.addWidget(self.surface_z_auto_checkbox)
-        surface.addRow(self.localizer.text("viewer.z_scale"), z_scale_row)
-        surface.addRow(self.surface_z_reset_button)
-        surface.addRow(self.localizer.text("viewer.projection"), self.surface_projection_combo)
-        opacity_row = QWidget()
-        opacity_layout = QHBoxLayout(opacity_row)
-        opacity_layout.setContentsMargins(0, 0, 0, 0)
-        opacity_layout.addWidget(self.surface_opacity_slider, 1)
-        opacity_layout.addWidget(self.surface_opacity_label)
-        add_control_row(surface, "opacity", "Opacity", opacity_row)
-        add_control_row(surface, "projection", "", self.surface_projection_checkbox)
-        add_control_row(surface, "reference", "Reference Plane", self.surface_reference_combo)
-        add_control_row(surface, "reference_value", "Plane Value", self.surface_reference_value)
-        dual_opacity_row = QWidget()
-        dual_opacity_layout = QHBoxLayout(dual_opacity_row)
-        dual_opacity_layout.setContentsMargins(0, 0, 0, 0)
-        dual_opacity_layout.addWidget(self.surface_b_opacity_slider, 1)
-        dual_opacity_layout.addWidget(self.surface_b_opacity_label)
-        add_control_row(surface, "surface_b", "Surface B Mapping", self.surface_b_transform_combo)
-        add_control_row(surface, "opacity_b", "Surface B Opacity", dual_opacity_row)
-        layout.addLayout(surface)
+        look.addRow(self.localizer.text("viewer.z_scale"), z_scale_row)
+        look.addRow(self.surface_z_reset_button)
+        look_layout.addLayout(look)
 
-        layout.addWidget(self._section_label(self.localizer.text("viewer.color")))
-        color = QFormLayout()
-        color.setContentsMargins(0, 0, 0, 0)
+        color_box, color_layout = group(self.localizer.text("viewer.color"))
+        color = form()
         self._surface_color_source_label = QLabel(self.localizer.text("viewer.color_source"))
         self._surface_color_transform_label = QLabel(self.localizer.text("viewer.transform"))
         color.addRow(self._surface_color_source_label, self.surface_color_source_combo)
         color.addRow(self._surface_color_transform_label, self.surface_color_transform_combo)
         color.addRow(self.localizer.text("viewer.colormap"), self.colormap_combo_nd)
-        add_control_row(color, "top_colorbar", "", self.surface_top_colorbar_checkbox)
         color.addRow(self.auto_range_checkbox_nd)
         color.addRow(self.localizer.text("viewer.minimum"), self.zmin_spin_nd)
         color.addRow(self.localizer.text("viewer.maximum"), self.zmax_spin_nd)
         color.addRow(self.auto_range_button_nd)
-        layout.addLayout(color)
+        self.surface_log_color_check = QCheckBox("Logarithmic colour")
+        self.surface_log_color_check.setToolTip("log₁₀ of the colour values (positive values: Magnitude, Power)")
+        add_control_row(color, "log_color", "", self.surface_log_color_check)
+        add_control_row(color, "top_colorbar", "", self.surface_top_colorbar_checkbox)
+        color_layout.addLayout(color)
 
-        point_form = QFormLayout()
-        point_form.setContentsMargins(0, 0, 0, 0)
-        add_control_row(point_form, "point_x", "Point X", self.point_x_mapping_combo)
-        add_control_row(point_form, "point_y", "Point Y", self.point_y_mapping_combo)
-        add_control_row(point_form, "point_z", "Point Z", self.point_z_mapping_combo)
-        add_control_row(point_form, "point_color", "Point Color", self.point_color_mapping_combo)
-        add_control_row(point_form, "point_size", "Point Size", self.point_size_spin)
-        layout.addLayout(point_form)
+        marks_box, marks_layout = group("Reference and Marks")
+        marks = form()
+        add_control_row(marks, "reference", "Reference Plane", self.surface_reference_combo)
+        add_control_row(marks, "reference_value", "Plane Value", self.surface_reference_value)
+        self.surface_contour_spin = QSpinBox()
+        self.surface_contour_spin.setRange(0, 50)
+        self.surface_contour_spin.setSpecialValueText("Off")
+        self.surface_contour_spin.setToolTip("Contour lines on the surface and the bottom projection (number of levels)")
+        add_control_row(marks, "contours", "Contours", self.surface_contour_spin)
+        add_control_row(marks, "projection", "", self.surface_projection_checkbox)
+        self.nd_cut_controls = {}
+        for axis in ("x", "y"):
+            check = QCheckBox()
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(0, 0)
+            slider.setEnabled(False)
+            value = QLabel("—")
+            value.setMinimumWidth(64)
+            holder = QWidget()
+            line = QHBoxLayout(holder)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(4)
+            line.addWidget(check)
+            line.addWidget(slider, 1)
+            line.addWidget(value)
+            self.nd_cut_controls[axis] = (check, slider, value)
+            add_control_row(marks, f"cut_{axis}", "X cut" if axis == "x" else "Y cut", holder)
+            check.toggled.connect(slider.setEnabled)
+            check.toggled.connect(self._push_nd_overlays)
+            slider.valueChanged.connect(self._push_nd_overlays)
+        self.nd_ridge_combo = QComboBox()
+        for label, mode in (("Off", "off"), ("Dip (minimum)", "min"), ("Peak (maximum)", "max")):
+            self.nd_ridge_combo.addItem(label, userData=mode)
+        self.nd_ridge_combo.setToolTip("Trace each trace's dip or peak along X on the surface")
+        add_control_row(marks, "ridge", "Follow", self.nd_ridge_combo)
+        self.nd_ridge_combo.currentIndexChanged.connect(self._push_nd_overlays)
+        marks_layout.addLayout(marks)
+        self.surface_contour_spin.valueChanged.connect(self._push_nd_overlays)
+        self.surface_log_z_check.toggled.connect(self._rebuild_nd_plot)
+        self.surface_log_color_check.toggled.connect(self._rebuild_nd_plot)
 
-        layout.addWidget(self._section_label(self.localizer.text("viewer.camera")))
-        camera_grid = QGridLayout()
-        camera_grid.setContentsMargins(0, 0, 0, 0)
-        for index, preset in enumerate(("Top", "Front", "Side", "Isometric")):
-            button = QPushButton(self.localizer.text(f"viewer.camera_{preset.lower()}"))
-            button.clicked.connect(lambda _checked=False, name=preset: self._set_surface_camera_preset(name))
-            camera_grid.addWidget(button, index // 2, index % 2)
-        layout.addLayout(camera_grid)
-        camera_actions = QHBoxLayout()
+        view_box, view_layout = group("View Angle")
+        # v1.0.11: a view cube instead of the Top / Front / Side / Isometric buttons (26 views, drag to orbit)
+        from app.visualization3d.view_cube import ViewCube
+
+        camera_row = QHBoxLayout()
+        camera_row.setContentsMargins(0, 0, 0, 0)
+        self.surface_view_cube = ViewCube()
+        self.surface_view_cube.setToolTip("Click a face, edge or corner to look from there; drag to turn the view; "
+                                          "drag the ring to turn around the vertical only.")
+        self.surface_view_cube.apply_angles = self._apply_view_cube_angles
+        self.surface_view_cube.view_requested.connect(self.surface_view_cube.animate_to)
+        self.surface_view_cube.orbit.connect(self._orbit_from_view_cube)
+        camera_row.addWidget(self.surface_view_cube)
+        camera_row.addSpacing(6)
+        camera_actions = QVBoxLayout()
         self.surface_reset_view_button = QPushButton(self.localizer.text("viewer.reset_view"))
         self.surface_view_all_button = QPushButton(self.localizer.text("viewer.view_all"))
         self.surface_reset_view_button.clicked.connect(self._reset_surface_view)
         self.surface_view_all_button.clicked.connect(self._view_all_surface)
-        camera_actions.addWidget(self.surface_reset_view_button)
-        camera_actions.addWidget(self.surface_view_all_button)
-        layout.addLayout(camera_actions)
+        self.surface_turntable_button = QPushButton("Turntable")
+        self.surface_turntable_button.setCheckable(True)
+        self.surface_turntable_button.setToolTip("Rotate the camera around the scene continuously (20°/s)")
+        self.surface_turntable_button.toggled.connect(self._toggle_turntable)
+        camera_actions.addStretch(1)
+        for button in (self.surface_reset_view_button, self.surface_view_all_button, self.surface_turntable_button):
+            camera_actions.addWidget(button)
+        camera_actions.addStretch(1)
+        camera_row.addLayout(camera_actions, 1)
+        view_layout.addLayout(camera_row)
+        projection_form = form()
+        projection_form.addRow(self.localizer.text("viewer.projection"), self.surface_projection_combo)
+        view_layout.addLayout(projection_form)
+        self._view_cube_timer = QTimer(self)
+        self._view_cube_timer.setInterval(80)                 # the cube follows the camera
+        self._view_cube_timer.timeout.connect(self._sync_view_cube)
+        self._view_cube_timer.start()
 
+        advanced_box, advanced_box_layout = group("")          # the toggle below is its title
         self.surface_advanced_button = QToolButton()
         self.surface_advanced_button.setText(self.localizer.text("viewer.advanced"))
         self.surface_advanced_button.setCheckable(True)
@@ -4174,12 +4898,258 @@ class MainWindow(QMainWindow):
         advanced_layout.addWidget(self.slice_explorer)
         self.surface_advanced_content.hide()
         self.surface_advanced_button.toggled.connect(self._toggle_surface_advanced)
-        layout.addWidget(self.surface_advanced_button)
-        layout.addWidget(self.surface_advanced_content)
+        advanced_box_layout.addWidget(self.surface_advanced_button)
+        advanced_box_layout.addWidget(self.surface_advanced_content)
+
+        self._nd_groups = {"data": data_box, "processing": processing_box, "look": look_box, "color": color_box,
+                           "marks": marks_box, "view": view_box, "advanced": advanced_box}
+        for box in self._nd_groups.values():
+            layout.addWidget(box)
         layout.addStretch(1)
+        self._nd_controls_layout = layout
+        self._nd_controls_page_widget = page
         self._update_geometry_controls()
+        self._align_nd_form_labels()
+        self.localizer.language_changed.connect(lambda *_a: QTimer.singleShot(0, self._align_nd_form_labels))
         return page
 
+    def _align_nd_form_labels(self) -> None:
+        """All 3D settings fields start at the same x (v1.0.11): every form's label column gets the width of
+        the widest label in any group, so the boxes line up from Data down to View Angle."""
+        page = getattr(self, "_nd_controls_page_widget", None)
+        if page is None:
+            return
+        labels = []
+        for form in page.findChildren(QFormLayout):
+            # macOS centres forms and right-aligns their labels; here every form starts at the left edge
+            form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            for row in range(form.rowCount()):
+                item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+                widget = item.widget() if item is not None else None
+                if widget is not None:
+                    labels.append(widget)
+        if not labels:
+            return
+        for label in labels:
+            label.setMinimumWidth(0)
+        width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(width)
+
+    ND_PORTRAIT_COLUMNS = (("data", "processing", "marks", "advanced"), ("look", "color", "view"))
+
+    def set_nd_controls_portrait(self, portrait: bool) -> None:
+        """Portrait: the seven groups in two columns under the surface — left: Data, Processing, Reference &
+        Marks, Advanced; right: Appearance, Color, View Angle. Landscape: one column in their usual order."""
+        layout = getattr(self, "_nd_controls_layout", None)
+        groups = getattr(self, "_nd_groups", None)
+        if layout is None or not groups:
+            return
+        if getattr(self, "_nd_columns", None) is None:
+            self._nd_columns = []
+            for _names in self.ND_PORTRAIT_COLUMNS:
+                column = QWidget()
+                column_layout = QVBoxLayout(column)
+                column_layout.setContentsMargins(0, 0, 0, 0)
+                column_layout.setSpacing(8)
+                column.hide()
+                self._nd_columns.append(column)
+        for box in groups.values():
+            layout.removeWidget(box)
+        for column in self._nd_columns:
+            layout.removeWidget(column)
+            while column.layout().count():
+                column.layout().takeAt(0)
+        if portrait:
+            for column, names in zip(self._nd_columns, self.ND_PORTRAIT_COLUMNS):
+                for name in names:
+                    column.layout().addWidget(groups[name])
+                column.layout().addStretch(1)
+            for index, column in enumerate(self._nd_columns):
+                layout.insertWidget(index, column, 1)
+                layout.setAlignment(column, Qt.AlignmentFlag.AlignTop)
+                column.show()
+        else:
+            for column in self._nd_columns:
+                column.hide()
+            for index, box in enumerate(groups.values()):
+                layout.insertWidget(index, box, 0)
+        for box in groups.values():
+            box.show()
+        layout.setDirection(QBoxLayout.Direction.LeftToRight if portrait else QBoxLayout.Direction.TopToBottom)
+        layout.setSpacing(12 if portrait else 4)
+        layout.setStretch(layout.count() - 1, 0 if portrait else 1)   # the trailing spacer: below / none
+
+    def _build_nd_processing_form(self) -> QFormLayout:
+        """v1.0.11: the 2D sidebar's phase and Operation tools for 3D, plus a reference trace."""
+        self._nd_processing = getattr(self, "_nd_processing", None) or ThreeDProcessing()
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setVerticalSpacing(4)
+
+        def spin(low, high, decimals, suffix=""):
+            box = QDoubleSpinBox()
+            box.setRange(low, high)
+            box.setDecimals(decimals)
+            box.setSuffix(suffix)
+            box.setKeyboardTracking(False)
+            box.setMinimumWidth(70)
+            return box
+
+        def row(*widgets, stretch_first=True):
+            holder = QWidget()
+            line = QHBoxLayout(holder)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(4)
+            for index, widget in enumerate(widgets):
+                line.addWidget(widget, 1 if (stretch_first and index == 0) else 0)
+            return holder
+
+        self.nd_delay_spin = spin(-1e6, 1e6, 4, " ns")
+        self.nd_from_2d_button = QPushButton("From 2D")
+        self.nd_from_2d_button.setToolTip("Copy the phase delay and rotation of the 2D map on screen.")
+        self.nd_from_2d_button.clicked.connect(self._nd_processing_from_2d)
+        form.addRow(QLabel("Phase delay"), row(self.nd_delay_spin, self.nd_from_2d_button))
+        self.nd_rotation_x_spin = spin(-1e9, 1e9, 6, " °")
+        form.addRow(QLabel("Rotation/x"), self.nd_rotation_x_spin)
+        self.nd_fixed_rotation_spin = spin(-360.0, 360.0, 4, " °")
+        self.nd_auto_rotate_check = QCheckBox("Auto")
+        form.addRow(QLabel("Fixed Rotation"), row(self.nd_fixed_rotation_spin, self.nd_auto_rotate_check))
+        self.nd_x_operation_combo = QComboBox()
+        self.nd_x_operation_combo.addItems(X_OPERATIONS)
+        self.nd_x_smooth_spin = QSpinBox()
+        self.nd_x_smooth_spin.setRange(1, 10001)
+        self.nd_x_smooth_spin.setPrefix("× ")
+        self.nd_x_smooth_spin.setToolTip("Smooth: running average over this many points along X")
+        form.addRow(QLabel("Along X"), row(self.nd_x_operation_combo, self.nd_x_smooth_spin))
+        self.nd_y_operation_combo = QComboBox()
+        self.nd_y_operation_combo.addItems(Y_OPERATIONS)
+        self.nd_y_smooth_spin = QSpinBox()
+        self.nd_y_smooth_spin.setRange(1, 10001)
+        self.nd_y_smooth_spin.setPrefix("× ")
+        self.nd_y_smooth_spin.setToolTip("Smooth: running average over this many points along Y")
+        form.addRow(QLabel("Along Y"), row(self.nd_y_operation_combo, self.nd_y_smooth_spin))
+        self.nd_reference_check = QCheckBox("Reference trace")
+        self.nd_reference_check.setToolTip(
+            "Divide by (Magnitude, Power) or subtract (dB, phase, ...) one trace, e.g. one far from resonance.")
+        self.nd_reference_spin = QSpinBox()
+        self.nd_reference_spin.setRange(0, 1_000_000)
+        self.nd_reference_spin.setPrefix("# ")
+        form.addRow(row(self.nd_reference_check, self.nd_reference_spin))
+        self._nd_processing_timer = QTimer(self)
+        self._nd_processing_timer.setSingleShot(True)
+        self._nd_processing_timer.setInterval(150)
+        self._nd_processing_timer.timeout.connect(self._rebuild_nd_plot)
+        self._set_nd_processing_widgets(self._nd_processing)
+        for widget in (self.nd_delay_spin, self.nd_rotation_x_spin, self.nd_fixed_rotation_spin,
+                       self.nd_x_smooth_spin, self.nd_y_smooth_spin, self.nd_reference_spin):
+            widget.valueChanged.connect(self._on_nd_processing_changed)
+        for widget in (self.nd_auto_rotate_check, self.nd_reference_check):
+            widget.toggled.connect(self._on_nd_processing_changed)
+        for widget in (self.nd_x_operation_combo, self.nd_y_operation_combo):
+            widget.currentIndexChanged.connect(self._on_nd_processing_changed)
+        return form
+
+    def _sync_nd_cut_sliders(self, grid) -> None:
+        """Cut sliders run over the X / Y samples of the current height grid (keeping their relative place)."""
+        for axis, values in (("x", grid.x_values), ("y", grid.y_values)):
+            check, slider, _label = self.nd_cut_controls[axis]
+            count = int(np.size(values))
+            old_max = max(1, slider.maximum())
+            fraction = slider.value() / old_max if slider.maximum() > 0 else 0.5
+            with QSignalBlocker(slider):
+                slider.setRange(0, max(0, count - 1))
+                slider.setValue(int(round(fraction * max(0, count - 1))))
+        self._push_nd_overlays()
+
+    def _push_nd_overlays(self, *_args) -> None:
+        """Contours, X / Y cuts and the traced dip / peak go to the Qt Graphs renderer."""
+        grid = getattr(self, "_nd_height_grid", None)
+        cuts = {}
+        for axis in ("x", "y"):
+            check, slider, label = self.nd_cut_controls[axis]
+            values = None if grid is None else np.asarray(grid.x_values if axis == "x" else grid.y_values)
+            if values is None or values.size == 0:
+                label.setText("—")
+                cuts[axis] = None
+                continue
+            value = float(values[min(slider.value(), values.size - 1)])
+            label.setText(f"{value:.6g}")
+            cuts[axis] = value if check.isChecked() else None
+        renderer = self.nd_surface_renderer
+        if renderer is None or not hasattr(renderer, "set_cuts"):
+            return
+        renderer.set_contours(self.surface_contour_spin.value())
+        renderer.set_cuts(cuts["x"], cuts["y"])
+        renderer.set_ridge(self.nd_ridge_combo.currentData() or "off")
+
+    def _toggle_turntable(self, enabled: bool) -> None:
+        renderer = self.nd_surface_renderer
+        if renderer is not None and hasattr(renderer, "set_turntable"):
+            renderer.set_turntable(enabled)
+            return
+        timer = getattr(self, "_turntable_timer", None)
+        if timer is None:
+            timer = self._turntable_timer = QTimer(self)
+            timer.setInterval(33)
+            timer.timeout.connect(self._turntable_step)
+        timer.start() if enabled else timer.stop()
+
+    def _turntable_step(self) -> None:
+        renderer = self.nd_surface_renderer
+        if renderer is None or not hasattr(renderer, "camera_state"):
+            return
+        state = renderer.camera_state()
+        renderer.apply_camera_state(replace(state, x_rotation=(state.x_rotation + 0.66) % 360.0))
+
+    def _nd_processing_widgets(self) -> tuple:
+        return (self.nd_delay_spin, self.nd_rotation_x_spin, self.nd_fixed_rotation_spin, self.nd_auto_rotate_check,
+                self.nd_x_operation_combo, self.nd_x_smooth_spin, self.nd_y_operation_combo, self.nd_y_smooth_spin,
+                self.nd_reference_check, self.nd_reference_spin)
+
+    def _set_nd_processing_widgets(self, config: ThreeDProcessing) -> None:
+        blocked = [(widget, widget.blockSignals(True)) for widget in self._nd_processing_widgets()]
+        try:
+            self.nd_delay_spin.setValue(config.phase_delay_ns)
+            self.nd_rotation_x_spin.setValue(config.rotation_per_x)
+            self.nd_fixed_rotation_spin.setValue(config.fixed_rotation)
+            self.nd_auto_rotate_check.setChecked(config.auto_rotate)
+            self.nd_x_operation_combo.setCurrentText(config.x_operation)
+            self.nd_x_smooth_spin.setValue(config.x_smooth)
+            self.nd_y_operation_combo.setCurrentText(config.y_operation)
+            self.nd_y_smooth_spin.setValue(config.y_smooth)
+            self.nd_reference_check.setChecked(config.reference)
+            self.nd_reference_spin.setValue(config.reference_index)
+            self.nd_reference_spin.setEnabled(config.reference)
+        finally:
+            for widget, was in blocked:
+                widget.blockSignals(was)
+
+    def _on_nd_processing_changed(self, *_args) -> None:
+        self._nd_processing = ThreeDProcessing(
+            phase_delay_ns=self.nd_delay_spin.value(), rotation_per_x=self.nd_rotation_x_spin.value(),
+            fixed_rotation=self.nd_fixed_rotation_spin.value(), auto_rotate=self.nd_auto_rotate_check.isChecked(),
+            x_operation=self.nd_x_operation_combo.currentText(), x_smooth=self.nd_x_smooth_spin.value(),
+            y_operation=self.nd_y_operation_combo.currentText(), y_smooth=self.nd_y_smooth_spin.value(),
+            reference=self.nd_reference_check.isChecked(), reference_index=self.nd_reference_spin.value(),
+        )
+        self.nd_reference_spin.setEnabled(self._nd_processing.reference)
+        self._nd_processing_timer.start()
+
+    def _nd_processing_from_2d(self) -> None:
+        config = self._active_config()
+        self.nd_delay_spin.blockSignals(True)
+        self.nd_delay_spin.setValue(float(config.delay_for(self.z_combo_nd.currentText())))
+        self.nd_delay_spin.blockSignals(False)
+        self.nd_rotation_x_spin.blockSignals(True)
+        self.nd_rotation_x_spin.setValue(float(config.rotation_per_x))
+        self.nd_rotation_x_spin.blockSignals(False)
+        self.nd_fixed_rotation_spin.blockSignals(True)
+        self.nd_fixed_rotation_spin.setValue(float(config.fixed_rotation))
+        self.nd_fixed_rotation_spin.blockSignals(False)
+        self.nd_auto_rotate_check.setChecked(bool(config.auto_rotate))
+        self._on_nd_processing_changed()
 
     def _build_1d_page(self) -> QWidget:
         """v0.9B: X Axis and Y Axis are now both freely, independently
@@ -4242,21 +5212,21 @@ class MainWindow(QMainWindow):
         self.axis_preset_combo = QComboBox()
         self.axis_preset_combo.setMinimumWidth(0)
 
-        self.save_transform_button = QPushButton("Save Axis Preset...")
+        self.save_transform_button = QPushButton("Save as Transform...")
         self.save_transform_button.setObjectName("saveAxisPresetButton")
         self.save_transform_button.setEnabled(False)
         self.update_axis_preset_button = QToolButton()
         self.update_axis_preset_button.setObjectName("updateAxisPresetButton")
         self.update_axis_preset_button.setText("Update")
-        self.update_axis_preset_button.setToolTip("Update the selected Axis Preset")
+        self.update_axis_preset_button.setToolTip("Overwrite the selected saved transform with the current X / Y / transform (built-in ones cannot be changed)")
         self.rename_axis_preset_button = QToolButton()
         self.rename_axis_preset_button.setObjectName("renameAxisPresetButton")
         self.rename_axis_preset_button.setText("Rename")
-        self.rename_axis_preset_button.setToolTip("Rename the selected Axis Preset")
+        self.rename_axis_preset_button.setToolTip("Rename the selected saved transform (built-in ones cannot be changed)")
         self.delete_axis_preset_button = QToolButton()
         self.delete_axis_preset_button.setObjectName("deleteAxisPresetButton")
         self.delete_axis_preset_button.setText("Delete")
-        self.delete_axis_preset_button.setToolTip("Delete the selected Axis Preset")
+        self.delete_axis_preset_button.setToolTip("Delete the selected saved transform (built-in ones cannot be deleted)")
         self.axis_preset_management_buttons = (
             self.update_axis_preset_button,
             self.rename_axis_preset_button,
@@ -4270,7 +5240,10 @@ class MainWindow(QMainWindow):
         controls.addStretch(1)
         # Controls are placed in the shared left settings column.
 
-        trace_row = QHBoxLayout()
+        self.trace_row_widget = QWidget()             # 2026-12-05: moved above the panes in multi-pane layouts
+        self.trace_row_widget.setObjectName("traceRow")
+        trace_row = QHBoxLayout(self.trace_row_widget)
+        trace_row.setContentsMargins(0, 0, 0, 0)
         self.trace_display_label = QLabel("Trace \u2014")
         trace_font = self.trace_display_label.font()
         trace_font.setPointSize(trace_font.pointSize() + 3)
@@ -4282,19 +5255,20 @@ class MainWindow(QMainWindow):
         trace_row.addSpacing(16)
 
         trace_row.addWidget(QLabel("Sweep (jump to entry):"))
-        self.entry_spin = QSpinBox()
-        self.entry_spin.setMinimum(0)
-        self.entry_spin.setMaximum(0)
+        self.entry_spin = QSpinBox()                      # 2026-12-05: numbered from 1, like "Trace n / N" and "#"
+        self.entry_spin.setMinimum(1)
+        self.entry_spin.setMaximum(1)
         trace_row.addWidget(self.entry_spin)
         self.entry_label = QLabel("")
         trace_row.addWidget(self.entry_label)
         trace_row.addStretch(1)
-        layout.addLayout(trace_row)
+        layout.addWidget(self.trace_row_widget)
+        self._trace_row_home = (layout, layout.indexOf(self.trace_row_widget))
 
         # Plot stays the dominant element (v0.8's layout-priority rule);
         # Log Entries is a resizable, modest-by-default panel below it,
         # not competing for the majority of screen space.
-        self.plot_widget = Plot1DWidget()
+        self.plot_widget = Plot1DWidget(auto_fit_traces=True)
         self.log_entries = LogEntriesWidget()
         self.trace_selection = self.log_entries.selection_state
         self.trace_color_combo = QComboBox()
@@ -4469,12 +5443,10 @@ class MainWindow(QMainWindow):
 
         row2.addWidget(QLabel("Min:"))
         self.zmin_spin = RangeSpinBox()
-        self.zmin_spin.setEnabled(False)
         row2.addWidget(self.zmin_spin)
 
         row2.addWidget(QLabel("Max:"))
         self.zmax_spin = RangeSpinBox()
-        self.zmax_spin.setEnabled(False)
         row2.addWidget(self.zmax_spin)
 
         self.auto_range_button = QPushButton("Auto Range")
@@ -4531,6 +5503,8 @@ class MainWindow(QMainWindow):
             self.transform_combo_nd.addItem(TRANSFORM_LABELS.get(key, key), userData=key)
         self.transform_combo_nd.addItem("Unwrapped Phase (deg)", userData="phase_unwrapped_deg")
         self.transform_combo_nd.addItem("Unwrapped Phase (rad)", userData="phase_unwrapped_rad")
+        for key in EXTRA_TRANSFORMS:                           # v1.0.11: Power |S|², Group delay (ns)
+            self.transform_combo_nd.addItem(EXTRA_LABELS[key], userData=key)
         self.transform_combo_nd.setCurrentIndex(list(VALID_TRANSFORMS).index("magnitude_db"))
         self.geometry_combo = QComboBox()
         for geometry in GeometryType:
@@ -4570,6 +5544,8 @@ class MainWindow(QMainWindow):
             self.surface_color_transform_combo.addItem(TRANSFORM_LABELS.get(key, key), userData=key)
         self.surface_color_transform_combo.addItem("Unwrapped Phase (deg)", userData="phase_unwrapped_deg")
         self.surface_color_transform_combo.addItem("Unwrapped Phase (rad)", userData="phase_unwrapped_rad")
+        for key in EXTRA_TRANSFORMS:
+            self.surface_color_transform_combo.addItem(EXTRA_LABELS[key], userData=key)
         self.surface_color_transform_combo.setCurrentIndex(list(VALID_TRANSFORMS).index("magnitude_db"))
         self.phase_unwrap_axis_combo = QComboBox()
         self.phase_unwrap_axis_combo.addItem("Along X", userData=1)
@@ -4688,7 +5664,21 @@ class MainWindow(QMainWindow):
 
         return page
 
+    def _show_mode_bars(self, index: int) -> None:
+        """Pane row: Colormap in 2D, View Preset in the other modes (same place)."""
+        two_d = index == 1
+        if hasattr(self, "colormap_bar"):
+            self.colormap_bar.setVisible(two_d)
+        if hasattr(self, "view_preset_bar"):
+            self.view_preset_bar.setVisible(not two_d)
+
     def _on_mode_changed(self, index: int) -> None:
+        if getattr(self, "_portrait", False):
+            if getattr(self, "_portrait_gap", 8) != 8:
+                self._portrait_gap = 8
+                self._loosen_controls(True, 8)
+            QTimer.singleShot(0, self._fit_portrait_sizes)       # 1D has the Trace list under the plot, 2D not
+        self._show_mode_bars(index)
         self._cancel_mark_placement()
         if (index != 2 and getattr(self, "nd_surface_renderer", None) is not None
                 and self.nd_surface_renderer.is_preparing):
@@ -4696,11 +5686,14 @@ class MainWindow(QMainWindow):
         if index == 2:
             with QSignalBlocker(self.pane_layout_combo):
                 self.pane_layout_combo.setCurrentIndex(0)
-            self._leave_multi_pane()
+            self._leave_multi_pane(render=False)
             with QSignalBlocker(self.mode_combo):
                 self.mode_combo.setCurrentIndex(2)
             self.plot_interaction_controls.set_multi_pane_available(False)
         self.pane_controls_host.setVisible(index != 2)
+        # 2026-12-06: the Trace list follows the picture shown (2D may hide it; 1D always shows it) — before,
+        # it stayed hidden after 2D → 1D until another plot setting (e.g. Show individual) was changed
+        self._apply_trace_list_visibility(self._active_config())
         if not self.multi_pane_splitter.isHidden() and not self._multi_pane_loading:
             self._set_surface_layout_mode(False)
             self.plot_controls_stack.setCurrentIndex(index)
@@ -4715,7 +5708,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "plot_controls_stack"):
             self.plot_controls_stack.setCurrentIndex(index)
         if index == 0:
-            self.update_plot()  # refresh table to reflect 1D Plot page's current selection
+            self.update_plot(preserve_view=bool(self.plot_widget._trace_data))
+            self._refit_if_nothing_shows(self.plot_widget._trace_data)     # back from 2D: never an empty view
         elif index == 1:
             self._clear_data_table()
             self._rebuild_2d_plot()
@@ -4726,6 +5720,18 @@ class MainWindow(QMainWindow):
         self._refresh_formula_availability()
         self._refresh_mark_ui()
         self._refresh_cut_windows()
+
+    def _refit_if_nothing_shows(self, traces: dict) -> None:
+        """A kept 1D view that shows none of the data (for example a range left from another picture) is refitted."""
+        view = self.plot_widget.plot_widget.getViewBox()
+        (x0, x1), (y0, y1) = view.viewRange()
+        for x, y in traces.values():
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            if np.any((x >= min(x0, x1)) & (x <= max(x0, x1)) & (y >= min(y0, y1)) & (y <= max(y0, y1))):
+                return
+        if traces:
+            view.enableAutoRange()
+            view.updateAutoRange()
 
     def _build_marks_widget(self) -> QWidget:
         container = QWidget()
@@ -4910,10 +5916,11 @@ class MainWindow(QMainWindow):
         if self._multi_pane_loading or self._active_pane_id not in self._pane_states:
             return
         state = self._pane_states[self._active_pane_id]
+        previous_mode = state.plot_mode
         state.plot_mode = min(self.mode_combo.currentIndex(), 1)
         state.x_axis = self._axis_ref_dict(self.x_combo.currentData())
         state.y_axis = self._axis_ref_dict(self.y_combo.currentData())
-        state.transform_name = self.transform_combo.currentText() or "Magnitude"
+        state.transform_name = self._base_transform_name() or "Magnitude"
         state.db = self.db_checkbox.isChecked()
         state.unwrap = self.unwrap_checkbox.isChecked()
         state.show_data_points = self.show_data_points_checkbox.isChecked()
@@ -4933,17 +5940,27 @@ class MainWindow(QMainWindow):
             state.fixed_indices = self.slice_explorer_2d.current_fixed()
         if not self.multi_pane_splitter.isHidden():
             frame = self._pane_frames.get(self._active_pane_id)
-            view_box = (frame.plot_2d.view_box if state.plot_mode == 1 else
-                        frame.plot_1d.plot_widget.getViewBox()) if frame else None
-        elif state.plot_mode == 1:
+            if state.plot_mode != previous_mode:
+                state.x_range = state.y_range = None
+            # The destination has its own ViewBox. Until it has drawn real
+            # data, viewRange() describes Qt's empty plot, not the viewport.
+            view_box = None
+            if frame is not None and state.plot_mode == 1 and frame.plot_2d._grid is not None:
+                view_box = frame.plot_2d.view_box
+            elif frame is not None and state.plot_mode == 0 and frame.plot_1d._trace_data:
+                view_box = frame.plot_1d.plot_widget.getViewBox()
+        elif state.plot_mode == 1 and self.plot_2d_widget._grid is not None:
             view_box = self.plot_2d_widget.view_box
-        else:
+        elif state.plot_mode == 0 and self.plot_widget._trace_data:
             view_box = self.plot_widget.plot_widget.getViewBox()
+        else:
+            view_box = None
         if view_box is not None:
             try:
                 ranges = view_box.viewRange()
-                state.x_range = tuple(float(value) for value in ranges[0])
-                state.y_range = tuple(float(value) for value in ranges[1])
+                auto_x, auto_y = view_box.autoRangeEnabled() if state.plot_mode == 0 else (False, False)
+                state.x_range = None if auto_x else tuple(float(value) for value in ranges[0])
+                state.y_range = None if auto_y else tuple(float(value) for value in ranges[1])
             except (TypeError, ValueError, IndexError):
                 pass
 
@@ -4959,7 +5976,7 @@ class MainWindow(QMainWindow):
             grid_x_name=base.grid_x_name, grid_y_name=base.grid_y_name,
             grid_transform=base.grid_transform, colormap=base.colormap,
             auto_color=base.auto_color, color_min=base.color_min,
-            color_max=base.color_max, x_range=base.x_range, y_range=base.y_range,
+            color_max=base.color_max,
             x_formula=base.x_formula, y_formula=base.y_formula,
             formula_enabled=base.formula_enabled,
             config=replace(base.config), fixed_indices=dict(base.fixed_indices),
@@ -4991,7 +6008,16 @@ class MainWindow(QMainWindow):
         )
         self._register_export_surface(frame.plot_2d.graphics_widget, frame.plot_2d.plot_item, pane_id)
         frame.activated.connect(self._activate_pane)
-        frame.x_range_changed.connect(self._on_pane_x_range_changed)
+        frame.view_range_changed.connect(self._on_pane_view_range_changed)
+        trace_view = frame.plot_1d.plot_widget.getViewBox()
+        trace_view.sigStateChanged.connect(
+            lambda view, p=pane_id: self._on_pane_trace_axis_mode_changed(p, view)
+        )
+        trace_view.view_all_fitted.connect(
+            lambda view, p=pane_id: self._on_pane_x_range_changed(
+                p, *view.viewRange()[0], automatic=True, align=True,
+            )
+        )
         frame.hover_moved.connect(
             lambda _pane_id, x, y, z, source=frame.plot_2d:
             self._on_cut_source_hover(source, x, y, z)
@@ -5066,7 +6092,7 @@ class MainWindow(QMainWindow):
         if count == 1:
             self._leave_multi_pane()
             self._update_export_action_labels()
-            self._schedule_view_all_after_layout(layout_name)
+            self.workspace_state_changed.emit()
             return
         self._enter_multi_pane(count)
         self._layout_panes(layout_name)
@@ -5076,66 +6102,13 @@ class MainWindow(QMainWindow):
         # proportional choice on that next layout pass, not as a fixed preset.
         QTimer.singleShot(0, lambda ratio=self._trace_area_ratio: self._restore_trace_area_ratio(ratio))
         self._update_export_action_labels()
-        self._schedule_view_all_after_layout(layout_name)
-
-    def _schedule_view_all_after_layout(self, layout_name: str) -> None:
-        if self._restoring_session:
-            return
-        QTimer.singleShot(
-            0, lambda name=layout_name: QTimer.singleShot(
-                0, lambda: self._view_all_after_layout(name)
-            )
-        )
-
-    def _view_all_after_layout(self, layout_name: str) -> None:
-        if (self._restoring_session or self.experiment is None
-                or self.pane_layout_combo.currentText() != layout_name):
-            return
-        if self.multi_pane_splitter.isHidden():
-            mode = self.mode_combo.currentIndex()
-            if mode == 1 and self.plot_2d_widget._grid is not None:
-                view_box = self.plot_2d_widget.view_box
-            elif mode == 0 and self.plot_widget._trace_data:
-                view_box = self.plot_widget.plot_widget.getViewBox()
-            else:
-                return
-            view_box.autoRange(padding=0.02)
-            self.workspace_state_changed.emit()
-            return
-
-        count = self._pane_count(layout_name)
-        was_syncing = self._syncing_pane_view
-        self._syncing_pane_view = True
-        try:
-            for pane_id in range(1, count + 1):
-                state = self._pane_states.get(pane_id)
-                frame = self._pane_frames.get(pane_id)
-                if state is None or frame is None:
-                    continue
-                if state.plot_mode == 1 and frame.plot_2d._grid is not None:
-                    view_box = frame.plot_2d.view_box
-                elif state.plot_mode == 0 and frame.plot_1d._trace_data:
-                    view_box = frame.plot_1d.plot_widget.getViewBox()
-                else:
-                    continue
-                view_box.autoRange(padding=0.02)
-                ranges = view_box.viewRange()
-                state.x_range = tuple(float(value) for value in ranges[0])
-                state.y_range = tuple(float(value) for value in ranges[1])
-        finally:
-            self._syncing_pane_view = was_syncing
-        if self.sync_x_checkbox.isChecked():
+        if self.sync_x_checkbox.isChecked() and not self._restoring_session:
             source = self._pane_states.get(self._active_pane_id)
-            if source is not None and source.plot_mode == 0 and source.x_range is not None:
-                for pane_id in range(1, count + 1):
-                    other = self._pane_states.get(pane_id)
-                    frame = self._pane_frames.get(pane_id)
-                    if (other is None or frame is None or pane_id == self._active_pane_id
-                            or other.plot_mode != 0 or other.x_axis != source.x_axis):
-                        continue
-                    other.x_range = source.x_range
-                    frame.plot_1d.plot_widget.setXRange(*source.x_range, padding=0)
-        self._capture_active_pane_state()
+            frame = self._pane_frames.get(self._active_pane_id)
+            if source is not None and source.plot_mode == 0 and frame is not None and frame.plot_1d._trace_data:
+                view = frame.plot_1d.plot_widget.getViewBox()
+                self._on_pane_x_range_changed(self._active_pane_id, *view.viewRange()[0],
+                                            automatic=bool(view.autoRangeEnabled()[0]))
         self.workspace_state_changed.emit()
 
     def _enter_multi_pane(self, count: int) -> None:
@@ -5147,6 +6120,9 @@ class MainWindow(QMainWindow):
             self.multi_pane_splitter.addWidget(self.trace_management_splitter)
             self._restore_trace_area_ratio(self._trace_area_ratio)
             self.mode_stack.hide()
+            self.multi_trace_row_host.layout().addWidget(self.trace_row_widget)
+            self.trace_row_widget.show()
+            self.multi_trace_row_host.show()
             self.multi_pane_splitter.show()
         for pane_id in range(1, count + 1):
             if pane_id not in self._pane_states:
@@ -5161,7 +6137,7 @@ class MainWindow(QMainWindow):
             self._active_pane_id = 1
         self._activate_pane(self._active_pane_id, capture=False)
 
-    def _leave_multi_pane(self) -> None:
+    def _leave_multi_pane(self, *, render: bool = True) -> None:
         if self.multi_pane_splitter.isHidden():
             return
         self._capture_active_pane_state()
@@ -5169,6 +6145,10 @@ class MainWindow(QMainWindow):
         self.plot_1d_splitter.addWidget(self.trace_management_splitter)
         self._restore_trace_area_ratio(self._trace_area_ratio)
         self.multi_pane_splitter.hide()
+        self.multi_trace_row_host.hide()
+        home, index = self._trace_row_home
+        home.insertWidget(index, self.trace_row_widget)
+        self.trace_row_widget.show()
         self.mode_stack.show()
         state = self._pane_states[1]
         self._mark_managers = state.mark_managers
@@ -5176,7 +6156,15 @@ class MainWindow(QMainWindow):
         self._active_pane_id = 1
         self.active_pane_label.setText("Active Pane: 1")     # was left at the last active pane
         self._load_pane_controls(state)
-        self.update_plot()
+        if not render:
+            return
+        self.mode_stack.setCurrentIndex(state.plot_mode)
+        if state.plot_mode == 1:
+            self._clear_data_table()
+            self._rebuild_2d_plot(view_range=(state.x_range, state.y_range))
+        else:
+            self.update_plot(preserve_view=True)
+            self.plot_widget.restore_trace_ranges(state.x_range, state.y_range)
 
     def _layout_panes(self, layout_name: str) -> None:
         self._clear_pane_layout()
@@ -5377,8 +6365,8 @@ class MainWindow(QMainWindow):
                         state: PaneState) -> np.ndarray:
         if candidate.domain == "entries":
             return np.asarray(self.cached.get_data(candidate.base_channel, transform="raw")).reshape(-1)
-        if candidate.source == "trace_axis":
-            return np.asarray(self.experiment.vector_traces[candidate.base_channel].x_values).reshape(-1)
+        if candidate.source in ("trace_axis", "point_index"):
+            return np.asarray(self.mgr.get_axis_data(candidate)).reshape(-1)
         transform = candidate.transform_key or "raw" if candidate.source == "derived" else "raw"
         if candidate.source == "derived" and candidate.transform_key == "magnitude" and state.db:
             transform = "magnitude_db"
@@ -5412,7 +6400,7 @@ class MainWindow(QMainWindow):
                 self.cached.get_data(y_cand.base_channel, transform="raw"), entry
             )
             if config.rotates() and np.iscomplexobj(raw):
-                raw = rotate_complex(x_data, raw, config, x_cand.unit)
+                raw = rotate_complex(x_data, raw, config, x_cand.unit, y_cand.base_channel)
             y_data = spec.apply(raw)
             transform = spec.resolve_transform_key()
         else:
@@ -5431,7 +6419,8 @@ class MainWindow(QMainWindow):
     def _render_multi_panes(self) -> None:
         if self.multi_pane_splitter.isHidden() or self.experiment is None:
             return
-        self._capture_active_pane_state()
+        if not self._restoring_session:
+            self._capture_active_pane_state()
         count = self._pane_count(self.pane_layout_combo.currentText())
         was_syncing = self._syncing_pane_view
         self._syncing_pane_view = True
@@ -5459,10 +6448,21 @@ class MainWindow(QMainWindow):
             except Exception as error:
                 frame.set_title(f"2D · {error}")
                 return
+            if (frame.plot_2d._grid is not None and not self._restoring_session
+                    and not frame.plot_2d.has_same_axes(grid)):
+                state.x_range = state.y_range = None
+            if self._value_kind_changed(frame.plot_2d,
+                                        self._value_kind(state.z_name, state.grid_transform, state)):
+                state.auto_color = True                       # new transform / dB: colours fit the new values
+                if pane_id == self._active_pane_id:
+                    blocked = self.auto_range_checkbox.blockSignals(True)
+                    self.auto_range_checkbox.setChecked(True)
+                    self.auto_range_checkbox.blockSignals(blocked)
             frame.plot_2d.plot(
                 grid, colormap=state.colormap,
                 z_min=None if state.auto_color else state.color_min,
                 z_max=None if state.auto_color else state.color_max,
+                auto_range=state.x_range is None or state.y_range is None,
             )
             if state.x_range is not None or state.y_range is not None:
                 frame.plot_2d.view_box.setRange(
@@ -5508,6 +6508,7 @@ class MainWindow(QMainWindow):
                 traces[trace] = (x_data, y_data)
             except Exception:
                 continue
+        had_traces = bool(frame.plot_1d._trace_data)
         frame.plot_1d.plot_traces(
             traces, active_trace=active,
             x_label=(f"{x_cand.name} [Formula]" if state.formula_enabled and state.x_formula
@@ -5516,8 +6517,19 @@ class MainWindow(QMainWindow):
                      else f"{y_cand.name}"), title=f"{y_cand.name} vs {x_cand.name}",
             trace_labels={trace: f"Trace {trace + 1}" for trace in traces},
             color_mode=self.trace_color_combo.currentText() or SEQUENTIAL,
-            auto_range=state.x_range is None,
         )
+        if not had_traces or self._restoring_session:
+            # Older sessions may already contain the empty viewport. Keep
+            # saved zooms that intersect the displayed trace data.
+            traces_on_plot = frame.plot_1d._trace_data.values()
+            for axis, field in enumerate(("x_range", "y_range")):
+                limits = getattr(state, field)
+                if limits == (0, 1) and traces_on_plot and not any(
+                    values[axis].min() <= limits[1] and values[axis].max() >= limits[0]
+                    for values in traces_on_plot
+                ):
+                    setattr(state, field, None)
+        frame.plot_1d.restore_trace_ranges(state.x_range, state.y_range)
         frame.plot_1d.set_data_points(
             state.show_data_points, state.point_size_mode, state.manual_point_size,
         )
@@ -5547,10 +6559,6 @@ class MainWindow(QMainWindow):
             )
         except Exception:
             pass
-        if state.x_range is not None or state.y_range is not None:
-            frame.plot_1d.plot_widget.getViewBox().setRange(
-                xRange=state.x_range, yRange=state.y_range, padding=0,
-            )
         frame.set_title(f"1D · {state.transform_name} · Trace {active + 1}")
 
     def _on_sync_trace_toggled(self, checked: bool) -> None:
@@ -5560,10 +6568,37 @@ class MainWindow(QMainWindow):
                 state.trace_index = active
         self._render_multi_panes()
 
-    def _on_pane_x_range_changed(self, pane_id: int, low: float, high: float) -> None:
+    def _on_pane_view_range_changed(self, pane_id: int, ranges, changed) -> None:
+        if self._syncing_pane_view or self.multi_pane_splitter.isHidden():
+            return
+        state = self._pane_states.get(pane_id)
+        if state is None:
+            return
+        frame = self._pane_frames[pane_id]
+        view = frame.plot_1d.plot_widget.getViewBox() if state.plot_mode == 0 else None
+        auto_x, auto_y = view.autoRangeEnabled() if view is not None else (False, False)
+        if changed[1]:
+            state.y_range = None if auto_y else tuple(float(value) for value in ranges[1])
+        if changed[0]:
+            self._on_pane_x_range_changed(pane_id, *map(float, ranges[0]), automatic=bool(auto_x))
+        self.workspace_state_changed.emit()
+
+    def _on_pane_trace_axis_mode_changed(self, pane_id: int, view) -> None:
+        if self._syncing_pane_view or self.multi_pane_splitter.isHidden():
+            return
+        state = self._pane_states[pane_id]
+        if state.plot_mode != 0 or not self._pane_frames[pane_id].plot_1d._trace_data:
+            return
+        auto_x, auto_y = map(bool, view.autoRangeEnabled())
+        changed = auto_x != (state.x_range is None), auto_y != (state.y_range is None)
+        if any(changed):
+            self._on_pane_view_range_changed(pane_id, view.viewRange(), changed)
+
+    def _on_pane_x_range_changed(self, pane_id: int, low: float, high: float, *,
+                                 automatic: bool = False, align: bool = False) -> None:
         if self._syncing_pane_view or pane_id not in self._pane_states:
             return
-        self._pane_states[pane_id].x_range = (low, high)
+        self._pane_states[pane_id].x_range = None if automatic else (low, high)
         if not self.sync_x_checkbox.isChecked():
             return
         self._syncing_pane_view = True
@@ -5576,8 +6611,17 @@ class MainWindow(QMainWindow):
                     continue
                 if source.x_axis != other.x_axis:
                     continue
-                other.x_range = (low, high)
-                self._pane_frames[other_id].plot_1d.plot_widget.setXRange(low, high, padding=0)
+                other.x_range = source.x_range
+                view = self._pane_frames[other_id].plot_1d.plot_widget.getViewBox()
+                if automatic:
+                    # Share the switch to Auto. Copying auto-generated bounds in
+                    # both directions makes panes with different padding refit continuously.
+                    if not view.autoRangeEnabled()[0]:
+                        view.enableAutoRange(x=True)
+                    if align:
+                        view.set_synced_auto_x_range(low, high)
+                else:
+                    view.setXRange(low, high, padding=0)
         finally:
             self._syncing_pane_view = False
 
@@ -6283,6 +7327,8 @@ class MainWindow(QMainWindow):
             self.marks_info_label.setText(
                 f"{len(objects)} objects ({point_count} / {MAX_MARKS} Point Marks)"
             )
+        if hasattr(self, "marks_window_button"):
+            self.marks_window_button.setText(f"Marks ({len(objects)})" if supported and objects else "Marks")
         for row, obj in enumerate(objects):
             id_item = QTableWidgetItem(obj.display_name)
             id_item.setData(Qt.UserRole, obj.object_id)
@@ -6451,6 +7497,8 @@ class MainWindow(QMainWindow):
 
         if not fetch(self, path):                     # v2.1.6: copy from the network drive first (VPN)
             return
+        if not self._confirm_closing_fitting():
+            return
         if not MainWindow._analysis_prewarmed:
             QTimer.singleShot(10000, self._prewarm_analysis_modules)
         previous_identity = self.experiment.data_identity if self.experiment is not None else None
@@ -6567,11 +7615,12 @@ class MainWindow(QMainWindow):
         self.node_antinode_action.setEnabled(True)
         self.yig_fitting_action.setEnabled(True)
         self.surface_3d_action.setEnabled(True)
+        self.animation_action.setEnabled(True)
         if self._three_d_window is not None:
             self._three_d_window.update_title()
         host = getattr(self, "_three_d_process", None)
         if host is not None and host.is_running():
-            host.send({"cmd": "open", "path": str(experiment.source_path), "state": None})
+            host.follow_file(str(experiment.source_path))
         if previous_identity is not None and previous_identity != experiment.data_identity:
             for pane_state in self._pane_states.values():
                 pane_state.x_formula = ""
@@ -6579,6 +7628,7 @@ class MainWindow(QMainWindow):
                 pane_state.formula_enabled = False
                 pane_state.config = PlotConfig()
                 pane_state.fixed_indices = {}
+                pane_state.x_range = pane_state.y_range = None
             with QSignalBlocker(self.x_formula_edit), QSignalBlocker(self.y_formula_edit), \
                     QSignalBlocker(self.formula_enable_button):
                 self.x_formula_edit.clear()
@@ -6590,6 +7640,8 @@ class MainWindow(QMainWindow):
         self.mgr = ChannelManager(experiment)
         self._overlay_plot_signature = None
         self.plot_widget.clear()
+        if previous_identity != experiment.data_identity:
+            self.plot_2d_widget.clear()
         self._clear_all_marks()
         for state in self._pane_states.values():
             for manager in state.mark_managers.values():
@@ -6703,7 +7755,7 @@ class MainWindow(QMainWindow):
     def _add_axis_groups(cls, combo: QComboBox,
                          candidates: list[AxisCandidate]) -> None:
         physical = [candidate for candidate in candidates
-                    if candidate.source in ("step", "trace_axis")]
+                    if candidate.source in ("step", "trace_axis", "point_index")]
         measurements = [candidate for candidate in candidates
                         if candidate.source in ("log_scalar", "vector_channel")]
         cls._add_axis_group(combo, "Physical", physical)
@@ -6715,6 +7767,53 @@ class MainWindow(QMainWindow):
                 derived_channels.setdefault(candidate.base_channel, []).append(candidate)
         for channel_name, derived in derived_channels.items():
             cls._add_axis_group(combo, f"Derived — {channel_name}", derived)
+
+    def _base_transform_spec(self) -> TransformSpec | None:
+        """The transform behind the Transform dropdown: the selected one, or the one a saved preset uses."""
+        data = self.transform_combo.currentData()
+        if isinstance(data, AxisPreset):
+            name = data.transform_name or "Magnitude"
+            return self.transform_store.get(name) or self.transform_store.get("Magnitude")
+        return data
+
+    def _base_transform_name(self) -> str:
+        spec = self._base_transform_spec()
+        return spec.name if spec is not None else ""
+
+    def _sync_presets_into_transform_list(self) -> None:
+        """Axis presets (IQ and the saved ones) are entries of the Transform list, after the transforms."""
+        combo = self.transform_combo
+        current = combo.currentText()
+        combo.blockSignals(True)
+        for index in range(combo.count() - 1, -1, -1):
+            if isinstance(combo.itemData(index), AxisPreset) or combo.itemText(index) == "":
+                combo.removeItem(index)
+        presets = [self.axis_preset_combo.itemData(i) for i in range(self.axis_preset_combo.count())]
+        presets = [p for p in presets if isinstance(p, AxisPreset)]
+        if presets:
+            combo.insertSeparator(combo.count())
+            for preset in presets:
+                combo.addItem(preset.name, userData=preset)
+        index = combo.findText(current)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+        combo.blockSignals(False)
+
+    def _show_preset_in_transform_list(self, name: str | None) -> None:
+        index = self.transform_combo.findText(name) if name else -1
+        if index >= 0 and isinstance(self.transform_combo.itemData(index), AxisPreset):
+            self.transform_combo.blockSignals(True)
+            self.transform_combo.setCurrentIndex(index)
+            self.transform_combo.blockSignals(False)
+
+    def _show_base_transform_in_list(self) -> None:
+        """A preset was shown but the axes changed by hand: show its plain transform instead."""
+        if isinstance(self.transform_combo.currentData(), AxisPreset):
+            index = self.transform_combo.findText(self._base_transform_name())
+            if index >= 0:
+                self.transform_combo.blockSignals(True)
+                self.transform_combo.setCurrentIndex(index)
+                self.transform_combo.blockSignals(False)
 
     def _populate_transform_combo(self) -> None:
         self.transform_combo.blockSignals(True)
@@ -6736,9 +7835,9 @@ class MainWindow(QMainWindow):
         self.log_entries.populate(self.mgr)
         n = self.log_entries.total_entries()
         self.entry_spin.blockSignals(True)
-        self.entry_spin.setMaximum(max(n - 1, 0))
+        self.entry_spin.setMaximum(max(n, 1))
         self.entry_spin.setEnabled(n > 1)
-        self.entry_spin.setValue(self.log_entries.current_row())
+        self.entry_spin.setValue(self.log_entries.current_row() + 1)
         self.entry_spin.blockSignals(False)
         self._update_trace_display()
         self._refresh_multi_trace_panel()
@@ -6752,14 +7851,17 @@ class MainWindow(QMainWindow):
         separate."""
         if self.experiment is None:
             return
+        self._show_base_transform_in_list()
         x_cand: AxisCandidate | None = self.x_combo.currentData()
         y_cand: AxisCandidate | None = self.y_combo.currentData()
+        if x_cand is not None and x_cand.source != "derived":
+            self._plain_x_ref = AxisRef.from_candidate(x_cand)   # where X goes back to after IQ (v1.1.0)
         self._configure_axis_transform_controls(sync_derived_y=True)
         compatible = bool(
             x_cand and y_cand and self.mgr.axis_domains_compatible(x_cand, y_cand)
         )
 
-        self.save_transform_button.setText("Save Axis Preset...")
+        self.save_transform_button.setText("Save as Transform...")
         self.save_transform_button.setEnabled(compatible)
 
         if not self._loading_file:
@@ -6790,7 +7892,7 @@ class MainWindow(QMainWindow):
         elif sync_derived_y and transformable_y and not derived_mode:
             self._sync_modifier_checkboxes()
 
-        spec: TransformSpec | None = self.transform_combo.currentData()
+        spec: TransformSpec | None = self._base_transform_spec()
         keys = {
             candidate.transform_key
             for candidate in (x_cand, y_cand)
@@ -6803,7 +7905,15 @@ class MainWindow(QMainWindow):
             transformable_y and spec is not None and spec.base in ("phase_deg", "phase_rad")
         )
 
-        self.transform_combo.setEnabled(transformable_y)
+        # 2026-12-05: IQ (X = Real, Y = Imaginary) no longer locks Transform: it shows "IQ Transform", and choosing
+        # another transform puts the trace back on its own axis (X back to Frequency) — see _on_transform_changed
+        iq_pair = self._is_iq_axis_pair(x_cand, y_cand)
+        if iq_pair:
+            iq_index = self.transform_combo.findText("IQ Transform")
+            if iq_index >= 0 and self.transform_combo.currentIndex() != iq_index:
+                with QSignalBlocker(self.transform_combo):
+                    self.transform_combo.setCurrentIndex(iq_index)
+        self.transform_combo.setEnabled(transformable_y or iq_pair)
         self.db_checkbox.setEnabled(db_applicable)
         self.unwrap_checkbox.setEnabled(unwrap_applicable)
         if not db_applicable:
@@ -6834,7 +7944,7 @@ class MainWindow(QMainWindow):
 
     def _align_derived_axis_to_transform(self) -> None:
         candidate: AxisCandidate | None = self.y_combo.currentData()
-        spec: TransformSpec | None = self.transform_combo.currentData()
+        spec: TransformSpec | None = self._base_transform_spec()
         if candidate is None or candidate.source != "derived" or spec is None:
             return
         key = spec.resolve_transform_key()
@@ -6861,7 +7971,7 @@ class MainWindow(QMainWindow):
         selected TransformSpec's base — dB only ever applies to a
         Magnitude base, Unwrap only ever to a Phase base (spec §7:
         explicit, no double-application)."""
-        spec: TransformSpec | None = self.transform_combo.currentData()
+        spec: TransformSpec | None = self._base_transform_spec()
         if spec is None:
             self.db_checkbox.setEnabled(False)
             self.unwrap_checkbox.setEnabled(False)
@@ -6880,19 +7990,77 @@ class MainWindow(QMainWindow):
             self._sync_db_panels()
 
     def _on_transform_changed(self) -> None:
+        data = self.transform_combo.currentData()
+        if isinstance(data, AxisPreset):                     # a preset in the Transform list: apply it
+            index = self.axis_preset_combo.findText(data.name)
+            if index >= 0:
+                if index == self.axis_preset_combo.currentIndex():
+                    self._on_axis_preset_changed()
+                else:
+                    self.axis_preset_combo.setCurrentIndex(index)
+            self._update_axis_preset_controls()
+            return
+        if self.axis_preset_combo.currentIndex() > 0 and not getattr(self, "_applying_preset", False):
+            # leaving a preset for a plain transform
+            chosen = self.transform_combo.currentText()
+            self.axis_preset_combo.blockSignals(True)
+            self.axis_preset_combo.setCurrentIndex(0)
+            self.axis_preset_combo.blockSignals(False)
+            self._restore_normal_transform_state()
+            index = self.transform_combo.findText(chosen)
+            if index >= 0:
+                self.transform_combo.blockSignals(True)
+                self.transform_combo.setCurrentIndex(index)
+                self.transform_combo.blockSignals(False)
+            self._update_axis_preset_controls()
         self._align_derived_axis_to_transform()
+        self._restore_x_after_component_axis()
         self._sync_modifier_checkboxes()
         if self.experiment is not None:
             self._configure_axis_transform_controls(sync_derived_y=False)
         if not self._loading_file:
             self.update_plot()
 
+    def _restore_x_after_component_axis(self) -> None:
+        """v1.1.0: a transform plots the trace against its sweep axis, not against one of its own components.
+
+        IQ (also when chosen by hand: X = Real, Y = Imaginary) puts a component of the complex trace on X. When
+        another transform is chosen, X goes back to the axis it had before (normally Frequency), or to the trace's
+        own axis, or to the point number.
+        """
+        x_cand: AxisCandidate | None = self.x_combo.currentData()
+        y_cand: AxisCandidate | None = self.y_combo.currentData()
+        if x_cand is None or y_cand is None or x_cand.source != "derived":
+            return
+        if self._is_iq_axis_pair(x_cand, y_cand):
+            return                                           # IQ itself keeps its two components
+        if y_cand.base_channel and x_cand.base_channel != y_cand.base_channel:
+            return                                           # a different channel on X is the user's choice
+        index = -1
+        remembered = getattr(self, "_plain_x_ref", None)
+        if remembered is not None:
+            index = self._find_axis_ref_index(self.x_combo, remembered)
+        if index < 0:
+            channel = y_cand.base_channel
+            trace_axis = next((candidate for candidate in self._axis_candidates
+                               if candidate.source == "trace_axis" and channel
+                               and self.mgr.shares_axis(candidate.base_channel, channel)), None)
+            if trace_axis is not None:
+                index = self._find_axis_ref_index(self.x_combo, AxisRef.from_candidate(trace_axis))
+        if index < 0:
+            index = next((i for i in range(self.x_combo.count())
+                          if str(self.x_combo.itemText(i)).startswith("# Number of Point")), -1)
+        if index >= 0 and index != self.x_combo.currentIndex():
+            self.x_combo.blockSignals(True)
+            self.x_combo.setCurrentIndex(index)
+            self.x_combo.blockSignals(False)
+
     def _current_transform_spec(self) -> TransformSpec:
         """The EFFECTIVE transform for plotting right now: the
         selected base TransformSpec, with dB/Unwrap overridden by the
         checkboxes' live state (which may differ from what a saved
         preset originally had, until the user explicitly re-saves)."""
-        base_spec: TransformSpec | None = self.transform_combo.currentData()
+        base_spec: TransformSpec | None = self._base_transform_spec()
         if base_spec is None:
             return TransformSpec(name="Magnitude", base="magnitude")
         return TransformSpec(
@@ -7000,6 +8168,7 @@ class MainWindow(QMainWindow):
         index = self.axis_preset_combo.findText(current)
         self.axis_preset_combo.setCurrentIndex(index if index >= 0 else 0)
         self.axis_preset_combo.blockSignals(False)
+        self._sync_presets_into_transform_list()
         self._update_axis_preset_controls()
 
     def _save_axis_preset(self, x_cand: AxisCandidate, y_cand: AxisCandidate) -> None:
@@ -7137,6 +8306,14 @@ class MainWindow(QMainWindow):
         return -1
 
     def _on_axis_preset_changed(self) -> None:
+        self._applying_preset = True                         # its own transform change is not "leaving" it
+        try:
+            self._apply_selected_axis_preset()
+        finally:
+            self._applying_preset = False
+        self._update_axis_preset_controls()
+
+    def _apply_selected_axis_preset(self) -> None:
         preset: AxisPreset | None = self.axis_preset_combo.currentData()
         if self.experiment is None:
             return
@@ -7147,7 +8324,7 @@ class MainWindow(QMainWindow):
             self._normal_transform_state = {
                 "x": self._axis_ref_dict(self.x_combo.currentData()),
                 "y": self._axis_ref_dict(self.y_combo.currentData()),
-                "transform": self.transform_combo.currentText(),
+                "transform": self._base_transform_name(),
                 "db": self.db_checkbox.isChecked(),
                 "unwrap": self.unwrap_checkbox.isChecked(),
             }
@@ -7173,6 +8350,8 @@ class MainWindow(QMainWindow):
                 self._on_transform_changed()
         self.db_checkbox.setChecked(preset.db and self.db_checkbox.isEnabled())
         self.unwrap_checkbox.setChecked(preset.unwrap and self.unwrap_checkbox.isEnabled())
+        self._show_preset_in_transform_list(preset.name)
+        self._update_axis_preset_controls()
         self.update_plot()
 
     def _restore_normal_transform_state(self) -> None:
@@ -7219,7 +8398,7 @@ class MainWindow(QMainWindow):
 
     def _on_log_entry_selected(self, row: int) -> None:
         self.entry_spin.blockSignals(True)
-        self.entry_spin.setValue(row)
+        self.entry_spin.setValue(row + 1)
         self.entry_spin.blockSignals(False)
         self._update_trace_display()
 
@@ -7248,7 +8427,6 @@ class MainWindow(QMainWindow):
 
         started = perf_counter()
         self._refresh_multi_trace_panel()
-        self._preserve_overlay_view_once = True
         if not self.multi_pane_splitter.isHidden():
             if self.sync_trace_checkbox.isChecked():
                 active = self.log_entries.current_row()
@@ -7258,7 +8436,7 @@ class MainWindow(QMainWindow):
                 self._pane_states[self._active_pane_id].trace_index = self.log_entries.current_row()
             self._render_multi_panes()
         else:
-            self.update_plot()
+            self.update_plot(preserve_view=True)
         self._last_trace_redraw_s = perf_counter() - started
 
     def _on_trace_color_changed(self, _mode: str) -> None:
@@ -7272,9 +8450,12 @@ class MainWindow(QMainWindow):
         """Sweep is a quick-jump INTO the same single source of truth
         (LogEntriesWidget's selected row) — not a second, independent
         trace-index variable (spec §9's explicit requirement)."""
-        self._select_sweep(value, QApplication.keyboardModifiers())
+        self._select_sweep(value - 1, QApplication.keyboardModifiers())     # the box counts from 1
 
     def _select_sweep(self, value: int, modifiers=Qt.NoModifier) -> None:
+        if self.log_entries.check_mode and not modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier):
+            self.log_entries.jump_to(value)                # ticked traces stay; the typed one joins them
+            return
         self.log_entries.select_row(value, modifiers)
 
     def _update_trace_display(self) -> None:
@@ -7419,7 +8600,7 @@ class MainWindow(QMainWindow):
             color_mode=self.trace_color_combo.currentText() or SEQUENTIAL,
             x_axis=self._axis_ref_dict(self.x_combo.currentData()),
             y_axis=self._axis_ref_dict(self.y_combo.currentData()),
-            transform_name=self.transform_combo.currentText() or None,
+            transform_name=self._base_transform_name() or None,
             db=self.db_checkbox.isChecked(),
             unwrap=self.unwrap_checkbox.isChecked(),
             plot_mode=self.mode_combo.currentIndex(),
@@ -7518,8 +8699,8 @@ class MainWindow(QMainWindow):
         self.auto_range_checkbox.blockSignals(True)
         self.auto_range_checkbox.setChecked(auto)
         self.auto_range_checkbox.blockSignals(False)
-        self.zmin_spin.setEnabled(not auto)
-        self.zmax_spin.setEnabled(not auto)
+        self.zmin_spin.setEnabled(True)            # always editable: typing a value switches to manual
+        self.zmax_spin.setEnabled(True)
         if not auto:
             self.zmin_spin.blockSignals(True)
             self.zmax_spin.blockSignals(True)
@@ -7573,10 +8754,8 @@ class MainWindow(QMainWindow):
             return np.asarray(
                 self.cached.get_data(candidate.base_channel, transform="raw")
             ).reshape(-1)
-        if candidate.source == "trace_axis":
-            return np.asarray(
-                self.experiment.vector_traces[candidate.base_channel].x_values
-            ).reshape(-1)
+        if candidate.source in ("trace_axis", "point_index"):
+            return np.asarray(self.mgr.get_axis_data(candidate)).reshape(-1)
         transform = "raw"
         if candidate.source == "derived":
             transform = candidate.transform_key or "raw"
@@ -7627,7 +8806,7 @@ class MainWindow(QMainWindow):
                 self.cached.get_data(y_cand.base_channel, transform="raw", entry_slice=entry_idx)
             ).reshape(-1)
             if config.rotates() and np.iscomplexobj(complex_data):
-                complex_data = rotate_complex(x_data, complex_data, config, x_cand.unit)
+                complex_data = rotate_complex(x_data, complex_data, config, x_cand.unit, y_cand.base_channel)
             y_data = spec.apply(complex_data)
             transform_label = spec.resolve_transform_key()
             y_label_suffix = spec.name + (" (unwrapped)" if spec.unwrap else "")
@@ -7704,6 +8883,8 @@ class MainWindow(QMainWindow):
         compatibility (spec §13) is checked before touching any data —
         an incompatible pairing shows a clear message and leaves the
         previous plot untouched, never crashes."""
+        if getattr(self, "_disposed", False):
+            return
         if self._loading_file or self.experiment is None or self.cached is None or self.mgr is None:
             return
         if not self.multi_pane_splitter.isHidden() and not self._multi_pane_loading:
@@ -7722,6 +8903,8 @@ class MainWindow(QMainWindow):
         y_cand: AxisCandidate | None = self.y_combo.currentData()
         if x_cand is None or y_cand is None:
             return
+        self._update_delay_context()
+        self._auto_phase_delay()
 
         if not self.mgr.axis_domains_compatible(x_cand, y_cand):
             QMessageBox.warning(
@@ -7770,8 +8953,14 @@ class MainWindow(QMainWindow):
                 except Exception as error:
                     skipped.append((trace, str(error)))
 
-            previous_count = len(self.plot_widget._trace_data)
-            transition_to_overlay = previous_count <= 1 and len(traces) > 1
+            # 2026-12-05: a kept view only makes sense for the same picture. A different axis, transform, dB,
+            # unwrap, operation or formula (often changed while in 2D) fits the new data instead.
+            kind = (x_name, y_name, transform_label, bool(spec.unwrap), getattr(spec, "db", None), op_x_label,
+                    formula_on, getattr(formula_state, "x_formula", ""), getattr(formula_state, "y_formula", ""),
+                    config.operation)
+            if preserve_view and getattr(self, "_last_1d_kind", None) not in (None, kind):
+                preserve_view = False
+            self._last_1d_kind = kind
             valid = self.plot_widget.plot_traces(
                 traces,
                 active_trace=entry_idx,
@@ -7781,8 +8970,10 @@ class MainWindow(QMainWindow):
                 title=f"{y_name} vs {x_name}{title_suffix}",
                 trace_labels={trace: f"Trace {trace + 1}" for trace in traces},
                 color_mode=self.trace_color_combo.currentText() or SEQUENTIAL,
-                auto_range=(not preserve_view or transition_to_overlay),
+                auto_range=not preserve_view,
             )
+            if preserve_view:
+                self.plot_widget.plot_widget.getViewBox().updateAutoRange()
             self.plot_widget.set_data_points(
                 self.show_data_points_checkbox.isChecked(),
                 self.point_size_mode_combo.currentText(), self.manual_point_size_spin.value(),
@@ -7934,7 +9125,7 @@ class MainWindow(QMainWindow):
 
     # ---- 2D plotting (Phase 6) -----------------------------------------------------
 
-    def _rebuild_2d_plot(self) -> None:
+    def _rebuild_2d_plot(self, *, view_range=None) -> None:
         """Fetches (possibly cached) 2D grid data and does a full
         re-plot, including current colormap/range settings. Called
         whenever the Z/X/Y/Transform selection changes - NOT called
@@ -7952,6 +9143,8 @@ class MainWindow(QMainWindow):
         y_name = self.y_combo_2d.currentText()
         if not (z_name and x_name and y_name):
             return
+        self._update_delay_context()
+        self._auto_phase_delay()
 
         transform = self.transform_combo_2d.currentData() or "raw"
 
@@ -7965,7 +9158,7 @@ class MainWindow(QMainWindow):
         # 1.0.1: a large map is rebuilt on a worker thread for every change (Transform, Operation, Smooth …),
         # not only when the file opens: the window stays responsive, the old picture stays until the new one is ready
         if not self._restoring_session and self._grid_is_heavy(z_name):
-            self._start_async_2d_build()
+            self._start_async_2d_build(view_range=view_range)
             return
         try:
             grid = self._build_2d_grid(z_name, x_name, y_name, transform, state)
@@ -7981,7 +9174,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "2D plot error", f"Could not build this 2D surface:\n\n{e}")
             return
 
-        self._finish_2d_plot(grid, z_name, x_name, y_name)
+        self._finish_2d_plot(grid, z_name, x_name, y_name, view_range=view_range)
 
     def wait_for_pending_grid(self, timeout: float = 60.0) -> bool:
         """Block (while keeping the UI alive) until a background 2D build has been shown."""
@@ -8003,7 +9196,7 @@ class MainWindow(QMainWindow):
         except Exception:
             return False
 
-    def _start_async_2d_build(self) -> None:
+    def _start_async_2d_build(self, *, view_range=None) -> None:
         """Build a very large 2D grid on a worker thread so the window stays responsive.
         Starts after the current event (several controls may still be settling)."""
         self._grid_pending = True
@@ -8029,7 +9222,7 @@ class MainWindow(QMainWindow):
                 except Exception as exc:
                     result, error = None, exc
                 try:
-                    self._grid_ready.emit(job, (z_name, x_name, y_name), (result, error))
+                    self._grid_ready.emit(job, (z_name, x_name, y_name), (result, error, view_range))
                 except RuntimeError:
                     pass
 
@@ -8042,7 +9235,7 @@ class MainWindow(QMainWindow):
         if job != self._grid_job or self.experiment is None:
             return
         self._grid_pending = False
-        grid, error = payload
+        grid, error, view_range = payload
         z_name, x_name, y_name = names
         if error is not None:
             if isinstance(error, ChannelNotFound):
@@ -8052,18 +9245,42 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.warning(self, "2D plot error", f"Could not build this 2D surface:\n\n{error}")
             return
-        self._finish_2d_plot(grid, z_name, x_name, y_name)
+        self._finish_2d_plot(grid, z_name, x_name, y_name, view_range=view_range)
         self.statusBar().showMessage(f"Loaded: {Path(str(self.experiment.source_path)).name}  "
                                      f"({self.experiment.format_variant})")
 
-    def _finish_2d_plot(self, grid, z_name: str, x_name: str, y_name: str) -> None:
+    @staticmethod
+    def _value_kind(z_name, transform, state) -> tuple:
+        """What the 2D colours mean: channel, transform (dB, phase …), unwrap and operation."""
+        config = getattr(state, "config", None)
+        return (z_name, transform, getattr(config, "unwrap_angle", None), getattr(config, "operation", None))
+
+    def _value_kind_changed(self, widget, kind) -> bool:
+        """2026-12-05: a new transform / dB / unwrap / operation puts the 2D colour range back to automatic
+        (the old manual range, e.g. −60…−10 dB, means nothing for the new values)."""
+        previous = getattr(widget, "_lv_value_kind", None)
+        widget._lv_value_kind = kind
+        return previous is not None and previous != kind and not self._restoring_session
+
+    def _finish_2d_plot(self, grid, z_name: str, x_name: str, y_name: str, *, view_range=None) -> None:
         colormap = self.colormap_combo.currentText() or DEFAULT_COLORMAP
-        if self.auto_range_checkbox.isChecked():
-            self.plot_2d_widget.plot(grid, colormap=colormap, z_min=None, z_max=None)
+        transform = self.transform_combo_2d.currentData() or "raw"
+        if self._value_kind_changed(self.plot_2d_widget,
+                                    self._value_kind(z_name, transform, self._pane_states.get(self._active_pane_id))):
+            blocked = self.auto_range_checkbox.blockSignals(True)
+            self.auto_range_checkbox.setChecked(True)
+            self.auto_range_checkbox.blockSignals(blocked)
+        auto_color = self.auto_range_checkbox.isChecked()
+        self.plot_2d_widget.plot(
+            grid, colormap=colormap,
+            z_min=None if auto_color else self.zmin_spin.value(),
+            z_max=None if auto_color else self.zmax_spin.value(),
+            auto_range=not self.plot_2d_widget.has_same_axes(grid),
+        )
+        if auto_color:
             self._sync_range_spins_from_widget()
-        else:
-            z_min, z_max = self.zmin_spin.value(), self.zmax_spin.value()
-            self.plot_2d_widget.plot(grid, colormap=colormap, z_min=z_min, z_max=z_max)
+        if view_range is not None and any(limits is not None for limits in view_range):
+            self.plot_2d_widget.view_box.setRange(xRange=view_range[0], yRange=view_range[1], padding=0)
 
         self._report_partial_acquisition(grid)
 
@@ -8096,8 +9313,6 @@ class MainWindow(QMainWindow):
         self.plot_2d_widget.set_colormap(name)
 
     def _on_auto_range_toggled(self, checked: bool) -> None:
-        self.zmin_spin.setEnabled(not checked)
-        self.zmax_spin.setEnabled(not checked)
         if checked:
             self.plot_2d_widget.auto_range_color()
             self._sync_range_spins_from_widget()
@@ -8106,15 +9321,18 @@ class MainWindow(QMainWindow):
 
     def _on_range_spin_changed(self) -> None:
         if self.auto_range_checkbox.isChecked():
-            return  # spins are disabled/ignored while Auto is on
+            # no Auto box any more: a value the user types (the box has focus) switches to a manual range;
+            # updates made by the program (auto ranging, restoring) do not
+            if not (self.zmin_spin.hasFocus() or self.zmax_spin.hasFocus()):
+                return
+            with QSignalBlocker(self.auto_range_checkbox):
+                self.auto_range_checkbox.setChecked(False)
         self.plot_2d_widget.set_color_range(self.zmin_spin.value(), self.zmax_spin.value())
 
     def _on_auto_range_button_clicked(self) -> None:
         self.auto_range_checkbox.blockSignals(True)
         self.auto_range_checkbox.setChecked(True)
         self.auto_range_checkbox.blockSignals(False)
-        self.zmin_spin.setEnabled(False)
-        self.zmax_spin.setEnabled(False)
         self.plot_2d_widget.auto_range_color()
         self._sync_range_spins_from_widget()
 
@@ -8334,6 +9552,7 @@ class MainWindow(QMainWindow):
             ("Magnitude (dB)", "magnitude_db"), ("Phase (deg)", "phase_deg"),
             ("Phase (rad)", "phase_rad"), ("Unwrapped Phase (deg)", "phase_unwrapped_deg"),
             ("Unwrapped Phase (rad)", "phase_unwrapped_rad"),
+            *((EXTRA_LABELS[key], key) for key in EXTRA_TRANSFORMS),
         ]
         options = dimensions + derived
         defaults = {
@@ -8373,6 +9592,9 @@ class MainWindow(QMainWindow):
             "point_x": point_mode, "point_y": point_mode, "point_z": point_mode,
             "point_color": point_mode, "point_size": point_mode,
             "top_colorbar": geometry != "Transparent Surface",
+            "contours": geometry in {"Surface", "Dual Surface"}, "log_z": structured, "log_color": structured,
+            "cut_x": geometry in {"Surface", "Dual Surface"}, "cut_y": geometry in {"Surface", "Dual Surface"},
+            "ridge": geometry in {"Surface", "Dual Surface"},
         }
         for key, (label, widget) in self._three_d_control_rows.items():
             shown = visibility.get(key, True)
@@ -8532,25 +9754,38 @@ class MainWindow(QMainWindow):
     def _surface_color_grid(self, height_grid):
         channel_name = self.surface_color_source_combo.currentData()
         if channel_name is None:
-            return height_grid
-        return self._get_3d_grid(
-            channel_name, self.surface_color_transform_combo.currentData() or "raw"
-        )
+            color = getattr(self, "_nd_height_linear", None) or height_grid   # same as height, before log Z
+        else:
+            color = self._get_3d_grid(channel_name, self.surface_color_transform_combo.currentData() or "raw")
+        if self.surface_log_color_check.isChecked():
+            try:
+                color = log_grid(color)
+            except ValueError as error:
+                self.statusBar().showMessage(str(error), 6000)
+                with QSignalBlocker(self.surface_log_color_check):
+                    self.surface_log_color_check.setChecked(False)
+        return color
 
     def _get_3d_grid(self, channel_name: str, transform: str):
-        unwrap_transform = str(transform).startswith("phase_unwrapped_")
-        fetch_transform = {
-            "phase_unwrapped_deg": "phase_deg",
-            "phase_unwrapped_rad": "phase_rad",
-        }.get(transform, transform)
-        grid = self.cached.get_nd_slice(
-            channel_name, x_dim=self.x_combo_nd.currentText(),
-            y_dim=self.y_combo_nd.currentData(), fixed=self.slice_explorer.current_fixed(),
-            transform=fetch_transform,
-        )
-        return transform_grid_3d(
-            grid, transform, unwrap_axis=int(self.phase_unwrap_axis_combo.currentData() or 0)
-        ) if unwrap_transform else grid
+        """The 3D grid for one channel and transform, with Settings of the 3D "Processing" section applied
+        (phase delay / rotation, reference trace, Smooth and Operations along X and Y). "raw" is untouched."""
+        def fetch(plain: str):
+            return self.cached.get_nd_slice(
+                channel_name, x_dim=self.x_combo_nd.currentText(),
+                y_dim=self.y_combo_nd.currentData(), fixed=self.slice_explorer.current_fixed(),
+                transform=plain,
+            )
+
+        if transform == "raw":
+            return fetch("raw")
+        return process_grid(fetch, transform, getattr(self, "_nd_processing", None) or ThreeDProcessing(),
+                            unwrap_axis=int(self.phase_unwrap_axis_combo.currentData() or 0))
+
+    def _point_mapping_values(self, channel_name: str, raw_grid, key):
+        """Point X / Y / Z / Colour: axes and indices from the raw grid, values through _get_3d_grid."""
+        if key in TRANSFORM_LABELS_3D or key in EXTRA_TRANSFORMS:
+            return np.asarray(self._get_3d_grid(channel_name, key).z_values)
+        return mapping_values(raw_grid, key)
 
     def _surface_color_limits(self, values: np.ndarray | None = None):
         if values is None:
@@ -8566,7 +9801,20 @@ class MainWindow(QMainWindow):
         if values is None:
             return None
         from app.gui.plot_2d_widget import robust_color_limits
-        return robust_color_limits(values)
+        return robust_color_limits(values, keep_low=self._surface_color_is_db())
+
+    def _surface_color_is_db(self, color_grid=None) -> bool:
+        """v1.0.11: the 3D colour is a Magnitude (dB) level, so Auto range keeps the dip (drops only the top 1 %)."""
+        from app.gui.plot_2d_widget import is_db_magnitude
+
+        if self.geometry_combo.currentData() in {"Trajectory", "Scatter"}:
+            return self.point_color_mapping_combo.currentData() == "magnitude_db"
+        if color_grid is not None:
+            return is_db_magnitude(color_grid)
+        if self.surface_color_source_combo.currentData() is not None:
+            return self.surface_color_transform_combo.currentData() == "magnitude_db"
+        return is_db_magnitude(self._nd_height_grid) if self._nd_height_grid is not None else \
+            self.transform_combo_nd.currentData() == "magnitude_db"
 
     def _update_surface_color_display(self, *, limits=None) -> None:
         if (self.nd_surface_renderer is not None and self.nd_surface_renderer.is_preparing
@@ -8625,8 +9873,8 @@ class MainWindow(QMainWindow):
         try:
             color_grid = self._surface_color_grid(height_grid)
             if self.auto_range_checkbox_nd.isChecked():
-                from app.gui.plot_2d_widget import robust_color_limits
-                limits = robust_color_limits(color_grid.z_values)
+                from app.gui.plot_2d_widget import is_db_magnitude, robust_color_limits
+                limits = robust_color_limits(color_grid.z_values, keep_low=is_db_magnitude(color_grid))
             else:
                 limits = (self.zmin_spin_nd.value(), self.zmax_spin_nd.value())
             if geometry in {"Trajectory", "Scatter"}:
@@ -8638,12 +9886,7 @@ class MainWindow(QMainWindow):
                 )]
 
                 def mapped(key):
-                    if key in {"phase_unwrapped_deg", "phase_unwrapped_rad"}:
-                        return transform_grid_3d(
-                            raw_grid, key,
-                            unwrap_axis=int(self.phase_unwrap_axis_combo.currentData() or 0),
-                        ).z_values
-                    return mapping_values(raw_grid, key)
+                    return self._point_mapping_values(self.z_combo_nd.currentText(), raw_grid, key)
 
                 point_arrays = [mapped(key) for key in point_keys]
                 point_count = int(np.size(point_arrays[2]))
@@ -8651,7 +9894,7 @@ class MainWindow(QMainWindow):
                     raise ValueError("Select valid X, Y, Z and Color mappings before rendering.")
                 if self.auto_range_checkbox_nd.isChecked():
                     from app.gui.plot_2d_widget import robust_color_limits
-                    limits = robust_color_limits(point_arrays[3])
+                    limits = robust_color_limits(point_arrays[3], keep_low=point_keys[3] == "magnitude_db")
                 if geometry == "Trajectory":
                     trace_index = self.log_entries.current_row()
                     cloud = prepare_trajectory_trace(
@@ -8784,6 +10027,9 @@ class MainWindow(QMainWindow):
                 self.surface_reference_value.value(),
             )
             renderer.set_horizontal_colorbar_visible(self.surface_top_colorbar_checkbox.isChecked())
+            self._push_nd_overlays()                         # v1.0.11: contours, cuts, traced dip / peak
+            if self.surface_turntable_button.isChecked():
+                self._toggle_turntable(True)
             if use_background_prepare:
                 return
             self._finish_surface_render()
@@ -8857,7 +10103,16 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Slice error", f"Could not build this slice:\n\n{e}")
             return
 
+        self._nd_height_linear = result
+        if self.surface_log_z_check.isChecked():
+            try:
+                result = log_grid(result)
+            except ValueError as error:
+                self.statusBar().showMessage(str(error), 6000)
+                with QSignalBlocker(self.surface_log_z_check):
+                    self.surface_log_z_check.setChecked(False)
         self._nd_height_grid = result
+        self._sync_nd_cut_sliders(result)
         colormap = self.colormap_combo_nd.currentText() or DEFAULT_COLORMAP
         plot_result = result
         if self._three_d_active():
@@ -8867,13 +10122,7 @@ class MainWindow(QMainWindow):
             elif geometry in {"Trajectory", "Scatter"}:
                 raw_grid = self._get_3d_grid(z_name, "raw")
                 color_key = self.point_color_mapping_combo.currentData() or "magnitude_db"
-                if color_key in {"phase_unwrapped_deg", "phase_unwrapped_rad"}:
-                    color_values = transform_grid_3d(
-                        raw_grid, color_key,
-                        unwrap_axis=int(self.phase_unwrap_axis_combo.currentData() or 0),
-                    ).z_values
-                else:
-                    color_values = mapping_values(raw_grid, color_key)
+                color_values = self._point_mapping_values(z_name, raw_grid, color_key)
                 plot_result = replace(result, z_values=color_values, transform=str(color_key))
         if not (self._three_d_active() and result.z_values.size > 1_000_000):
             if self.auto_range_checkbox_nd.isChecked():
@@ -9044,6 +10293,40 @@ class MainWindow(QMainWindow):
                 self.surface_projection_combo.currentData() or "perspective"
             )
 
+    def _sync_view_cube(self) -> None:
+        cube = getattr(self, "surface_view_cube", None)
+        renderer = getattr(self, "nd_surface_renderer", None)
+        if cube is None or renderer is None or not cube.isVisible() or not hasattr(renderer, "camera_state"):
+            return
+        try:
+            state = renderer.camera_state()
+        except Exception:
+            return
+        cube.set_angles(float(state.x_rotation), float(state.y_rotation))
+
+    def _apply_view_cube_angles(self, azimuth: float, elevation: float) -> None:
+        renderer = getattr(self, "nd_surface_renderer", None)
+        if renderer is None or not hasattr(renderer, "camera_state"):
+            return
+        from dataclasses import replace as _replace
+
+        state = renderer.camera_state()
+        renderer.apply_camera_state(_replace(state, x_rotation=float(azimuth),
+                                             y_rotation=max(0.0, min(90.0, float(elevation)))))
+
+    def _orbit_from_view_cube(self, d_azimuth: float, d_elevation: float) -> None:
+        renderer = getattr(self, "nd_surface_renderer", None)
+        if renderer is None or not hasattr(renderer, "camera_state"):
+            return
+        # 2026-12-06: dragging the cube did not turn the view — each step was added to the angles the 3D graph
+        # reported, which lag behind what was just set, so the steps cancelled out. The cube keeps the angles.
+        cube = self.surface_view_cube
+        azimuth = ((float(cube.azimuth) + d_azimuth * 0.5 + 180.0) % 360.0) - 180.0
+        elevation = max(0.0, min(90.0, float(cube.elevation) + d_elevation * 0.5))
+        cube.azimuth, cube.elevation = azimuth, elevation
+        cube.update()
+        self._apply_view_cube_angles(azimuth, elevation)
+
     def _set_surface_camera_preset(self, preset: str) -> None:
         if self.nd_surface_renderer is not None:
             self.nd_surface_renderer.set_camera_preset(preset)
@@ -9158,7 +10441,26 @@ class MainWindow(QMainWindow):
         long (though finite) cascade. Any exception here is treated as
         "not our event" rather than being allowed to propagate back
         into Qt's event dispatch."""
+        if obj is getattr(self, "_controls_content_watch", None) and event.type() == QEvent.Type.LayoutRequest:
+            self._schedule_width_limits()                 # the sidebar's minimum width may have changed
         try:
+            if (event.type() in (QEvent.Type.ShortcutOverride, QEvent.KeyPress) and self.isActiveWindow()
+                    and hasattr(self, "log_entries") and event.key() == Qt.Key_Escape
+                    and (self.trace_selection.selected_count > 1 or self.log_entries.check_mode)
+                    and self.mode_combo.currentIndex() == 0):
+                # 2026-12-05: Esc with several traces chosen goes back to one trace (the active one) and hides the
+                # tick boxes; Esc keeps its usual job (reset the view) only when one trace is shown. Claiming the
+                # ShortcutOverride stops the Esc shortcut from firing first.
+                event.accept()
+                if event.type() == QEvent.KeyPress:
+                    self.log_entries.set_check_mode(False)
+                    if self.trace_selection.selected_count > 1:
+                        self.log_entries.select_row(self.log_entries.current_row())
+                return True
+            if event.type() == QEvent.KeyPress and self.isActiveWindow() and hasattr(self, "log_entries"):
+                # 2026-12-05: Shift / Command / Ctrl shows the tick boxes in front of "#"
+                if event.key() in (Qt.Key_Shift, Qt.Key_Control, Qt.Key_Meta):
+                    self.log_entries.set_check_mode(True)
             if (
                 event.type() == QEvent.KeyPress
                 and self.isActiveWindow()
@@ -9181,7 +10483,79 @@ class MainWindow(QMainWindow):
 
     # ---- lifecycle --------------------------------------------------------
 
+    # ---- Marks & Local Analysis: small window or sidebar ---------------------------------
+
+    def _set_marks_docked(self, docked: bool, show: bool = True) -> None:
+        """Move the Marks & Local Analysis panel between its window and the left sidebar (user's choice,
+        remembered)."""
+        self._marks_docked = bool(docked)
+        if docked:
+            if self.marks_window.isVisible():
+                prefs().setValue("viewer/marks_window_geometry",
+                                                              self.marks_window.saveGeometry())
+            self.marks_window.hide()
+            self._marks_dock_layout.addWidget(self.marks_widget)
+            self.marks_dock_section.show()
+        else:
+            self.marks_dock_section.hide()
+            self._marks_window_layout.addWidget(self.marks_widget, 1)
+            if show:
+                self._open_marks_window()
+        self.marks_widget.show()
+        prefs().setValue("viewer/marks_docked", self._marks_docked)
+
+    def _open_marks_window(self) -> None:
+        geometry = prefs().value("viewer/marks_window_geometry")
+        if geometry and not self.marks_window.isVisible():
+            self.marks_window.restoreGeometry(geometry)
+        elif not self.marks_window.isVisible():
+            top_right = self.mapToGlobal(self.rect().topRight())
+            self.marks_window.move(max(0, top_right.x() - self.marks_window.width() - 24), top_right.y() + 120)
+        self.marks_window.show()
+        self.marks_window.raise_()
+        self.marks_window.activateWindow()
+
+    def _show_marks_panel(self) -> None:
+        if getattr(self, "_marks_docked", False):
+            self.controls_scroll_area.ensureWidgetVisible(self.marks_dock_section)
+        elif self.marks_window.isVisible():
+            self.marks_window.raise_()
+            self.marks_window.activateWindow()
+        else:
+            self._open_marks_window()
+
+    def _set_marks_on_top(self, enabled: bool) -> None:
+        visible = self.marks_window.isVisible()
+        self.marks_window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, bool(enabled))
+        if visible:
+            self.marks_window.show()
+        prefs().setValue("viewer/marks_on_top", bool(enabled))
+
+    def _confirm_closing_fitting(self) -> bool:
+        """Analysis windows normally run in the separate process and survive this Viewer.
+        While a Network Workspace keeps them here, ask before they are closed with it."""
+        if self._three_d_in_process():                    # tests / LABLOGVIEWER_3D_PROCESS=0
+            return True
+        shown = [window for window in self._yig_fitting_windows.values() if window.isVisible()]
+        if not shown:
+            return True
+        answer = QMessageBox.question(
+            self, "YIG analysis is open",
+            "The YIG analysis window of this Viewer will close and any fit in progress stops "
+            "(its settings are saved). Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def closeEvent(self, event) -> None:
+        if not self._confirm_closing_fitting():
+            event.ignore()
+            return
+        if getattr(self, "marks_window", None) is not None and self.marks_window.isVisible():
+            prefs().setValue("viewer/marks_window_geometry",
+                                                          self.marks_window.saveGeometry())
+            self.marks_window.hide()
         if getattr(self, "_network_mirror", False) and not getattr(self, "_network_closing", False):
             # Closing a Client mirror means leaving the session. Accept the close
             # (so quitting the app is never blocked) and disconnect right after.
@@ -9193,7 +10567,7 @@ class MainWindow(QMainWindow):
         if self._three_d_window is not None:
             self._three_d_window.close()
         if getattr(self, "_three_d_process", None) is not None:
-            self._three_d_process.shutdown()
+            self._three_d_process.detach()               # analysis windows (and their fits) keep running
         for job in tuple(self._animation_jobs):
             timer = job.get("timer")
             if timer is not None:
@@ -9228,3 +10602,4 @@ class MainWindow(QMainWindow):
             from app.gui.disposal import dispose_widgets
 
             dispose_widgets(self)
+            self._disposed = True  # late signals (e.g. app-wide settings) must not redraw a torn-down plot

@@ -82,11 +82,16 @@ class PhasePanel(QWidget):
         super().__init__(parent)
         left = QWidget()
         lv = QVBoxLayout(left)
-        lv.addWidget(self._build_map_group())
-        lv.addWidget(self._build_line_group())
+        # kept as attributes so the analysis window can place each group with its own step
+        self.map_group = self._build_map_group()
+        self.line_group = self._build_line_group()
+        self.link_group = self._build_link_group()
+        self.global_group = self._build_global_group()
+        lv.addWidget(self.map_group)
+        lv.addWidget(self.line_group)
         lv.addWidget(self._build_coarse_group())
-        lv.addWidget(self._build_link_group())
-        lv.addWidget(self._build_global_group())
+        lv.addWidget(self.link_group)
+        lv.addWidget(self.global_group)
         lv.addStretch()
         self.scroll = QScrollArea()
         self.scroll.setWidget(left)
@@ -258,9 +263,9 @@ class PhasePanel(QWidget):
         layout.addWidget(QLabel("Prominence"), row, 0); layout.addWidget(self.spin_coarse_prominence, row, 1); row += 1
         layout.addWidget(self.chk_coarse_manual_threshold, row, 0); layout.addWidget(self.spin_coarse_threshold, row, 1); row += 1
         buttons = QHBoxLayout()
+        layout.addLayout(buttons, row, 0, 1, 2); row += 1  # attach first: widgets added to a loose layout are owned by it in the bindings, and moving them later crashes
         buttons.addWidget(self.btn_coarse_run)
         buttons.addWidget(self.btn_coarse_cancel)
-        layout.addLayout(buttons, row, 0, 1, 2); row += 1
         layout.addWidget(self.lbl_coarse_status, row, 0, 1, 2)
         self.coarse_controls.setVisible(False)
         outer.addWidget(self.coarse_controls)
@@ -303,9 +308,9 @@ class PhasePanel(QWidget):
         gl.addWidget(QLabel("max nfev"), r, 0); gl.addWidget(self.spin_gnfev, r, 1, 1, 2); r += 1
         gl.addWidget(self.lbl_gslices, r, 0, 1, 3); r += 1
         hb = QHBoxLayout()
+        gl.addLayout(hb, r, 0, 1, 3); r += 1  # attach first: widgets added to a loose layout are owned by it in the bindings, and moving them later crashes
         hb.addWidget(self.btn_global, 3)
         hb.addWidget(self.btn_global_cancel, 1)
-        gl.addLayout(hb, r, 0, 1, 3); r += 1
         gl.addWidget(self.lbl_gprog, r, 0, 1, 3); r += 1
         gl.addWidget(self.btn_apply_shared, r, 0, 1, 3); r += 1
         gl.addWidget(self.btn_to_batch, r, 0, 1, 3); r += 1

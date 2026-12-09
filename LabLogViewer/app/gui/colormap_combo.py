@@ -13,6 +13,8 @@ works as with a plain QComboBox; a reversed or custom name that is not in the li
 
 from __future__ import annotations
 
+from app.core.prefs import prefs
+
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
@@ -32,14 +34,14 @@ _ROLE = Qt.ItemDataRole.UserRole + 41          # "special" marker on the two act
 
 
 def saved_custom_maps() -> list[str]:
-    raw = QSettings("CCU QEL", "LabLogViewer").value(_KEY, [])
+    raw = prefs().value(_KEY, [])
     names = [raw] if isinstance(raw, str) else list(raw or [])
     return [n for n in names if custom_colors(n)][:_KEEP]
 
 
 def remember_custom_map(name: str) -> None:
     names = [name] + [n for n in saved_custom_maps() if n != name]
-    QSettings("CCU QEL", "LabLogViewer").setValue(_KEY, names[:_KEEP])
+    prefs().setValue(_KEY, names[:_KEEP])
 
 
 def ramp_colors(name: str, count: int = 3) -> list[str]:

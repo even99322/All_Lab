@@ -133,19 +133,19 @@ class ViewerShortcuts(QObject):
         self.w.toggle_channels_button.toggle()
 
     def phase_delay(self) -> None:
-        """Phase delay on / off: off keeps the value, on restores it (or fits τ the first time)."""
+        """Phase delay on / off: off removes no extra delay (the ZNA part is in the data) and keeps the
+        settings; on restores them (or turns Auto on the first time)."""
         w = self.w
         panel = w.plot_config_2d if w.mode_combo.currentIndex() == 1 else w.plot_config_1d
-        spin = panel.phase_delay_spin
-        if spin.value():
-            self._saved_delay[id(panel)] = spin.value()
-            spin.setValue(0.0)
+        if panel.has_extra_delay():
+            self._saved_delay[id(panel)] = panel.delay_state()
+            panel.set_delay_off()
             w.statusBar().showMessage("Phase delay off", 2000)
         elif self._saved_delay.get(id(panel)):
-            spin.setValue(self._saved_delay[id(panel)])
-            w.statusBar().showMessage(f"Phase delay on: {spin.value():.4g} ns", 2500)
+            panel.restore_delay_state(self._saved_delay[id(panel)])
+            w.statusBar().showMessage("Phase delay on", 2500)
         else:
-            panel.calculate_requested.emit("phase_delay")
+            panel.phase_delay_auto.setChecked(True)
 
     def traces(self) -> None:
         self.w._show_trace_manager()

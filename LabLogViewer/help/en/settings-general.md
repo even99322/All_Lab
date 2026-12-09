@@ -1,26 +1,30 @@
-# General, language and 3D settings
-> The Settings tabs: language, data folders, appearance, personal, 3D, debug and about.
+# Appearance, language and settings
+> The pages of Settings: Diagnostics & About, Appearance & Language, Files & Storage, Personalization, Keyboard Shortcuts, 3D & Plots, System performance, Desktop Pet.
 
 ## Shortest procedure
-1. **Open Settings.** Top menu **Settings** in any window (opens directly, no sub-menu). ![](settings_general.png)
-2. **General.** **Language** (English / Traditional Chinese, applied at once), **Data Folder** (see *Data folder*), **Largest data folder (Tag search)** (see *Search Tags in the largest folder*), **Auto refresh** (Off, every 1, 2 or 5 s; see *Open and browse a database*).
-3. **Appearance.** **Theme**: Light, Dark, Follow System; **Advanced**: **Scientific Plot Appearance** (white or dark plots), **Export Plot Background**, **CPU threads** (how many worker threads background work may use; default is 75 % of this computer's logical CPUs, at least 1; try a lower number if the computer must stay responsive for other programs), **Toolbar Glass** thickness and frost; **Performance Monitor...** (opens a live window, see below); **App icon**: click one of the seven icons or import your own picture, and choose the 3D window icon (also one of three or your own picture; no licence needed); on Windows also **Recreate Desktop shortcut**. ![](settings_appearance.png)
-4. **3D.** **3D Performance** (Balanced, High Quality, Resource Saving) and **3D Export Style** (Publication, Screen capture). ![](settings_3d.png)
+1. **Open Settings.** Top menu **Settings** in any window (opens directly, no sub-menu). The list on the left is grouped by situation: **About & Diagnostics** (at the top), **Workspace**, **Plots & Analysis**, **System & Advanced**, **Desktop Pet**; the search field at the top finds any setting. ![](settings_general.png)
+2. **Appearance & Language.** **Appearance style**: **Solara light** = **Moonlight (fixed)**, **Solar Cycle (follows time)**, **Daylight (fixed)**, or **Off (Liquid Glass)**. Solara adds **Light intensity**; liquid glass adds **Light or dark**, **Glass quality**, **Thickness**, **Frost** and **Background picture**. Both have **Fade scroll bars when not in use**. Below: **Plots** (**Scientific plot appearance**, **Export plot background**: follow the theme colours or always white), **Language** (English / Traditional Chinese, applied at once), **App icon** and the **Fitting & 3D window icon**. ![](settings_appearance.png)
+3. **Files & Storage.** **Data Folder** (see *Data folder*), **Largest data folder (Tag search)** (see *Search Tags in the largest folder*), **Refresh and local copies**: auto refresh (off, every 1 / 2 / 5 s) and the space used by local copies of NAS data, with **Clear** (see *Open and browse a database*).
+4. **3D & Plots.** **3D Performance** (Balanced, High Quality, Resource Saving) and **3D Export Style** (Publication, Screen capture). ![](settings_3d.png)
+5. **System performance.** **Processor**: **CPU threads** (how many worker threads background work may use; default 75 % of the logical CPUs, at least 1) with the background work budget squares, **Performance Monitor...**; **Graphics (GPU)**: how the 3D and fitting windows draw.
 
 ## What the result means
-- **Scientific Plot Appearance** changes only the plot area's colours (white suits projectors and print); **Export Plot Background** decides the background of copied and saved images and may differ from the screen.
-- **Performance Monitor...** (Advanced) shows three live curves: *UI lag* (how late the interface answers; below about 50 ms feels smooth), *CPU* (percent of one core used by LabLogViewer) and *Memory* (the program's resident memory; a steady climb while you only open and close data means something is not being released). Below them, *Where the UI thread spends its time* lists the functions the interface was busy in, and *Recent stalls* lists every freeze of 0.15 s or more with where it was stuck. **Pause** stops the curves, **Reset** clears them, **Copy Report** / **Save Report...** write a text report (saved in the data folder's `logs/`) that you can send to the developer when something feels slow. It only observes; it changes nothing.
-- On **Windows** the Desktop and Start-menu shortcuts made by the installer follow the icon you pick (Explorer may need a moment or a refresh to redraw it). A shortcut you pinned yourself keeps its own icon: press **Recreate Desktop shortcut** to get a new one with the current icon. The installer also lets you choose the icon (1-7) while installing. On macOS the Dock icon changes immediately.
-- **App icon** changes the Dock / taskbar icon and every window's icon at once (the 3D and Figure Builder windows follow). The icon of the installed program file itself is fixed when the program is packaged.
-- **CPU threads** takes effect at once and is remembered. It limits parallel background work such as 3D preparation. The main program may use this many threads; the 3D window runs as its own program and uses half of it (at least 1), so the two together do not take the whole computer; it never changes data or results. The largest value is the number of logical CPUs of this computer.
-- **3D Performance** is a vertex budget for display; data is never changed.
-- Settings live in the data folder's `state/settings.json`; the separate 3D and Figure Builder processes follow changes automatically.
+- **Solara** is LabLogViewer's own light-and-shade style and new installs start in **Solar Cycle**: one light decides how light or dark every window is and where its shadows fall, and it follows the time of day. **Liquid glass** is the other style, with refracting glass buttons and toolbars.
+- **Background picture** (liquid glass only): choose a picture or GIF, crop it to the screen's shape (with a portrait screen connected you are asked whether to crop a portrait version too), and it is shown behind the windows at low opacity (15 % recommended, 5–100 % possible, with a warning above 30 % because text and data get harder to read). The picture stays on this computer. Plots are left alone by default; with **Show the picture over plots too** it becomes the bottom layer of the plot, under curves and colour bars, and exported figures never include it.
+- **Scientific plot appearance** changes only the plot area (white suits projectors and print); **Export plot background** decides the background of copied and saved images and can differ from the screen.
+- **Performance Monitor...** shows three live curves: *UI lag* (under about 50 ms is smooth), *CPU*, *Memory*, plus where the interface spends its time and the recent stalls; **Copy report** / **Save report...** write a text report (in the data folder's `logs/`). It only observes. See *Performance monitor*.
+- **CPU threads** applies at once and is remembered; it only limits parallel background work such as 3D preparation; the 3D window is a separate program and uses half of it (at least 1).
+- **Graphics (GPU)**: a non-automatic choice is tried first and falls back by itself if no 3D surface can be drawn or the program ends abnormally.
+- **App icon** changes the Dock / taskbar and every window at once; on Windows there is also **Recreate Desktop shortcut** (see *App icon and Windows shortcuts*).
+- Every setting is stored in the data folder's `state/settings.json`; the separate 3D, fitting and figure processes follow automatically.
 
-## Other tabs
-- **Personal**: your own colours and icons; see *Personal colours* and *Custom icons*.
-- **Debug**: version, system, Python / Qt versions; **Copy Debug Information** for the developer.
-- **About**: version, **Licences...** (see *Licences*) and **What's New...**, the notes of this version; they also appear once on the first start after an update. After an update your records are kept; if a new version has to adapt them, a backup is made first in `update_backups` in the data folder.
+## Other pages
+- **Personalization**: your own colours (liquid glass) and icons, see *Personal colours* and *Custom icons*.
+- **Keyboard Shortcuts**: the Viewer's single-key shortcuts; search, restore all defaults, export and import. Taking a key another command uses asks whether to replace it or cancel.
+- **Diagnostics & About**: version; under the logo the buttons **What's New...** (this version's notes; also shown once after an update), **Check for updates**, **Licences...** (see *Licences*) and, at the bottom, **Beginner Tutorial**; third-party licences, environment information (**Copy** it for the developer), open the log folder, the settings file path, and **Reset all settings...** (backs up first). Your records are kept through updates; when a new version must change a record format it first backs it up in the data folder's `update_backups`.
+- **Desktop Pet**: see *Desktop pet*.
 
-## If it does not work
-- **Some text stays English**: channel names, parameter symbols and scientific terms (Magnitude, S21, Hz ...) are kept on purpose.
-- **A circle spreads when changing theme**: that is the animation; everything keeps working. See *Theme ripple, button spring, glass scroll bars*.
+## If it does not work, check first
+- **Some text is still English**: channel names, parameter symbols and scientific terms (e.g. Magnitude, S21, Hz) stay as they are on purpose.
+- **A setting is missing**: use the search field at the top; liquid-glass items (light or dark, thickness, background picture) are hidden while Solara is on, and Solara's light intensity is hidden with liquid glass.
+- **The look changed after an update**: Solara is now the default; on the first start you are asked whether to keep Solara or go back to your liquid glass, and you can change it any time in **Appearance & Language**.

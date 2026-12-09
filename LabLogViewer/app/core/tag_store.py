@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Iterable
 
+from app.core.auto_tag_rules import AutoTagRule, EntryText, RuleMatcher, normalize_rules
 from app.core.external_state import atomic_write_json, default_state_path
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ class TagStore:
         self._states: dict[str, dict[str, dict[str, object]]] = {}
         self._group_defaults: dict[str, dict[str, list[str]]] = {}
         self._recent_queries: list[dict[str, object]] = []
+        self._auto_rules = normalize_rules([])          # v1.0.11: automatic Tag rules
         self.migration_report = TagMigrationReport()
         self._pending_taxonomy_migration_schema: int | None = None
         if self.storage_path.exists():
@@ -209,6 +211,7 @@ class TagStore:
             self._states = {}
             self._group_defaults = {}
             self._recent_queries = []
+            self._auto_rules = normalize_rules(raw.get("auto_tag_rules") if isinstance(raw.get("auto_tag_rules"), list) else [])
             if schema >= 2:
                 self._load_states(raw.get("entry_states", {}))
                 self._load_group_defaults(raw.get("group_defaults", {}))
@@ -552,6 +555,7 @@ class TagStore:
             "assignments": self._assignments_payload(), "entry_states": self._states,
             "group_defaults": self._group_defaults,
             "recent_queries": self._recent_queries,
+            "auto_tag_rules": [rule.to_dict() for rule in self._auto_rules],
             "migration_report": asdict(self.migration_report),
         }
         atomic_write_json(self.storage_path, payload)
@@ -655,6 +659,10 @@ class TagStore:
                     groups[group_id] = [new_name if name == old_name else name for name in tags]
             for query in self._recent_queries:
                 query["tags"] = [new_name if name == old_name else name for name in query["tags"]]
+            for rule in self._auto_rules:
+                if old_name in rule.tags:
+                    rule.tags = [new_name if name == old_name else name for name in rule.tags]
+                    rule.edited = rule.edited or bool(rule.builtin)
             self._recent_queries = self._normalize_recent_queries(self._recent_queries, time.time())
             self._save()
             return True
@@ -684,6 +692,10 @@ class TagStore:
             self._recent_queries = [
                 query for query in self._recent_queries if name not in query["tags"]
             ]
+            for rule in self._auto_rules:
+                if name in rule.tags:
+                    rule.tags = [tag for tag in rule.tags if tag != name]
+                    rule.edited = rule.edited or bool(rule.builtin)
             self._save()
             return True
 
@@ -823,6 +835,7 @@ class TagStore:
             for path, group_id in group_of.items():
                 members.setdefault(group_id, []).append(path)
             known_states = self._states.get(database_id, {})
+            matcher = RuleMatcher(self._auto_rules)
             for group_id, paths_in_group in members.items():
                 if group_id in groups:
                     continue
@@ -836,21 +849,35 @@ class TagStore:
                     changed = True
             for relative_path, log_name, entry in records:
                 group_id = group_of[relative_path]
-                names = (relative_path, log_name or "", getattr(entry, "file_name", ""),
-                         getattr(entry, "sweep_dimension", ""))
                 metadata = getattr(entry, "metadata", None)
                 metadata_text = " ".join(str(value) for value in metadata.values()) if isinstance(metadata, dict) else ""
-                flux_default = (any(is_flux_named(name) for name in names if name)
-                                or "flux" in metadata_text.casefold())
+                text = EntryText(relative_path=relative_path, log_name=log_name or "",
+                                 file_name=str(getattr(entry, "file_name", "") or ""),
+                                 comment=str(getattr(entry, "comment", "") or ""),
+                                 sweep_dimension=str(getattr(entry, "sweep_dimension", "") or ""),
+                                 metadata_text=metadata_text)
+                rule_tags: list[str] = []
+                for _rule, tags in matcher.tags_for(text):
+                    rule_tags.extend(tag for tag in tags if tag not in rule_tags)
+                flux_default = "Flux" in rule_tags
                 candidates = set(groups.get(group_id, []))
+                # the built-in Tags as always: Flux and BG exclude each other, only while in Data Analysis
                 if flux_default and self._categories.get("Flux") == "Data Analysis":
                     candidates.discard("BG")
                     candidates.add("Flux")
-                elif any(_BG_RE.search(name) for name in names if name) and self._categories.get("BG") == "Data Analysis":
+                elif "BG" in rule_tags and self._categories.get("BG") == "Data Analysis":
                     candidates.discard("Flux")
                     candidates.add("BG")
-                if any(_DEBG_RE.search(name) for name in names if name) and self._categories.get("De-background") == "Data Analysis":
+                if "De-background" in rule_tags and self._categories.get("De-background") == "Data Analysis":
                     candidates.add("De-background")
+                for tag in rule_tags:                    # the user's rules: any existing Tag
+                    if tag in ("Flux", "BG", "De-background") or tag not in self._categories:
+                        continue
+                    category = self._categories[tag]
+                    if category in SINGLE_SELECT_CATEGORIES:       # a rule's Project / Level replaces the folder's
+                        candidates -= {other for other in candidates
+                                       if other != tag and self._categories.get(other) == category}
+                    candidates.add(tag)
                 paths = self._states.setdefault(database_id, {})
                 state = paths.get(relative_path)
                 explicit = set(state["explicit_tags"]) if state else set()
@@ -888,6 +915,18 @@ class TagStore:
                     changed = True
             if changed:
                 self._save()
+
+    # ---- automatic Tag rules (v1.0.11) ----------------------------------------------------------------
+    def auto_rules(self) -> list[AutoTagRule]:
+        with self._lock:
+            return [AutoTagRule.from_dict(rule.to_dict()) for rule in self._auto_rules]
+
+    def set_auto_rules(self, rules: Iterable[AutoTagRule]) -> None:
+        """Replace the rules (the built-in ones are kept: missing ones come back as shipped).
+        Re-apply them with initialize_entries for the open database."""
+        with self._lock:
+            self._auto_rules = normalize_rules([rule.to_dict() for rule in rules])
+            self._save()
 
     def set_tags(self, database_id: str, relative_path: str,
                  tags: set[str] | list[str] | tuple[str, ...], *,

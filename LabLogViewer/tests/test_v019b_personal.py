@@ -128,3 +128,57 @@ def test_personal_page_in_settings(home, tmp_path):
         assert page.replace_icon_from("reload", str(tmp_path / "missing.svg")) is not None
     finally:
         dialog.close()
+
+
+# -- v1.1.0: liquid-glass colour themes ---------------------------------------------------------
+def test_glass_colour_themes_default_switch_and_layer_user_colours(monkeypatch):
+    from app import palette
+    from app.core import personal
+
+    assert personal.preset("dark") == "blue_black" and personal.preset("light") == "classic"
+    assert personal.effective("app_dark", palette.APP_DARK) == palette.APP_DARK
+    personal.set_preset("dark", "black_orange")                     # free: no unlock needed
+    personal.reset_cache()
+    assert personal.preset("dark") == "black_orange"                # saved
+    assert personal.effective("app_dark", palette.APP_DARK).accent == palette.APP_DARK_ORANGE.accent
+    assert personal.effective("plot_dark", palette.PLOT_DARK) == palette.PLOT_DARK_ORANGE
+    assert personal.defaults("app_dark")["window"] == palette.APP_DARK_ORANGE.window
+    monkeypatch.setattr(personal, "colors_unlocked", lambda: True)
+    personal.set_color("app_dark", "accent", "#123456")             # own colours sit on top of the theme
+    merged = personal.effective("app_dark", palette.APP_DARK)
+    assert merged.accent == "#123456" and merged.window == palette.APP_DARK_ORANGE.window
+    with pytest.raises(KeyError):
+        personal.set_preset("dark", "no_such_theme")
+
+
+def test_glass_colour_themes_are_readable():
+    from app.core import personal
+    from app.palette import GLASS_PRESETS
+
+    for shade, themes in GLASS_PRESETS.items():
+        for key, (colors, _plot) in themes.items():
+            for fg, bg in (("text", "window"), ("text", "panel"), ("text", "input"), ("text", "selected")):
+                assert personal.contrast_ratio(getattr(colors, fg), getattr(colors, bg)) >= 4.5, (key, fg, bg)
+            assert personal.contrast_ratio(colors.accent, colors.window) >= 3.0, key
+
+
+def test_glass_follows_the_colour_theme():
+    from app import palette
+
+    assert palette.glass_material_for(palette.APP_LIGHT) is palette.GLASS_MATERIAL["light"]    # shipped look kept
+    assert palette.button_glass_for(palette.APP_DARK) is palette.BUTTON_GLASS["dark"]
+    peach = palette.glass_material_for(palette.APP_LIGHT_PEACH)
+    assert peach["tint_bottom"][0] > peach["tint_bottom"][2]          # warm theme: warm glass, not the fixed blue
+    mint = palette.button_glass_for(palette.APP_LIGHT_MINT)["body"][2][0]
+    assert mint != palette.BUTTON_GLASS["light"]["body"][2][0]
+    forest = palette.glass_material_for(palette.APP_DARK_FOREST)
+    assert forest["fallback"][:3] == (0x1C, 0x27, 0x22)               # dark: quality-off fill = the theme's control
+    assert len(palette.GLASS_PRESETS["dark"]) == 6 and len(palette.GLASS_PRESETS["light"]) == 6
+
+
+def test_light_themes_tint_plots_that_follow_the_theme():
+    from app import palette
+
+    for key, (colors, _plot) in palette.GLASS_PRESETS["light"].items():
+        tint = palette._tint_plot(colors.window)
+        assert tint != "#FFFFFF" and tint > colors.window, key            # tinted, a little lighter than the window

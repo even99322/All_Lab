@@ -15,7 +15,7 @@ from time import perf_counter
 from PySide6.QtCore import QObject, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QInputDialog, QMainWindow, QMenu,
+    QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QGroupBox, QSizePolicy, QHBoxLayout, QLabel, QInputDialog, QMainWindow, QMenu,
     QMessageBox, QProgressDialog, QPushButton, QSplitter, QStackedWidget,
     QLineEdit, QProgressBar, QSpinBox, QStatusBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
     QPlainTextEdit, QTextBrowser, QWidget,
@@ -38,6 +38,7 @@ from app.core.database_index_store import DatabaseIndexStore
 from app.core.database_scanner import DatabaseScanResult, DatabaseScanner, LogEntry
 from app.core.data_identity import stable_data_identity
 from app.core.external_state import default_state_path
+from app.core.prefs import prefs
 from app.core.measurement_transport import MeasurementReceiver
 from app.core.star_store import StarStore
 from app.core.tag_store import TagStore, is_flux_named, session_group_id
@@ -57,9 +58,10 @@ from app.icons import icon, make_icon_only
 from app.interfaces import BaseInterface, InterfaceContext, InterfaceStatus
 from app.interfaces.measurement.interface import MeasurementInterface
 from app.interfaces.lab_latex.interface import LabLatexInterface
-from app.interfaces.online_paper_library import open_online_paper_library
+from app.interfaces import online_paper_library
 from app.interfaces.time_domain.interface import TimeDomainInterface
 from app.localization import get_localization_manager
+from app.localization.manager import translate_for_display
 from app.settings.dialog import show_settings
 from app.theme import APPEARANCE_BUTTON_SIZE, TOOLBAR_ICON_SIZE, ThemeManager, get_theme_manager
 
@@ -74,10 +76,82 @@ PREVIEW_CACHE_SIZE = 6
 _UPDATE_FETCHES: set = set()
 
 
+
+class RoundedPanel(QFrame):
+    """A floating panel with rounded corners: a Solara raised surface, or a rounded card in the other styles."""
+
+    RADIUS = 12.0
+
+    def paintEvent(self, event):  # noqa: N802 - Qt API
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        card = QRectF(self.rect()).adjusted(3, 2, -3, -5)          # room for the short shadow
+        try:
+            from app.solara.engine import engine
+
+            light = engine()
+            solara = bool(light.active)
+        except Exception:  # noqa: BLE001
+            solara = False
+        if solara:
+            from app.solara.paint import L1, paint_raised
+
+            paint_raised(painter, card, self.RADIUS, L1, light.state, light.palette, light.palette.surface,
+                         density=light.density)
+        else:
+            path = QPainterPath()
+            path.addRoundedRect(card, self.RADIUS, self.RADIUS)
+            shadow = QPainterPath()
+            shadow.addRoundedRect(card.translated(0, 2), self.RADIUS, self.RADIUS)
+            painter.fillPath(shadow, QColor(0, 0, 0, 40))
+            painter.fillPath(path, self.palette().window().color().lighter(104))
+            painter.setPen(QPen(self.palette().mid().color(), 1))
+            painter.drawPath(path)
+        painter.end()
+
+
+class ScanProgressDialog(QProgressDialog):
+    """The scan's progress window: the bar in the middle, the text above it and Cancel well below it.
+
+    QProgressDialog packs the bar right on top of the button; it is moved after Qt has laid it out (2026-12-05).
+    """
+
+    MARGIN = 18
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._place()
+
+    def showEvent(self, event):  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._place()
+
+    def _place(self) -> None:
+        bar = self.findChild(QProgressBar)
+        label = self.findChild(QLabel)
+        button = self.findChild(QPushButton)
+        if bar is None or button is None:
+            return
+        width, height, m = self.width(), self.height(), self.MARGIN
+        button.adjustSize()
+        button.move(width - m - button.width(), height - m - button.height())
+        bar_height = bar.sizeHint().height()
+        bar.setGeometry(m, (height - bar_height) // 2, width - 2 * m, bar_height)
+        if label is not None:
+            label.setGeometry(m, m, width - 2 * m, max(bar.y() - 2 * m, label.sizeHint().height()))
+
 class _CommentRelay(QObject):
     """Carries a Comment read in the background (network drive) back to the window's thread."""
     done = Signal(object)
 
+
+
+class _PaperLibraryRelay(QObject):
+    """Carries the probe result from the worker thread back to the GUI thread."""
+    found = Signal(object)
 
 class BrowserWindow(QMainWindow):
     def __init__(self, star_store: StarStore | None = None,
@@ -159,6 +233,7 @@ class BrowserWindow(QMainWindow):
         self._pending_generated_open: str | None = None
         self._pending_selection_relative_path: str | None = None
         self._debackground_refresh_pending = False
+        self._pending_reveal: str | None = None
         self.last_viewer_open_timing: dict[str, float] | None = None
         self._scan_worker: DatabaseScanWorker | None = None
         self._enrichment_worker: DatabaseScanWorker | None = None
@@ -397,11 +472,32 @@ class BrowserWindow(QMainWindow):
         self._launch_interface(self.lab_latex_interface, "interfaces.lab_latex_unconfigured")
 
     def _launch_online_paper_library(self, _checked: bool = False) -> None:
-        if not open_online_paper_library():
-            QMessageBox.warning(
-                self, self.localizer.text("menu.interfaces"),
-                self.localizer.text("interfaces.paper_library_failed"),
-            )
+        """v1.1.0: try the lab-network and VPN addresses in the background, open whichever answers."""
+        if getattr(self, "_paper_probe_busy", False):
+            return
+        self._paper_probe_busy = True
+        self.statusBar().showMessage(self.localizer.text("interfaces.paper_library_finding"))
+        relay = _PaperLibraryRelay(self)
+        relay.found.connect(self._paper_library_found)
+        self._paper_relay = relay
+
+        def work() -> None:
+            relay.found.emit(online_paper_library.find_url())
+        threading.Thread(target=work, name="paper-library-probe", daemon=True).start()
+
+    def _paper_library_found(self, url) -> None:
+        self._paper_probe_busy = False
+        self.statusBar().clearMessage()
+        text = self.localizer.text
+        if not url:
+            QMessageBox.warning(self, text("menu.interfaces"), text("interfaces.paper_library_unreachable"))
+            return
+        if not online_paper_library.open_url(url):
+            QMessageBox.warning(self, text("menu.interfaces"), text("interfaces.paper_library_failed"))
+            return
+        key = ("interfaces.paper_library_internal" if url == online_paper_library.INTERNAL_URL
+               else "interfaces.paper_library_external")
+        self.statusBar().showMessage(text(key), 5000)
 
     def _check_for_update(self) -> None:
         from app.core.update_feed import feed_source, is_feed_url, check_configured
@@ -508,6 +604,15 @@ class BrowserWindow(QMainWindow):
         self._set_appearance(next_mode)
         self._update_appearance_button()
 
+    def _sync_style_controls(self) -> None:
+        solara = self.theme_manager is not None and getattr(self.theme_manager, "solara_on", False)
+        for widget in (getattr(self, "glass_controls", None), getattr(self, "appearance_toggle_button", None)):
+            if widget is not None:
+                widget.setVisible(not solara)
+        panel = getattr(self, "light_panel", None)
+        if panel is not None:
+            panel.setVisible(solara)
+
     def _update_appearance_button(self) -> None:
         button = self.appearance_toggle_button
         mode = self.theme_manager.mode if self.theme_manager is not None else "system"
@@ -610,6 +715,17 @@ class BrowserWindow(QMainWindow):
         self.appearance_toggle_button.clicked.connect(self._cycle_appearance)
         self.localizer.language_changed.connect(self._update_appearance_button)
         view_row.addWidget(self.appearance_toggle_button)
+        # Solara: the particle light switch takes the place of the glass dials and the shade button;
+        # with Solara off (a glass shade) the released controls come back.
+        from app.solara.particle_switch import LightSwitchPanel
+
+        self.light_panel = LightSwitchPanel(mode=self.theme_manager.mode if self.theme_manager else None,
+                                            compact=True)       # as tall as the button groups beside it
+        self.light_switch = self.light_panel.switch
+        view_row.addWidget(self.light_panel)
+        self._sync_style_controls()
+        if self.theme_manager is not None:
+            self.theme_manager.mode_changed.connect(lambda _mode: self._sync_style_controls())
         self.debackground_action.setIcon(icon("debackground"))
         self.debackground_button = QToolButton()
         self.debackground_button.setDefaultAction(self.debackground_action)
@@ -650,7 +766,35 @@ class BrowserWindow(QMainWindow):
         self.project_flow = FlowLayout(self.project_box, spacing=4)
         self.project_flow.addWidget(self.project_combo)
         self.sub_project_combos: list = []
-        folder_layout.addWidget(self.project_box)
+        # 2026-12-05: the project choice is not needed often — it lives in a panel that rises from a button at the
+        # bottom of Folders (over the tree, no separate window, no pin) and stays until the button is pressed again
+        self.project_panel = RoundedPanel(folder_group)
+        self.project_panel.setObjectName("browserProjectPanel")
+        project_panel_layout = QVBoxLayout(self.project_panel)
+        project_panel_layout.setContentsMargins(12, 10, 12, 14)
+        project_panel_layout.addWidget(self.project_box)
+        # 2026-12-05: recently opened parent folders (databases), not the one open — one click switches to it
+        self.recent_folders_label = QLabel("Recent Parent Folders")
+        self.recent_folders_label.setObjectName("browserRecentLabel")
+        project_panel_layout.addWidget(self.recent_folders_label)
+        self.recent_folders_box = QWidget()
+        self.recent_folders_layout = QVBoxLayout(self.recent_folders_box)
+        self.recent_folders_layout.setContentsMargins(0, 0, 0, 0)
+        self.recent_folders_layout.setSpacing(2)
+        project_panel_layout.addWidget(self.recent_folders_box)
+        self._refresh_recent_folders()
+        self.project_panel.hide()
+        self.project_button = QToolButton()
+        self.project_button.setObjectName("browserProjectButton")
+        self.project_button.setText("Project Folders")
+        self.project_button.setCheckable(True)
+        self.project_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.project_button.setArrowType(Qt.ArrowType.UpArrow)
+        self.project_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.project_button.toggled.connect(self._toggle_project_panel)
+        self._project_animation = None
+        folder_group.installEventFilter(self)
+        self._folder_group = folder_group
         QTimer.singleShot(0, self._refresh_project_combo)
         self.folder_tree = QTreeWidget()
         self.folder_tree.setHeaderHidden(True)
@@ -660,7 +804,8 @@ class BrowserWindow(QMainWindow):
         self.folder_tree.customContextMenuRequested.connect(self._on_folder_context_menu)
         self.folder_tree.itemExpanded.connect(self._update_folder_icon)
         self.folder_tree.itemCollapsed.connect(self._update_folder_icon)
-        folder_layout.addWidget(self.folder_tree)
+        folder_layout.addWidget(self.folder_tree, 1)
+        folder_layout.addWidget(self.project_button)
         left.addWidget(folder_group)
         tags_group = QGroupBox("Tags of Selected Data")
         tags_layout = QVBoxLayout(tags_group)
@@ -690,6 +835,9 @@ class BrowserWindow(QMainWindow):
         self.data_list = MeasurementList()
         self.data_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)   # v1.0.7: convert several
         self.data_list.verticalScrollBar().valueChanged.connect(self._on_list_scrolled)   # v2.1.6: more rows
+        # v2.2.x: dragging a row to Lab Control also carries its tags; a missing file is reported
+        self.data_list.tags_for_entry = self._drag_tags
+        self.data_list.drag_file_missing.connect(self._on_drag_file_missing)
         self.data_list.setColumnCount(5)
         self.data_list.setHeaderLabels(["Star", "Log name", "Date created", "Sweep dimension", "Tags"])
         self.data_list.setRootIsDecorated(False)
@@ -699,6 +847,12 @@ class BrowserWindow(QMainWindow):
         self.data_list.itemClicked.connect(self._on_data_item_clicked)
         self.data_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.data_list.customContextMenuRequested.connect(self._on_context_menu)
+        # v1.0.11: a folder's list is sorted by time (newest first) or by name; clicking the Log name /
+        # Date created header switches or reverses the order, remembered for next time
+        self._list_sort = self._load_list_sort()
+        list_header = self.data_list.header()
+        list_header.setSectionsClickable(True)
+        list_header.sectionClicked.connect(self._on_list_header_clicked)
         data_layout.addWidget(self.data_list)
         self.no_results_label = QLabel("No matching data.")
         self.no_results_label.setAlignment(Qt.AlignCenter)
@@ -811,6 +965,13 @@ class BrowserWindow(QMainWindow):
         workspace.splitterMoved.connect(lambda *_args: self._align_toolbar_segments())
         outer.addWidget(workspace, 1)
         self.browser_splitter = workspace
+        self._browser_outer = outer
+        self._browser_left = left
+        self._folder_group, self._tags_group, self._preview_group = folder_group, tags_group, preview_group
+        self._portrait = False
+        self._portrait_override: bool | None = None
+        self._portrait_split = None
+        self._landscape_browser_sizes = None
         self.setCentralWidget(central)
         self._apply_comment_panel_size(default=True)
         self._sync_selected_tags()
@@ -828,6 +989,10 @@ class BrowserWindow(QMainWindow):
     def _apply_comment_panel_size(self, *, default: bool = False) -> None:
         """Comment | Metadata below the Quick Preview: 26% by default, 5–45%."""
         if not hasattr(self, "preview_comment_splitter"):
+            return
+        if getattr(self, "_portrait", False):           # portrait: its own cell in the bottom row
+            self.comment_metadata_splitter.setVisible(self._comment_expanded)
+            self.comment_toggle_button.setArrowType(Qt.DownArrow if self._comment_expanded else Qt.RightArrow)
             return
         total = self._comment_total_height()
         header = self._comment_header_height()
@@ -865,14 +1030,110 @@ class BrowserWindow(QMainWindow):
         self._apply_comment_panel_size()
         self._schedule_session_save()
 
+    # ---- portrait screens (v1.0.11): Quick Preview on top, like the plot in every window ----------
+    PORTRAIT_PLOT_ASPECT = 1.25          # same plot size as the Viewer / 3D on portrait screens
+
+    def _screen_is_portrait(self) -> bool:
+        if self._portrait_override is not None:
+            return self._portrait_override
+        screen = self.screen()
+        if screen is None:
+            return False
+        geometry = screen.geometry()
+        return geometry.height() > geometry.width()
+
+    def _update_orientation(self) -> None:
+        if not hasattr(self, "_portrait"):
+            return
+        portrait = self._screen_is_portrait()
+        if portrait == self._portrait:
+            return
+        self._portrait = portrait
+        from app.gui.portrait import apply_portrait_margin
+
+        apply_portrait_margin(self, portrait)       # the bottom of a portrait monitor is hard to see
+        if portrait:
+            self._landscape_browser_sizes = self.browser_splitter.sizes()
+            self._landscape_left_sizes = self._browser_left.sizes()
+            self._landscape_comment_sizes = self.comment_metadata_splitter.sizes()
+            if self._portrait_split is None:
+                self._portrait_split = QSplitter(Qt.Vertical)
+                self._portrait_split.setObjectName("browserPortraitSplitter")
+                self._portrait_middle = QSplitter(Qt.Horizontal)
+                self._portrait_bottom = QSplitter(Qt.Horizontal)
+                self._portrait_split.addWidget(self._portrait_middle)
+                self._portrait_split.addWidget(self._portrait_bottom)
+                self._portrait_split.setChildrenCollapsible(False)
+                self._browser_outer.addWidget(self._portrait_split, 1)
+            # top: Quick Preview | middle: Folders, Data in Folder | bottom: Tags, Comment + Metadata
+            self._portrait_split.insertWidget(0, self._preview_group)
+            self._portrait_middle.addWidget(self._folder_group)
+            self._portrait_middle.addWidget(self.data_group)
+            self._portrait_bottom.addWidget(self._tags_group)
+            self._portrait_bottom.addWidget(self.comment_panel)
+            self.comment_panel.setMaximumHeight(16777215)
+            self.comment_metadata_splitter.show()
+            self.browser_splitter.hide()
+            self._portrait_split.show()
+            self._fit_portrait_sizes()
+            QTimer.singleShot(0, self._fit_portrait_sizes)
+        else:
+            self._browser_left.insertWidget(0, self._folder_group)
+            self._browser_left.insertWidget(1, self._tags_group)
+            self.browser_splitter.insertWidget(1, self.data_group)
+            self.preview_comment_splitter.insertWidget(0, self._preview_group)
+            self.preview_comment_splitter.insertWidget(1, self.comment_panel)
+            if self._portrait_split is not None:
+                self._portrait_split.hide()
+            self.browser_splitter.show()
+            for splitter, sizes in ((self.browser_splitter, self._landscape_browser_sizes),
+                                    (self._browser_left, getattr(self, "_landscape_left_sizes", None)),
+                                    (self.comment_metadata_splitter, getattr(self, "_landscape_comment_sizes", None))):
+                if sizes and len(sizes) == splitter.count() and sum(sizes) > 0:
+                    splitter.setSizes(sizes)
+            QTimer.singleShot(0, self._apply_comment_panel_size)
+        QTimer.singleShot(0, self._align_toolbar_segments)
+
+    def _fit_portrait_sizes(self) -> None:
+        """The preview plot as wide as the window and PORTRAIT_PLOT_ASPECT wider than tall; the Data list
+        gets the middle, Tags / Comment / Metadata a row at the bottom."""
+        if not self._portrait or self._portrait_split is None:
+            return
+        total = sum(self._portrait_split.sizes()) or self._portrait_split.height()
+        if total < 500:
+            return
+        width = max(300, self._portrait_split.width())
+        labels = self.preview_status.sizeHint().height() + self.selected_tags_label.sizeHint().height() + 34
+        preview = int(width / self.PORTRAIT_PLOT_ASPECT) + labels
+        bottom = max(220, int(total * 0.17))
+        middle = max(240, total - preview - bottom)
+        preview = total - middle - bottom
+        self._portrait_split.setSizes([preview, middle, bottom])
+        self._portrait_middle.setSizes([int(width * 0.24), width - int(width * 0.24)])
+        self._portrait_bottom.setSizes([int(width * 0.26), width - int(width * 0.26)])
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API spelling
+        super().showEvent(event)
+        self._update_orientation()
+
+    def moveEvent(self, event) -> None:  # noqa: N802 - Qt API spelling
+        super().moveEvent(event)
+        self._update_orientation()
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        if getattr(self, "_portrait", False):
+            QTimer.singleShot(0, self._fit_portrait_sizes)
         if hasattr(self, "preview_comment_splitter"):
             QTimer.singleShot(0, self._apply_comment_panel_size)
         if hasattr(self, "browser_splitter"):
             QTimer.singleShot(0, self._align_toolbar_segments)
 
     def _align_toolbar_segments(self) -> None:
+        if getattr(self, "_portrait", False):            # no columns under the toolbar: natural widths
+            for index in range(len(self._toolbar_segments)):
+                self._browser_toolbar.setStretch(index, 0)
+            return
         sizes = self.browser_splitter.sizes()
         handle = self.browser_splitter.handleWidth()
         for index, size in enumerate(sizes[:len(self._toolbar_segments)]):
@@ -1182,11 +1443,17 @@ class BrowserWindow(QMainWindow):
             worker.join(0.05)
         return result.get("place")
 
-    def open_database(self, root_path: str) -> None:
+    def open_database(self, root_path: str, *, remember: bool = True) -> None:
         self.scanner_root = str(Path(root_path).expanduser().resolve())
-        from app.core.data_identity import remember_network_root
+        if remember:                                     # the tutorial's teaching folder is not remembered
+            from app.core import recent_folders
 
-        remember_network_root(self.scanner_root, self.scanner_root)   # v1.0.4: no per-folder server call
+            recent_folders.record(self.scanner_root)      # 2026-12-05: quick switching between parent folders
+            if hasattr(self, "recent_folders_layout"):
+                QTimer.singleShot(0, self._refresh_recent_folders)   # never delete the button being clicked
+            from app.core.data_identity import remember_network_root
+
+            remember_network_root(self.scanner_root, self.scanner_root)   # v1.0.4: no per-folder server call
         self._refresh_project_combo()
         self._record_operation("Database opening started")
         self._start_scan(self.scanner_root)
@@ -1211,6 +1478,13 @@ class BrowserWindow(QMainWindow):
     def _start_scan(self, root_path: str, *, quiet: bool = False) -> None:
         self._close_progress_dialog()
         self._reconcile_quiet = quiet
+        if not quiet:
+            # 2026-12-05: opening another database while one is still being read (fast clicks on Recent Parent
+            # Folders) crashed: the old scan is stopped and everything it still reports is ignored
+            self._scan_epoch += 1
+            old = getattr(self, "_scan_worker", None)
+            if old is not None and old.isRunning():
+                old.cancel()
         self._scan_worker = DatabaseScanWorker(
             root_path, self.database_index_store, fast_listing=True, parent=self,
         )
@@ -1218,19 +1492,26 @@ class BrowserWindow(QMainWindow):
             self.open_button.setEnabled(False)
             self.reload_button.setEnabled(False)
             self.reload_action.setEnabled(False)
-            self._progress_dialog = QProgressDialog(
-                "Scanning HDF5 files...", self.localizer.text("browser.scan_cancel"), 0, 0, self)
+            self._progress_dialog = ScanProgressDialog(
+                "Scanning database...", self.localizer.text("browser.scan_cancel"), 0, 0, self)
             self._progress_dialog.setWindowModality(Qt.WindowModal)
+            self._progress_dialog.setMinimumSize(400, 160)       # 2026-12-05: bar centred, Cancel below it
             self._progress_dialog.setMinimumDuration(300)
+            self._progress_started = time.monotonic()
             self._progress_dialog.setWindowTitle("Opening Database")
             self._progress_dialog.canceled.connect(self._scan_worker.cancel)
-        self._scan_worker.progress.connect(self._on_scan_progress)
         epoch = self._scan_epoch
+        self._scan_worker.progress.connect(
+            lambda done, total, e=epoch: self._on_scan_progress(done, total) if e == self._scan_epoch else None)
         self._adopt_since = self.star_store.clock()
         self._scan_worker.finished_scan.connect(
             lambda result, e=epoch: self._on_scan_finished(result) if e == self._scan_epoch else None)
-        self._scan_worker.failed.connect(self._on_scan_failed if not quiet else (lambda _m: None))
-        self._scan_worker.cancelled.connect(self._on_scan_cancelled if not quiet else (lambda: None))
+        self._scan_worker.failed.connect(
+            (lambda m, e=epoch: self._on_scan_failed(m) if e == self._scan_epoch else None) if not quiet
+            else (lambda _m: None))
+        self._scan_worker.cancelled.connect(
+            (lambda e=epoch: self._on_scan_cancelled() if e == self._scan_epoch else None) if not quiet
+            else (lambda: None))
         self._scan_worker.start()
 
     def _reconcile_scan(self) -> None:
@@ -1433,6 +1714,7 @@ class BrowserWindow(QMainWindow):
             self._apply_metadata_batch(result.entries)
             old.entries[:] = [self._entry_by_path.get(e.relative_path, e) for e in result.entries]
             self.tag_store.initialize_entries(old.database_id, old.entries)
+            self._resort_if_needed()
             self.statusBar().showMessage(f"Database metadata ready — {result.n_ok} logs")
             return
         self.scan_result = result
@@ -1447,14 +1729,112 @@ class BrowserWindow(QMainWindow):
                 self.data_list.setCurrentItem(item)
         self.statusBar().showMessage(f"Database metadata ready — {result.n_ok} logs")
 
+    # -- project folders panel (2026-12-05) --------------------------------------------------------------------------
+    def _project_panel_geometry(self, height: int | None = None):
+        from PySide6.QtCore import QRect
+
+        group, button = self._folder_group, self.project_button
+        full = self.project_panel.sizeHint().height() if height is None else height
+        bottom = button.geometry().top() - 4
+        width = button.geometry().width()
+        return QRect(button.geometry().left(), bottom - full, width, full)
+
+    def _toggle_project_panel(self, opened: bool) -> None:
+        """Rise from the button / sink back into it. Only the button opens and closes it."""
+        from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect
+
+        self.project_button.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.UpArrow)
+        self.project_panel.setFixedWidth(self.project_button.width())
+        full = self._project_panel_geometry()
+        closed = QRect(full.left(), full.bottom(), full.width(), 0)
+        if self._project_animation is not None:
+            self._project_animation.stop()
+        animation = QPropertyAnimation(self.project_panel, b"geometry", self)
+        animation.setDuration(220)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic if opened else QEasingCurve.Type.InCubic)
+        animation.setStartValue(self.project_panel.geometry() if self.project_panel.isVisible() else closed)
+        animation.setEndValue(full if opened else closed)
+        if opened:
+            self.project_panel.setGeometry(animation.startValue())
+            self.project_panel.show()
+            self.project_panel.raise_()
+        else:
+            animation.finished.connect(lambda: None if self.project_button.isChecked() else self.project_panel.hide())
+        animation.start()
+        self._project_animation = animation
+
+    # -- recently opened folders (2026-12-05) ------------------------------------------------------------------------
+    def _refresh_recent_folders(self) -> None:
+        from app.core import recent_folders
+
+        layout = self.recent_folders_layout
+        while layout.count():
+            widget = layout.takeAt(0).widget()
+            if widget is not None:
+                widget.setParent(None)                       # gone from the panel at once
+                widget.deleteLater()
+        kept = recent_folders.entries(outside=self.scanner_root)     # only folders not in the tree on screen
+        for entry in kept:
+            button = QPushButton(icon("folder"), recent_folders.label(entry))
+            button.setObjectName("browserRecentFolder")
+            button.setToolTip(recent_folders.where(entry))
+            button.setStyleSheet("text-align: left; padding-left: 6px;")
+            button.clicked.connect(lambda _checked=False, e=entry: QTimer.singleShot(0, lambda: self.open_recent_folder(e)))
+            layout.addWidget(button)
+        if not kept:
+            empty = QLabel("Other parent folders you open appear here.")
+            empty.setObjectName("browserRecentEmpty")
+            empty.setWordWrap(True)
+            empty.setEnabled(False)
+            layout.addWidget(empty)
+        self.project_panel.adjustSize()
+        if self.project_panel.isVisible():
+            QTimer.singleShot(0, self._place_project_panel)
+
+    def open_recent_folder(self, entry: dict) -> None:
+        """Switch to a recently opened parent folder (opens it as the database). Clicks while one is still being
+        opened are ignored (2026-12-05: fast clicks crashed)."""
+        worker = getattr(self, "_scan_worker", None)
+        if worker is not None and worker.isRunning() and not self._reconcile_quiet:
+            self.statusBar().showMessage("Still opening the previous folder...", 3000)
+            return
+        root = str(Path(entry["root"]).expanduser())
+        if not Path(root).is_dir():
+            self.statusBar().showMessage(f"The folder is not reachable: {root}", 8000)
+            return
+        self.open_database(root)
+
+    def eventFilter(self, watched, event):  # noqa: N802 - Qt API
+        from PySide6.QtCore import QEvent
+
+        if watched is getattr(self, "_folder_group", None) and event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            QTimer.singleShot(0, self._place_project_panel)        # the open panel follows the button
+        return super().eventFilter(watched, event)
+
+    def _place_project_panel(self) -> None:
+        if self.project_panel.isVisible() and (self._project_animation is None
+                                               or self._project_animation.state() != self._project_animation.State.Running):
+            self.project_panel.setFixedWidth(self.project_button.width())
+            self.project_panel.setGeometry(self._project_panel_geometry())
+            self.project_panel.raise_()
+
     def _on_scan_progress(self, done: int, total: int) -> None:
+        from shiboken6 import isValid
+
         dialog = self._progress_dialog
-        if dialog is not None:
+        if dialog is not None and isValid(dialog):
             try:
                 if total > 0:
-                    dialog.setRange(0, total)
-                    dialog.setValue(done)
-                dialog.setLabelText(f"Scanning HDF5 files...\n{done} / {total}")
+                    # 2026-12-05: the bar itself, not QProgressDialog.setValue — on a modal dialog that runs the
+                    # event loop, so a click arriving then could close and delete the dialog under its own call
+                    bar = dialog.findChild(QProgressBar)
+                    if bar is not None:
+                        bar.setRange(0, total)
+                        bar.setValue(done)
+                    if (not dialog.isVisible() and done < total
+                            and time.monotonic() - getattr(self, "_progress_started", 0.0) > 0.3):
+                        dialog.show()                                # what setValue did after 300 ms
+                dialog.setLabelText(f"Scanning database...\n{done} / {total}")
             except RuntimeError:
                 # Closing the Browser may delete the modal dialog while a
                 # queued worker progress signal is still in flight.
@@ -1473,6 +1853,7 @@ class BrowserWindow(QMainWindow):
             self.disk_folders = folders_on_disk(result.root_path)
         self.scan_result = result
         self._populate_folder_tree(result)
+        self._refresh_recent_folders()                    # another database: other folders are "elsewhere" now
         if self._pending_selection_relative_path is not None:
             self._select_relative_path(self._pending_selection_relative_path)
             self._pending_selection_relative_path = None
@@ -1507,6 +1888,7 @@ class BrowserWindow(QMainWindow):
             QTimer.singleShot(0, self.reload_database)
         else:
             self._open_pending_generated_if_ready(result)
+            self._reveal_pending(result)
         self._schedule_session_save()
 
     def _on_scan_failed(self, message: str) -> None:
@@ -1566,8 +1948,81 @@ class BrowserWindow(QMainWindow):
             self._display_entries([], query_mode=False)
             return
         entries = [entry for entry in self.scan_result.entries if entry.folder_parts == folder_parts]
-        entries.sort(key=lambda value: value.log_name.lower())
-        self._display_entries(entries, query_mode=False)
+        self._display_entries(self._sorted_folder_entries(entries), query_mode=False)
+
+    LIST_SORT_KEY = "browser/data_list_sort"
+    LIST_SORT_COLUMNS = {1: "name", 2: "time"}            # folder list columns that sort
+
+    def _load_list_sort(self) -> tuple[str, bool]:
+        """(key, descending); the default is time, newest first."""
+        value = str(prefs().value(self.LIST_SORT_KEY, "time:desc") or "time:desc")
+        key, _, order = value.partition(":")
+        if key not in ("name", "time"):
+            return "time", True
+        return key, order != "asc"
+
+    @staticmethod
+    def _entry_time(entry: LogEntry) -> float:
+        """The file's creation time, else its modification time (the Date created column)."""
+        created = entry.creation_time if entry.creation_time is not None else entry.mtime
+        try:
+            return float(created)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _sorted_folder_entries(self, entries: list[LogEntry]) -> list[LogEntry]:
+        key, descending = getattr(self, "_list_sort", ("time", True))
+        by_name = sorted(entries, key=lambda value: value.log_name.lower())
+        if key == "name":
+            return by_name[::-1] if descending else by_name
+        # stable: equal times keep the name order
+        return sorted(by_name, key=self._entry_time, reverse=descending)
+
+    def _show_sort_indicator(self, query_mode: bool) -> None:
+        header = self.data_list.header()
+        if query_mode:
+            header.setSortIndicatorShown(False)
+            return
+        key, descending = self._list_sort
+        column = next(c for c, k in self.LIST_SORT_COLUMNS.items() if k == key)
+        header.setSortIndicator(column, Qt.SortOrder.DescendingOrder if descending else Qt.SortOrder.AscendingOrder)
+        header.setSortIndicatorShown(True)
+
+    def _on_list_header_clicked(self, column: int) -> None:
+        if getattr(self, "_list_query_mode", False) or column not in self.LIST_SORT_COLUMNS:
+            self._show_sort_indicator(getattr(self, "_list_query_mode", False))   # Qt moved it: put it back
+            return
+        key = self.LIST_SORT_COLUMNS[column]
+        current, descending = self._list_sort
+        # the same column reverses; a new one starts newest-first for time, A→Z for names
+        self._list_sort = (key, not descending) if key == current else (key, key == "time")
+        prefs().setValue(self.LIST_SORT_KEY, f"{key}:{'desc' if self._list_sort[1] else 'asc'}")
+        selected = self._selected_data()[1]
+        self._populate_data_list(getattr(self, "_shown_folder", ()))
+        if selected is not None:
+            item = self._find_row(selected.relative_path)
+            if item is not None:
+                self.data_list.setCurrentItem(item)
+                self.data_list.scrollToItem(item)
+
+    def _resort_if_needed(self) -> None:
+        """Creation times arrive with the metadata after the first scan: re-sort the shown folder when
+        that changes its order (selection kept)."""
+        if getattr(self, "_list_query_mode", False) or self.scan_result is None:
+            return
+        shown = [entry.relative_path for entry in getattr(self, "_list_entries", [])]
+        folder = getattr(self, "_shown_folder", None)
+        if folder is None:
+            return
+        fresh = self._sorted_folder_entries([e for e in self.scan_result.entries if e.folder_parts == folder])
+        if [e.relative_path for e in fresh] == shown:
+            return
+        selected = self._selected_data()[1]
+        self._populate_data_list(folder)
+        if selected is not None:
+            item = self._find_row(selected.relative_path)
+            if item is not None:
+                self.data_list.setCurrentItem(item)
 
     def _select_relative_path(self, relative_path: str) -> bool:
         if self.scan_result is None:
@@ -1603,6 +2058,7 @@ class BrowserWindow(QMainWindow):
             headers = ["Star", "Log name", "Source folder", "Date created", "Tags", "Sweep dimension"]
         self.data_list.setColumnCount(len(headers))
         self.data_list.setHeaderLabels(headers)
+        self._show_sort_indicator(query_mode)
         self._list_entries: list[LogEntry] = list(entries) if self.scan_result is not None else []
         self._list_query_mode = query_mode
         self._list_shown = 0
@@ -1903,6 +2359,7 @@ class BrowserWindow(QMainWindow):
         except ValueError:
             return
         self.statusBar().showMessage(f"De-background created: {Path(output_path).name}; refreshing Database…", 6000)
+        self._pending_reveal = output_path               # v1.0.11: show it in its folder after the refresh
         if self._scan_worker is not None and self._scan_worker.isRunning():
             self._debackground_refresh_pending = True
         else:
@@ -1962,6 +2419,29 @@ class BrowserWindow(QMainWindow):
                 return
         entry = DatabaseScanner._scan_one(output.parent, output)
         self._open_viewer_for(entry)
+
+    def _reveal_pending(self, result: DatabaseScanResult) -> None:
+        """After a refresh caused by a new file (de-background): its folder shown, the file selected."""
+        pending = getattr(self, "_pending_reveal", None)
+        self._pending_reveal = None
+        if not pending:
+            return
+        try:
+            target = Path(pending).resolve()
+        except OSError:
+            return
+        entry = next((e for e in result.entries if Path(e.absolute_path).resolve() == target), None)
+        if entry is None:
+            return
+        folder_item = self._folder_items.get(entry.folder_parts)
+        if folder_item is not None:
+            self.folder_tree.setCurrentItem(folder_item)
+            self.folder_tree.scrollToItem(folder_item)
+        self._populate_data_list(entry.folder_parts)
+        row = self._find_row(entry.relative_path)
+        if row is not None:
+            self.data_list.setCurrentItem(row)
+            self.data_list.scrollToItem(row)
 
     def _open_pending_generated_if_ready(self, result: DatabaseScanResult) -> None:
         pending = self._pending_generated_open
@@ -2075,6 +2555,24 @@ class BrowserWindow(QMainWindow):
         self._prune_viewers()
         self._schedule_session_save()
 
+    def _open_viewer_for_path(self, path: str, session_state: dict | None = None) -> MainWindow | None:
+        """A Viewer for a file that is not in the open database (restored from the last session)."""
+        from app.gui.net_fetch import fetch
+
+        if not fetch(self, path):
+            return None
+        viewer = self._take_viewer(None)
+        viewer.setWindowTitle(f"LabLogViewer v{__version__} — {Path(path).name}")
+        viewer.operation_journal = self._record_operation
+        viewer.show()
+        viewer.open_file(path)
+        if session_state is not None:
+            viewer.restore_session_state(session_state)
+        self._viewers.append(viewer)
+        viewer.workspace_state_changed.connect(self._schedule_session_save)
+        viewer.destroyed.connect(self._on_viewer_destroyed)
+        return viewer
+
     def _comment_context_for_entry(self, entry: LogEntry) -> tuple[str, str] | None:
         if self.scan_result is None:
             return None
@@ -2150,13 +2648,23 @@ class BrowserWindow(QMainWindow):
                 out.append(entry)
         return out
 
+    def _current_folder_path(self) -> str:
+        """The folder shown in the Browser (absolute path), '' when no database is open."""
+        if not self.scanner_root:
+            return ""
+        item = self.folder_tree.currentItem() if hasattr(self, "folder_tree") else None
+        parts = item.data(0, Qt.UserRole) if item is not None else ()
+        folder = Path(self.scanner_root).joinpath(*(parts or ()))
+        return str(folder) if folder.is_dir() else str(self.scanner_root)
+
     def convert_selected(self, to: str, files=None):
         """Convert the given (or selected) Data; with none of the right type, the dialog asks for files."""
         from app.gui.convert_dialog import open_convert
 
         if files is None:
             files = [str(e.absolute_path) for e in self._selected_entries()]
-        dialog = open_convert(self, to, files)
+        dialog = open_convert(self, to, files, marks_source=self.conversion_marks,
+                              start_folder=self._current_folder_path())
         if dialog is not None:
             dialog.converted.connect(self._after_convert)
         return dialog
@@ -2171,9 +2679,33 @@ class BrowserWindow(QMainWindow):
         root = ""
         if self.scanner_root and (Path(self.scanner_root) / "Database.hdf5").is_file():
             root = self.scanner_root                      # the open database is a Labber database: import into it
-        dialog = open_labber_database(self, files, root)
+        dialog = open_labber_database(self, files, root, marks_source=self.conversion_marks)
         dialog.imported.connect(self._after_labber_import)
         return dialog
+
+    def conversion_marks(self) -> dict:
+        """v1.0.11: {resolved path: tags / star} of the open database's files that have any, for Convert
+        and Import into Labber Database (merged with the files' own there; changes not yet written into
+        the files count too)."""
+        if self.scan_result is None:
+            return {}
+        marks = {}
+        for entry in self.scan_result.entries:
+            database = self._entry_database(entry)
+            tags = self.tag_store.tags_for(database, entry.relative_path)
+            job = self.tag_store.native_job(database, entry.relative_path)
+            removed = job[1] if job else []
+            star = self.star_store.is_starred(database, entry.relative_path)
+            star_pending = self.star_store.native_job(database, entry.relative_path)
+            if not (tags or removed or star or star_pending is not None):
+                continue
+            try:
+                key = str(Path(entry.absolute_path).resolve())
+            except OSError:
+                key = str(entry.absolute_path)
+            marks[key] = {"tags": self.tag_store._ordered(tags), "removed": list(removed),
+                          "star": star, "star_pending": star_pending}
+        return marks
 
     def _after_labber_import(self, root: str) -> None:
         if self.scanner_root and Path(root).resolve() == Path(self.scanner_root).resolve():
@@ -2460,7 +2992,7 @@ class BrowserWindow(QMainWindow):
         if entry is None or self.scan_result is None:
             self.selected_log_label.setText("No Data selected")
             self.selected_tags_label.setText("Tags: none")
-            self.tags_tree.addTopLevelItem(QTreeWidgetItem(["No tags"]))
+            self.tags_tree.addTopLevelItem(QTreeWidgetItem([translate_for_display("No tags")]))
             self.edit_tags_button.setEnabled(False)
             return
         self.selected_log_label.setText(entry.log_name)
@@ -2468,7 +3000,7 @@ class BrowserWindow(QMainWindow):
         grouped = self.tag_store.tags_by_category()
         ordered = [name for name in self.tag_store.list_tags() if name in assigned]
         if not ordered:
-            self.tags_tree.addTopLevelItem(QTreeWidgetItem(["No tags"]))
+            self.tags_tree.addTopLevelItem(QTreeWidgetItem([translate_for_display("No tags")]))
         for category in self.tag_store.categories():
             category_tags = [name for name in grouped[category] if name in assigned]
             if not category_tags:
@@ -2552,6 +3084,8 @@ class BrowserWindow(QMainWindow):
 
         if self.scan_result is None or database_id != self.scan_result.database_id:
             return
+        if getattr(self, "_tutorial_root", None):          # the teaching files are deleted anyway
+            return
         self._native_last_try = time.monotonic()
         if getattr(self, "_native_writer", None) is not None:
             return
@@ -2582,18 +3116,30 @@ class BrowserWindow(QMainWindow):
             self, self.localizer.text("browser.tags_not_written_title"),
             self.localizer.text("browser.tags_not_written").format(n=len(failed) + left, reason=reason))
 
+    def _apply_auto_tag_rules(self) -> None:
+        """v1.0.11: changed automatic Tag rules reach the open database at once (not only at the next scan)."""
+        if self.scan_result is None:
+            return
+        try:
+            self.tag_store.initialize_entries(self.scan_result.database_id, self.scan_result.entries)
+        except Exception as error:  # noqa: BLE001 - the rules are saved; the next scan applies them
+            logger.warning("Automatic Tag rules not applied: %s", error)
+        # the rows are refreshed by _refresh_tag_views right after
+
     def _open_tag_manager(self) -> None:
         manager = TagManagementDialog(self.tag_store, self)
         manager.exec()
+        if manager.rules_changed:
+            self._apply_auto_tag_rules()
         if self.scan_result is not None:
             self._write_native_tags(self.scan_result.database_id)       # renamed / deleted Tags reach the files
         if self._active_query is not None:
-            tags, mode = self._active_query
+            tags, mode, *scope = self._active_query          # (tags, mode, scope) since the search scope
             renamed = {manager.renamed_tags.get(name, name) for name in tags}
             if manager.deleted_tags & set(tags):
                 self._clear_query()
                 return
-            self._active_query = (frozenset(renamed), mode)
+            self._active_query = (frozenset(renamed), mode, *scope)
         self._refresh_tag_views()
 
     def _master_root(self) -> str:
@@ -2612,6 +3158,20 @@ class BrowserWindow(QMainWindow):
             dialog.set_scope(self._active_query[2] if len(self._active_query) > 2 else "database")
         if dialog.exec() == TagQueryDialog.Accepted:
             self._run_tag_query(dialog.selected_tags(), dialog.query_mode(), scope=dialog.scope())
+
+    def _drag_tags(self, entry) -> list[str]:
+        """The tags shown for ``entry`` (also those not yet written into the file), in the Tags list order."""
+        if self.scan_result is None:
+            return []
+        assigned = self.tag_store.tags_for(self._entry_database(entry), entry.relative_path)
+        ordered = [tag for tag in self.tag_store.list_tags() if tag in assigned]
+        return ordered + sorted(tag for tag in assigned if tag not in ordered)
+
+    def _on_drag_file_missing(self, path: str) -> None:
+        from app.localization.manager import translate_text
+
+        self.statusBar().showMessage(
+            translate_text(f"File not found, cannot drag it to Lab Control: {path}", self.localizer.language), 10000)
 
     def _entry_database(self, entry) -> str | None:
         """The database an entry belongs to (results from the largest data folder keep their own)."""
@@ -2696,7 +3256,63 @@ class BrowserWindow(QMainWindow):
 
     # ---- v0.13C application session --------------------------------------
 
+    # ---- v1.1.0 beginner tutorial: a teaching database in place of the open one -------------------
+
+    def begin_tutorial(self, root: str) -> None:
+        if self._session_timer.isActive():               # keep the workspace as it was before
+            self._session_timer.stop()
+            self._flush_session()
+        self._tutorial_root = str(root)
+        # tags, stars and the index are put back as they were when the tutorial ends: nothing done on the
+        # teaching data (a new tag, a search, the teaching folder's entries) stays in the user's files
+        from app.tutorial import data as tutorial_data
+
+        self._tutorial_saved = {}
+        paths = [Path(store.storage_path) for store in (self.tag_store, self.star_store, self.database_index_store)]
+        for path in paths + tutorial_data.state_files():
+            if path not in self._tutorial_saved:
+                self._tutorial_saved[path] = path.read_text(encoding="utf-8") if path.is_file() else None
+        self._tutorial_fitting = tutorial_data.fitting_files()      # results made in the tutorial go too
+        self.open_database(root, remember=False)
+
+    def _restore_after_tutorial(self) -> None:
+        from app.core.external_state import atomic_write_text
+
+        for path, content in (getattr(self, "_tutorial_saved", None) or {}).items():
+            try:
+                if content is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    atomic_write_text(path, content)
+            except OSError:
+                continue
+        self._tutorial_saved = {}
+        before = getattr(self, "_tutorial_fitting", None)
+        if before is not None:
+            from app.tutorial import data as tutorial_data
+
+            for path in tutorial_data.fitting_files() - before:
+                path.unlink(missing_ok=True)
+            self._tutorial_fitting = None
+        self.tag_store.reload()
+        self.star_store.reload()
+        self.database_index_store._by_root = {}
+        self.database_index_store._load()
+
+    def end_tutorial(self, previous: str | None) -> None:
+        self._tutorial_root = None
+        self._restore_after_tutorial()
+        if previous and Path(previous).is_dir():
+            self.open_database(previous, remember=False)
+        else:
+            self.scanner_root = None
+            self.folder_tree.clear()
+            self.data_list.clear()
+            self.reload_action.setEnabled(False)
+
     def _schedule_session_save(self, *_args) -> None:
+        if getattr(self, "_tutorial_root", None):         # never save the teaching folder as the workspace
+            return
         if not self._restoring_session:
             try:
                 self._session_timer.start()
@@ -2751,7 +3367,8 @@ class BrowserWindow(QMainWindow):
                 "selected_relative_path": selected.relative_path if selected else None,
                 "folder": list(folder.data(0, Qt.UserRole) or ()) if folder is not None else [],
                 "query": query,
-                "splitter": self.browser_splitter.sizes(),
+                "splitter": (self._landscape_browser_sizes if getattr(self, "_portrait", False)
+                             and self._landscape_browser_sizes else self.browser_splitter.sizes()),
                 "comment_panel": {
                     "expanded": self._comment_expanded,
                     "ratio": self._comment_ratio,
@@ -2765,7 +3382,7 @@ class BrowserWindow(QMainWindow):
     def _flush_session(self) -> None:
         if self._session_timer.isActive():
             self._session_timer.stop()
-        if self._restoring_session:
+        if self._restoring_session or getattr(self, "_tutorial_root", None):
             return
         # Opening and immediately closing a blank Browser must not erase a
         # recoverable workspace from an earlier database session.
@@ -2849,12 +3466,20 @@ class BrowserWindow(QMainWindow):
                 if item is not None:
                     self.data_list.setCurrentItem(item)
             if not self._safe_recovery:
+                skipped = []
                 for viewer_state in state.get("viewers", []):
                     if not isinstance(viewer_state, dict):
                         continue
-                    entry = self._entry_for_source(viewer_state.get("source_path"))
+                    source = viewer_state.get("source_path")
+                    entry = self._entry_for_source(source)
                     if entry is not None and Path(entry.absolute_path).is_file():
                         self._open_viewer_for(entry, viewer_state)
+                    elif isinstance(source, str) and source and Path(source).is_file():
+                        # 2026-12-06: a file opened from outside the database is reopened too (was dropped)
+                        self._open_viewer_for_path(source, viewer_state)
+                    elif isinstance(source, str) and source:
+                        skipped.append(Path(source).name)
+                self._restore_skipped = skipped
         finally:
             self._restoring_session = False
         if self._safe_recovery:
@@ -2863,10 +3488,17 @@ class BrowserWindow(QMainWindow):
             )
             self._show_recovery_report()
         else:
-            self.statusBar().showMessage("Restored previous workspace.")
+            skipped = getattr(self, "_restore_skipped", [])
+            self.statusBar().showMessage(
+                "Restored previous workspace." if not skipped else
+                f"Restored previous workspace; not found: {', '.join(skipped)}")
         self._schedule_session_save()
 
     def closeEvent(self, event) -> None:
+        if getattr(self, "_tutorial_root", None):         # quitting during the tutorial: its data goes too
+            from app.tutorial import data as tutorial_data
+
+            tutorial_data.remove(self._tutorial_root)
         if self._spare_viewer is not None:
             from shiboken6 import isValid
 

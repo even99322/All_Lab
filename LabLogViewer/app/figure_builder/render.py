@@ -13,12 +13,13 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
-    QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient,
+    QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient,
+    QTransform,
 )
 from shapely.geometry.polygon import orient
 
 from app.figure_builder.dxf_import import polygons
-from app.figure_builder.scene import Camera, Projection, Scene, wave_amplitude_at, wave_point_3d
+from app.figure_builder.scene import Camera, Projection, Scene, wave_point_3d, wave_swing
 
 MARGIN = 0.06
 
@@ -70,7 +71,7 @@ def scene_bounds(scene: Scene, proj: Projection) -> tuple[float, float, float, f
                 xs.append(X)
                 ys.append(Y)
     for yig in scene.yigs:
-        z = scene.surface_height(yig.x, yig.y) + yig.lift + yig.radius
+        z = scene.yig_center_z(yig)
         X, Y = proj.project(yig.x, yig.y, z)
         xs += [X - yig.radius, X + yig.radius]
         ys += [Y - yig.radius, Y + yig.radius]
@@ -142,11 +143,65 @@ def draw_layer(painter: QPainter, scene: Scene, layer, proj: Projection, frame: 
         painter.setBrush(color)
         painter.drawPolygon(quad)
     bounds = top.boundingRect()
+    if layer.material == "metal":
+        _draw_brushed_metal(painter, layer, top, proj, frame)
+        return
     gradient = QLinearGradient(bounds.topLeft(), bounds.bottomRight())
     gradient.setColorAt(0.0, _shade(layer.color, 1.08))
     gradient.setColorAt(1.0, _shade(layer.color, 0.92))
     painter.setBrush(QBrush(gradient))
     painter.setPen(QPen(_shade(layer.color, 0.8), 0.6))
+    painter.drawPath(top)
+
+
+_STREAKS: QImage | None = None
+
+
+def _streak_texture() -> QImage:
+    """Fine light and dark streaks along X on a transparent tile (brushed-metal look), made once."""
+    global _STREAKS
+    if _STREAKS is None:
+        image = QImage(512, 384, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        seed = 12345
+        y = 0.0
+        while y < image.height():
+            seed = (1103515245 * seed + 12345) & 0x7FFFFFFF
+            r = seed / 0x7FFFFFFF
+            alpha = int(10 + 26 * abs(r - 0.5) * 2)
+            color = QColor(255, 236, 214, alpha) if r > 0.5 else QColor(70, 32, 12, alpha)
+            painter.setPen(QPen(color, 0.7))
+            painter.drawLine(QPointF(0, y), QPointF(image.width(), y))
+            y += 1.6
+        painter.end()
+        _STREAKS = image
+    return _STREAKS
+
+
+def _draw_brushed_metal(painter: QPainter, layer, top: QPainterPath, proj: Projection, frame: Frame) -> None:
+    """1.1.0: a brushed copper plate — a soft diagonal sheen and fine streaks along the board's X axis."""
+    bounds = top.boundingRect()
+    if bounds.isEmpty():
+        return
+    sheen = QLinearGradient(bounds.topLeft(), bounds.bottomRight())
+    sheen.setColorAt(0.0, _shade(layer.color, 0.82))
+    sheen.setColorAt(0.30, _shade(layer.color, 1.00))
+    sheen.setColorAt(0.46, _shade(layer.color, 1.32))
+    sheen.setColorAt(0.58, _shade(layer.color, 1.06))
+    sheen.setColorAt(1.0, _shade(layer.color, 0.78))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(sheen))
+    painter.drawPath(top)
+    # streak direction on screen: the board's X axis at the layer's top height
+    a = frame.point(*proj.project(0.0, 0.0, layer.z1))
+    b = frame.point(*proj.project(1.0, 0.0, layer.z1))
+    angle = math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x()))
+    streaks = QBrush(_streak_texture())               # drawn once; one textured fill per layer (fast)
+    streaks.setTransform(QTransform().rotate(angle))
+    painter.fillPath(top, streaks)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(_shade(layer.color, 0.7), 0.6))
     painter.drawPath(top)
 
 
@@ -180,8 +235,8 @@ def spin_glyph(center: QPointF, size: float) -> tuple[QPainterPath, QPainterPath
 
 
 def yig_screen(scene: Scene, yig, proj: Projection, frame: Frame) -> tuple[QPointF, float, QPointF]:
-    surface = scene.surface_height(yig.x, yig.y)
-    center = frame.point(*proj.project(yig.x, yig.y, surface + yig.lift + yig.radius))
+    surface = scene.yig_surface(yig)
+    center = frame.point(*proj.project(yig.x, yig.y, scene.yig_center_z(yig)))
     ground = frame.point(*proj.project(yig.x, yig.y, surface))
     return center, yig.radius * frame.scale, ground
 
@@ -194,16 +249,43 @@ def draw_yig(painter: QPainter, scene: Scene, yig, proj: Projection, frame: Fram
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QBrush(shadow))
     painter.drawEllipse(ground, radius * 1.2, radius * 1.2 * proj.sp)
-    body = QRadialGradient(QPointF(center.x() - radius * 0.35, center.y() - radius * 0.4), radius * 1.4)
+    # 1.1.0: a polished black sphere — dark body, a soft room reflection below, a bright window highlight
     base = QColor(yig.color)
-    body.setColorAt(0.0, base.lighter(260))
-    body.setColorAt(0.35, base.lighter(130))
-    body.setColorAt(1.0, base.darker(220))
+    body = QRadialGradient(QPointF(center.x() - radius * 0.25, center.y() - radius * 0.35), radius * 1.35)
+    body.setColorAt(0.0, base.lighter(230))
+    body.setColorAt(0.45, base)
+    body.setColorAt(1.0, base.darker(250))
     painter.setBrush(QBrush(body))
     painter.drawEllipse(center, radius, radius)
+    painter.save()
+    sphere = QPainterPath()
+    sphere.addEllipse(center, radius, radius)
+    painter.setClipPath(sphere)
+    room = QLinearGradient(QPointF(center.x(), center.y() + radius * 0.05), QPointF(center.x(), center.y() + radius))
+    room.setColorAt(0.0, QColor(150, 175, 195, 0))
+    room.setColorAt(0.7, QColor(150, 175, 195, 70))
+    room.setColorAt(1.0, QColor(190, 205, 220, 110))
+    painter.setBrush(QBrush(room))
+    painter.drawEllipse(QPointF(center.x() - radius * 0.1, center.y() + radius * 0.55), radius * 0.95, radius * 0.55)
+    rim = QPen(QColor(200, 215, 230, 120), max(0.6, radius * 0.05))
+    painter.setPen(rim)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawArc(QRectF(center.x() - radius * 0.97, center.y() - radius * 0.97, radius * 1.94, radius * 1.94),
+                    200 * 16, 110 * 16)
+    painter.setPen(Qt.PenStyle.NoPen)
+    halo = QRadialGradient(QPointF(center.x() + radius * 0.38, center.y() - radius * 0.42), radius * 0.42)
+    halo.setColorAt(0.0, QColor(255, 255, 255, 150))
+    halo.setColorAt(1.0, QColor(255, 255, 255, 0))
+    painter.setBrush(QBrush(halo))
+    painter.drawEllipse(QPointF(center.x() + radius * 0.38, center.y() - radius * 0.42), radius * 0.42, radius * 0.42)
+    painter.setBrush(QColor(255, 255, 255, 235))
+    painter.drawEllipse(QPointF(center.x() + radius * 0.40, center.y() - radius * 0.44), radius * 0.12, radius * 0.08)
+    painter.setBrush(QColor(255, 255, 255, 140))
+    painter.drawEllipse(QPointF(center.x() + radius * 0.18, center.y() - radius * 0.30), radius * 0.05, radius * 0.035)
+    painter.restore()
     size = radius * 0.3
     pen = QPen(QColor(yig.spin_color), max(0.6, radius * 0.045))
-    for u, v in spin_positions(yig.spins):
+    for u, v in spin_positions(yig.spins) if yig.show_spins else []:
         glyph_center = QPointF(center.x() + u * radius, center.y() + v * radius)
         line, head = spin_glyph(glyph_center, size)
         painter.setPen(pen)
@@ -273,9 +355,7 @@ def wave_points(wave, frame: Frame, samples: int = 240, proj: Projection | None 
     for i in range(samples + 1):
         t = i / samples
         u = wave.x + wave.w * t
-        amplitude = wave_amplitude_at(wave, t) if wave.envelope_preset != "flat" else 1.0
-        v = wave.y + wave.h / 2 - wave.h / 2 * amplitude * math.sin(
-            2 * math.pi * wave.cycles * t + math.radians(wave.phase))
+        v = wave.y + wave.h / 2 - wave.h / 2 * wave_swing(wave, t)
         points.append(frame.box_point(u, v))
     return points
 

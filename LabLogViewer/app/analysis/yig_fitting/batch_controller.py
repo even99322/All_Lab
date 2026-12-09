@@ -357,8 +357,7 @@ class BatchController(QObject):
 
         if self.records and self._dirty:
             self.autosave(force=True)
-        self.autosave_path = os.path.join(
-            c.output_dir(), f"{safe_stem(c.data['path'])}_{w.cmb_func.currentText()}_batch_autosave.csv")
+        self.autosave_path = c.out_path(f"{safe_stem(c.data['path'])}_{w.cmb_func.currentText()}_batch_autosave.csv")
 
         s_name = w.cmb_s.currentText()
         S_cols = np.ascontiguousarray(c.data["s_params"][s_name][:, idxs])
@@ -445,12 +444,17 @@ class BatchController(QObject):
         msg = "complete" if completed else "cancelled"
         if completed and self.w.chk_auto_batch.isChecked() and self.records:
             try:
-                path = os.path.join(self.c.output_dir(),
-                                    f"{safe_stem(self.meta['file'])}_{self.meta['func']}_batch"
-                                    + time.strftime("_%Y%m%d-%H%M%S") + ".csv")
+                path = self.c.out_path(f"{safe_stem(self.meta['file'])}_{self.meta['func']}_batch"
+                                       + time.strftime("_%Y%m%d-%H%M%S") + ".csv")
                 self.write_export(path)
             except Exception as ex:
                 QMessageBox.warning(self.w, "Automatic Export Failed", str(ex))
+        if completed and self.records and self.c.source_path:
+            from app.pet.hooks import fit_done
+
+            first, last = self.records[0].get("idx", ""), self.records[-1].get("idx", "")
+            fit_done("continuous", self.c.source_path, len(self.records),
+                     f"{self.meta.get('func', '')}#{first}-{last}")      # 1.1.0: EXP by slices fitted
         self.c.status(f"Continuous Fit {msg}: {len(self.records)} slices, {n_ok} successful, {el:.1f} s")
         self.c.update_enabled()
 
@@ -672,11 +676,11 @@ class BatchController(QObject):
         if not self.records:
             return
         base = safe_stem(self.meta["file"])
-        path, _ = QFileDialog.getSaveFileName(
-            self.w, "Export Continuous Fit Results",
-            os.path.join(self.c.output_dir(), f"{base}_{self.meta['func']}_batch.csv"), "CSV (*.csv)")
-        if path:
-            self.write_export(path)
+        name = f"{base}_{self.meta['func']}_batch.csv"
+        if self.c.ask_export(name, title="Export Continuous Fit Results") is None:
+            return
+        from .controller import unique_path
+        self.write_export(unique_path(self.c.out_path(name)))
 
     def write_export(self, path):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)

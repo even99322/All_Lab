@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import copy
 import math
+from functools import lru_cache
 from dataclasses import asdict, dataclass, field
+
+import numpy as np
 
 from shapely import wkt
 from shapely.geometry import Polygon
@@ -21,8 +24,9 @@ COPPER = 0.032                  # mm (default, editable)
 DIELECTRIC = 0.813              # mm (default, editable)
 
 COLORS = {
-    "copper": "#E8B04B", "dielectric": "#D5DADF", "ground": "#6F767D",
-    "via": "#7B3FBF", "yig": "#2E3238", "spin": "#FFFFFF", "coil": "#A9AEB4", "arrow": "#E53935",
+    # 1.1.0 (user, 2026-12-09): brushed copper metal and a glossy black YIG sphere by default
+    "copper": "#C47A4C", "dielectric": "#D5DADF", "ground": "#6F767D",
+    "via": "#7B3FBF", "yig": "#121418", "spin": "#FFFFFF", "coil": "#A9AEB4", "arrow": "#E53935",
     "wave": "#111111",
 }
 
@@ -50,7 +54,11 @@ class Yig:
     color: str = COLORS["yig"]
     spin_color: str = COLORS["spin"]
     spins: int = 7
+    show_spins: bool = False     # spin-direction arrows on the sphere (1.1.0: off by default)
     lift: float = 0.0            # gap between sphere and the surface below
+    z: float | None = None        # absolute sphere-centre height when fixed
+    support_layer: str | None = None
+    locked: bool = False
 
 
 @dataclass
@@ -86,14 +94,69 @@ class Wave:
     p0: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])   # 3-D start (x, y, z), mm
     p1: list[float] = field(default_factory=lambda: [1.0, 0.0, 0.0])   # 3-D end, mm
     amplitude: float = 1.0       # 3-D wave height (mm, perpendicular to the line, in the vertical plane)
+    locked: bool = False
+    shape: str = "sine"          # v1.0.11: "sine" or "equation"
+    equation: str = ""           # f(t), t = 0 at the start .. 1 at the end; the result is times the height
+    swing: str = "vertical"      # v1.0.11: "vertical" (up from the board) or "plane" (sideways, in the board plane)
 
 
 ENVELOPE_PRESETS = ("flat", "decay", "gaussian", "standing")
 
 
+WAVE_SHAPES = ("sine", "equation")
+
+
+@lru_cache(maxsize=64)
+def equation_tree(text: str):
+    """The checked syntax tree of a wave equation (only whitelisted math, never eval); raises SafeExprError."""
+    from app.core.safe_expr import parse
+
+    return parse(text, variables={"t"})
+
+
+def check_equation(text: str) -> str | None:
+    """None when ``text`` is a usable wave equation, else the reason."""
+    from app.core.safe_expr import SafeExprError, evaluate
+
+    try:
+        tree = equation_tree(str(text).strip())
+        with np.errstate(all="ignore"):
+            values = np.real(np.asarray(evaluate(tree, {"t": np.linspace(0.0, 1.0, 33)}), dtype=complex))
+    except SafeExprError as error:
+        return str(error)
+    except (ArithmeticError, TypeError, ValueError) as error:
+        return str(error) or type(error).__name__
+    if not np.isfinite(values).any():
+        return "The equation has no finite value for t between 0 and 1."
+    return None
+
+
+def sine_equation(wave: Wave) -> str:
+    """The current sine as an equation (the starting text when switching to a custom equation)."""
+    text = f"sin(2*pi*{wave.cycles:g}*t"
+    if wave.phase:
+        text += f" + {wave.phase:g}*pi/180"
+    return text + ")"
+
+
+def wave_swing(wave: Wave, t: float) -> float:
+    """Displacement at t (0..1) in units of the wave's height: the sine (with its peak shape) or f(t)."""
+    if wave.shape == "equation":
+        from app.core.safe_expr import SafeExprError, evaluate
+
+        try:
+            with np.errstate(all="ignore"):
+                value = complex(evaluate(equation_tree(wave.equation.strip()), {"t": float(t)})).real
+        except (SafeExprError, ArithmeticError, TypeError, ValueError):
+            return 0.0
+        return value if math.isfinite(value) else 0.0
+    amplitude = wave_amplitude_at(wave, t) if wave.envelope_preset != "flat" else 1.0
+    return amplitude * math.sin(2 * math.pi * wave.cycles * t + math.radians(wave.phase))
+
+
 def wave_peak_positions(wave: Wave) -> list[float]:
-    """Positions (0..1 along the width) of the upward peaks of the sine."""
-    if wave.cycles <= 0:
+    """Positions (0..1 along the width) of the upward peaks of the sine (none for an equation)."""
+    if wave.cycles <= 0 or wave.shape == "equation":
         return []
     phase = math.radians(wave.phase)
     first = math.ceil((phase - math.pi / 2) / (2 * math.pi))
@@ -163,11 +226,21 @@ def wave_amplitude_at(wave: Wave, t: float) -> float:
     return 1.0
 
 
+WAVE_SWINGS = ("vertical", "plane")
+EDGE_ON = 0.35                   # |sin| of the screen angle between line and swing below which a wave looks flat
+
+
 def wave_up(wave: Wave) -> tuple[float, float, float]:
-    """Unit vector the 3-D wave swings along: world z made perpendicular to the start-end line."""
+    """Unit vector the 3-D wave swings along: world z made perpendicular to the start-end line, or
+    (swing "plane") the board-plane direction across the line."""
     d = [b - a for a, b in zip(wave.p0, wave.p1)]
     length = math.sqrt(sum(c * c for c in d)) or 1.0
     d = [c / length for c in d]
+    if getattr(wave, "swing", "vertical") == "plane":
+        across = (-d[1], d[0], 0.0)
+        norm = math.hypot(across[0], across[1])
+        if norm > 1e-9:
+            return (across[0] / norm, across[1] / norm, 0.0)
     up = [0.0, 0.0, 1.0]
     dot = sum(u * c for u, c in zip(up, d))
     up = [u - dot * c for u, c in zip(up, d)]
@@ -180,13 +253,27 @@ def wave_up(wave: Wave) -> tuple[float, float, float]:
     return tuple(c / norm for c in up)
 
 
+def looks_flat(wave: Wave, camera) -> bool:
+    """True when, seen through ``camera``, the wave swings along its own line (it would look like a line)."""
+    projection = Projection(camera)
+    a = projection.project(*wave.p0)
+    b = projection.project(*wave.p1)
+    up = wave_up(wave)
+    tip = projection.project(*(c + u for c, u in zip(wave.p0, up)))
+    line = (b[0] - a[0], b[1] - a[1])
+    swing = (tip[0] - a[0], tip[1] - a[1])
+    line_length, swing_length = math.hypot(*line), math.hypot(*swing)
+    if line_length < 1e-12 or swing_length < 1e-12:
+        return True
+    return abs(line[0] * swing[1] - line[1] * swing[0]) / (line_length * swing_length) < EDGE_ON
+
+
 def wave_base_point(wave: Wave, t: float) -> tuple[float, float, float]:
     return tuple(a + (b - a) * t for a, b in zip(wave.p0, wave.p1))
 
 
 def wave_point_3d(wave: Wave, t: float) -> tuple[float, float, float]:
-    amplitude = wave_amplitude_at(wave, t) if wave.envelope_preset != "flat" else 1.0
-    swing = wave.amplitude * amplitude * math.sin(2 * math.pi * wave.cycles * t + math.radians(wave.phase))
+    swing = wave.amplitude * wave_swing(wave, t)
     up = wave_up(wave)
     return tuple(b + u * swing for b, u in zip(wave_base_point(wave, t), up))
 
@@ -230,22 +317,25 @@ class Scene:
         g = drawing.layers
         empty = Polygon()
         holes = g.get("h", empty)
+        sources = drawing.layer_sources
+        board = sources.get("db", "db") if drawing.mode == "CPW" else sources.get("b", "b")
+        guide = sources.get("g", "g")
         if drawing.mode == "CPW":
             vias = g.get("v", empty)
             layers = [
-                Layer("ground", "Bottom ground (db)", g.get("db", empty), COPPER, COLORS["copper"]),
-                Layer("dielectric", "Dielectric (db)", g.get("db", empty), DIELECTRIC, COLORS["dielectric"],
+                Layer("ground", f"Bottom ground ({board})", g.get("db", empty), COPPER, COLORS["copper"]),
+                Layer("dielectric", f"Dielectric ({board})", g.get("db", empty), DIELECTRIC, COLORS["dielectric"],
                       material="plastic"),
-                Layer("top_ground", "Top ground (ub)", g.get("ub", empty), COPPER, COLORS["copper"]),
-                Layer("guide", "Guide (g)", g.get("g", empty), COPPER, COLORS["copper"], placement="same"),
-                Layer("via", "Via (v)", vias, 0.0, COLORS["via"], placement="through"),
+                Layer("top_ground", f"Top ground ({sources.get('ub', 'ub')})", g.get("ub", empty), COPPER, COLORS["copper"]),
+                Layer("guide", f"Guide ({guide})", g.get("g", empty), COPPER, COLORS["copper"], placement="same"),
+                Layer("via", f"Via ({sources.get('v', 'v')})", vias, 0.0, COLORS["via"], placement="through"),
             ]
         else:
             layers = [
-                Layer("ground", "Ground plane (b)", g.get("b", empty), COPPER, COLORS["copper"]),
-                Layer("dielectric", "Dielectric (b)", g.get("b", empty), DIELECTRIC, COLORS["dielectric"],
+                Layer("ground", f"Ground plane ({board})", g.get("b", empty), COPPER, COLORS["copper"]),
+                Layer("dielectric", f"Dielectric ({board})", g.get("b", empty), DIELECTRIC, COLORS["dielectric"],
                       material="plastic"),
-                Layer("guide", "Guide (g)", g.get("g", empty), COPPER, COLORS["copper"]),
+                Layer("guide", f"Guide ({guide})", g.get("g", empty), COPPER, COLORS["copper"]),
             ]
         scene = cls(mode=drawing.mode, layers=layers, holes=holes, source=source)
         scene.update_levels()
@@ -308,6 +398,13 @@ class Scene:
                 top = max(top, layer.z1)
         return top
 
+    def yig_surface(self, yig: Yig) -> float:
+        layer = next((layer for layer in self.layers if layer.key == yig.support_layer), None)
+        return self.surface_height(yig.x, yig.y) if layer is None else layer.z1
+
+    def yig_center_z(self, yig: Yig) -> float:
+        return self.yig_surface(yig) + yig.lift + yig.radius if yig.z is None else yig.z
+
     def bottom(self) -> float:
         return min((l.z0 for l in self.layers if l.visible), default=0.0)
 
@@ -336,14 +433,28 @@ class Scene:
         self.waves.append(wave)
         return wave
 
-    def add_wave3d(self) -> Wave:
-        """A sine in board space: along the board's long side, at the top of the stack."""
-        outline = self.board_outline()
-        minx, miny, maxx, maxy = outline.bounds if not outline.is_empty else (0, 0, 10, 10)
-        cy, z = (miny + maxy) / 2, self.top
-        span = maxx - minx
+    def add_wave3d(self, start=None, end=None) -> Wave:
+        """A sine along two picked points or the principal axis of the guide."""
+        z = self.top
+        if start is None or end is None:
+            guide = next((layer for layer in self.layers if layer.key == "guide" and
+                          not layer.geometry.is_empty), None)
+            outline = guide.geometry if guide is not None else self.board_outline()
+            rectangle = outline.minimum_rotated_rectangle
+            if rectangle.geom_type != "Polygon" or rectangle.is_empty:
+                start, end = (1, 5), (9, 5)
+            else:
+                corners = list(rectangle.exterior.coords)
+                a, b = max(zip(corners, corners[1:]), key=lambda pair: math.dist(*pair))
+                dx, dy = 0.4 * (b[0] - a[0]), 0.4 * (b[1] - a[1])
+                center = rectangle.centroid
+                start, end = sorted(((center.x - dx, center.y - dy), (center.x + dx, center.y + dy)))
+            if guide is not None:
+                z = guide.z1
         wave = Wave(self.new_id(), 0.0, 0.0, 1.0, 1.0, cycles=3.0, mode="3d",
-                    p0=[minx + span * 0.1, cy, z], p1=[maxx - span * 0.1, cy, z], amplitude=self._size() * 0.15)
+                    p0=[start[0], start[1], z], p1=[end[0], end[1], z], amplitude=self._size() * 0.15)
+        if looks_flat(wave, self.camera):       # "auto": swing sideways when an upward swing would look flat
+            wave.swing = "plane"
         self.waves.append(wave)
         return wave
 
@@ -385,7 +496,7 @@ class Scene:
             row["geometry"] = wkt.loads(row["geometry"])
             layers.append(Layer(**row))
         scene = cls(mode=data["mode"], layers=layers, holes=wkt.loads(data["holes"]),
-                    yigs=[Yig(**y) for y in data["yigs"]], coils=[Coil(**c) for c in data["coils"]],
+                    yigs=[Yig(**{"show_spins": True, **y}) for y in data["yigs"]], coils=[Coil(**c) for c in data["coils"]],
                     waves=[Wave(**w) for w in data["waves"]], camera=Camera(**data["camera"]),
                     source=data.get("source", ""), _next_id=int(data.get("next_id", 1)))
         scene.update_levels()

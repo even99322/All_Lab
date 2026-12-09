@@ -158,11 +158,13 @@ class DeBackgroundDialog(QDialog):
             QMessageBox.information(self, "Database required", "Open a Database in the Browser before selecting Data.")
             return
         current = getattr(self, f"{role}_path")
-        picker = DataPickerDialog(
+        other = self.target_path if role == "background" else getattr(self, "background_path", None)
+        picker = DataPickerDialog(                     # v1.0.11: the background usually sits beside the target
             result,
             "Select Target Data" if role == "target" else "Select Background Data",
             preselected_path=current,
             parent=self,
+            start_beside=other,
         )
         if picker.exec() == QDialog.Accepted and picker.selected_entry is not None:
             self._set_source(role, picker.selected_entry.absolute_path)

@@ -123,6 +123,8 @@ def test_viewer_menu_and_toolbar_share_actions_with_window_local_ownership(qapp)
             window.show_x_cut_action, window.show_y_cut_action,
         }
 
+    if not BIG_FILE.exists():
+        pytest.skip("Real data file unavailable")
     left.open_file(str(BIG_FILE))
     right.open_file(str(BIG_FILE))
     left.metadata_action.trigger()

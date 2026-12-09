@@ -115,11 +115,11 @@ def test_main_window_opens_big_file_and_navigates_sweep(qapp):
 
     assert win.experiment is not None
     assert win.experiment.format_variant == "trace_log_channel"
-    assert win.entry_spin.maximum() == 854  # 855 entries, 0-indexed
+    assert win.entry_spin.maximum() == 855  # 855 entries, counted from 1 (2026-12-05)
     assert win.entry_spin.isVisible() is True
 
     # move to entry 500 and confirm the plot + label update accordingly
-    win.entry_spin.setValue(500)
+    win.entry_spin.setValue(501)
     assert "Average Current" in win.entry_label.text()
 
     curve = win.plot_widget._curve

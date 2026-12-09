@@ -207,15 +207,29 @@ def test_icon_validity_is_cached_for_large_item_views(qapp, monkeypatch):
 
 
 def test_buttons_use_glass_and_capsule_hover_is_round(qapp):
+    """v1.0.11: the glass body is painted on a G3 outline (app/solara/frames.py); the stylesheet keeps the
+    button metrics, and buttons inside glass capsules keep their round hover lens."""
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtWidgets import QPushButton
+
+    from app.solara.frames import paint_glass_control
     from app.theme import DARK, LIGHT, TOOLBAR_ICON_SIZE, _stylesheet
 
     for colors in (LIGHT, DARK):
         sheet = _stylesheet(colors)
         assert "QPushButton, QToolButton {" in sheet
-        assert "qlineargradient" in sheet and "border-radius: 10px" in sheet
-        # Buttons inside glass capsules hover as a circle, not a rectangle.
+        assert "border-radius: 10px; padding: 3px 12px; min-height: 18px;" in sheet
         assert f"border-radius: {TOOLBAR_ICON_SIZE // 2 + 4}px" in sheet
         assert "QWidget#browserGlassToolbar QToolButton:hover" in sheet
+    button = QPushButton("Glass")
+    button.resize(120, 30)
+    image = QImage(120, 30, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(image)
+    paint_glass_control(button, painter)
+    painter.end()
+    assert image.pixelColor(0, 0).alpha() == 0            # the corner is cut (G3)
+    assert image.pixelColor(60, 15).alpha() > 0           # the body is there (dark glass is faint)
 
 
 def test_light_glass_has_visible_bevel_on_uniform_backdrop(qapp):

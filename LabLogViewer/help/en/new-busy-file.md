@@ -1,5 +1,5 @@
 # "File temporarily busy" on a network drive
-> What the message means, why the file is not damaged, and what to do. New in 2.0.
+> What the message means, why the file is not damaged, and what to do.
 
 ## Shortest procedure
 1. **Read the message.** Opening a file on a network drive (NAS) can answer *unable to lock file, errno = 35*. LabLogViewer now reads files without file locks and retries several times; if the drive still does not answer it shows **File temporarily busy**. ![](new_busy_dialog.png)

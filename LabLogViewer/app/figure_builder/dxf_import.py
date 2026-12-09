@@ -4,6 +4,7 @@ Layer rules (layer names are case-insensitive):
     Microstrip (MS):   b = board, g = guide, h = screw hole
     Coplanar (CPW):    db = down board, ub = up board, g = guide, h = screw hole, v = via
 The mode is CPW when any of db / ub / v is present, otherwise MS.
+An explicit role mapping in the DXF can override those naming rules.
 
 Drawings are often made of loose LINE / open LWPOLYLINE pieces. Endpoints that
 are closer than the snap tolerance are joined, the linework is split at every
@@ -26,11 +27,58 @@ REQUIRED_VERSION = "AC1027"                  # AutoCAD 2013 DXF
 MS_LAYERS = ("b", "g", "h")
 CPW_LAYERS = ("db", "ub", "g", "h", "v")
 KNOWN = set(MS_LAYERS) | set(CPW_LAYERS)
+LAYERS_BY_MODE = {"MS": MS_LAYERS, "CPW": CPW_LAYERS}
+MAPPING_RECORD = "LABLOGVIEWER_3D_LAYERS"
 ARC_SEGMENTS = 64
 
 
 class DxfImportError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class LayerMapping:
+    mode: str
+    sources: dict[str, str]  # role -> source DXF layer name
+
+
+def read_layer_mapping(doc) -> LayerMapping | None:
+    record = doc.rootdict.get(MAPPING_RECORD)
+    if record is None or record.dxftype() != "XRECORD":
+        return None
+    values = [tag.value for tag in record.tags if tag.code == 1]
+    if not values or values[0] not in LAYERS_BY_MODE or len(values) % 2 == 0:
+        return None
+    mode = values[0]
+    roles = LAYERS_BY_MODE[mode]
+    return LayerMapping(mode, {role: source for role, source in zip(values[1::2], values[2::2])
+                               if role in roles and source})
+
+
+def write_layer_mapping(doc, mapping: LayerMapping | None) -> None:
+    if mapping is None:
+        if MAPPING_RECORD in doc.rootdict:
+            doc.rootdict.remove(MAPPING_RECORD)
+        return
+    if doc.dxfversion < "AC1015":
+        raise DxfImportError("Custom 3D layer mapping requires an R2000 or newer DXF.")
+    if mapping.mode not in LAYERS_BY_MODE:
+        raise DxfImportError("Choose MS or CPW for the 3D layer mapping.")
+    layer_names = {layer.dxf.name.casefold(): layer.dxf.name for layer in doc.layers}
+    used = set()
+    tags = [(1, mapping.mode)]
+    for role, source in mapping.sources.items():
+        name = source.casefold()
+        if role not in LAYERS_BY_MODE[mapping.mode] or name not in layer_names or name in used:
+            raise DxfImportError("Assign each 3D role to a different existing DXF layer.")
+        tags.extend(((1, role), (1, layer_names[name])))
+        used.add(name)
+    record = doc.rootdict.get(MAPPING_RECORD)
+    if record is None:
+        record = doc.rootdict.add_xrecord(MAPPING_RECORD)
+    if record.dxftype() != "XRECORD":
+        raise DxfImportError("The 3D layer mapping entry is not a DXF XRECORD.")
+    record.reset(tags)
 
 
 @dataclass
@@ -41,6 +89,7 @@ class ImportedDrawing:
     warnings: list[str] = field(default_factory=list)
     ignored_layers: list[str] = field(default_factory=list)
     tolerance: float = 0.0
+    layer_sources: dict[str, str] = field(default_factory=dict)
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -170,11 +219,23 @@ def auto_tolerance(extent: float) -> float:
 
 def import_dxf(path: str | Path, tolerance: float | None = None) -> ImportedDrawing:
     import ezdxf
+    from ezdxf.units import conversion_factor
 
     try:
         doc = ezdxf.readfile(str(path))
+        scale = conversion_factor(doc.units, ezdxf.units.MM) if doc.units else 1.0
     except (OSError, ezdxf.DXFStructureError) as error:
         raise DxfImportError(f"Cannot read the DXF file: {error}") from error
+    except (TypeError, ValueError) as error:
+        raise DxfImportError(str(error)) from error
+    return drawing_from_document(doc, tolerance=tolerance, scale=scale)
+
+
+def drawing_from_document(doc, *, tolerance: float | None = None, scale: float = 1.0,
+                          mapping: LayerMapping | None = None) -> ImportedDrawing:
+    """Build the solid preview from DXF model space, including an unsaved edit."""
+    mapping = mapping if mapping is not None else read_layer_mapping(doc)
+    role_by_layer = {source.casefold(): role for role, source in mapping.sources.items()} if mapping else None
     warnings: list[str] = []
     if doc.dxfversion != REQUIRED_VERSION:
         warnings.append(f"The file is saved as {doc.dxfversion}, not AutoCAD 2013 ({REQUIRED_VERSION}); "
@@ -184,22 +245,28 @@ def import_dxf(path: str | Path, tolerance: float | None = None) -> ImportedDraw
     ignored: set[str] = set()
     skipped_types: set[str] = set()
     for entity in doc.modelspace():
-        layer = str(entity.dxf.layer).strip().lower()
+        if entity.dxftype() == "DIMENSION":
+            continue
+        source_layer = str(entity.dxf.get("layer", "0"))
+        layer = (source_layer.strip().casefold() if role_by_layer is None
+                 else role_by_layer.get(source_layer.casefold()))
         if layer not in KNOWN:
-            ignored.add(str(entity.dxf.layer))
+            ignored.add(source_layer)
             continue
         pieces = _entity_pieces(entity)
         if pieces is None:
             skipped_types.add(entity.dxftype())
             continue
-        closed.setdefault(layer, []).extend(pieces[0])
-        opened.setdefault(layer, []).extend(pieces[1])
+        for destination, source in ((closed, pieces[0]), (opened, pieces[1])):
+            destination.setdefault(layer, []).extend(
+                [[(x * scale, y * scale) for x, y in path] for path in source]
+            )
     if skipped_types:
         warnings.append("Ignored entity types: " + ", ".join(sorted(skipped_types)))
-    present = {name for name in set(closed) | set(opened) if closed.get(name) or opened.get(name)}
+    present = {name for name in closed.keys() | opened.keys() if closed.get(name) or opened.get(name)}
     if not present:
-        raise DxfImportError("No known layers (b, g, h or db, ub, g, h, v) were found.")
-    mode = "CPW" if present & {"db", "ub", "v"} else "MS"
+        raise DxfImportError("No 3D contours were found. Use Edit DXF → 3D layer mapping to assign drawing layers.")
+    mode = mapping.mode if mapping else ("CPW" if present & {"db", "ub", "v"} else "MS")
     all_points = [p for name in present for line in closed.get(name, []) + opened.get(name, []) for p in line]
     xs, ys = zip(*all_points)
     extent = max(max(xs) - min(xs), max(ys) - min(ys), 1e-9)
@@ -207,6 +274,9 @@ def import_dxf(path: str | Path, tolerance: float | None = None) -> ImportedDraw
     layers: dict[str, BaseGeometry] = {}
     for name in sorted(present):
         shapes = [Polygon(p) for p in closed.get(name, []) if len(p) >= 3]
+        layer_name = f"{name} ← {mapping.sources[name]}" if mapping else name
+        if any(not shape.is_valid for shape in shapes):
+            warnings.append(f"Layer {layer_name}: a closed contour is invalid (check crossings or repeated points).")
         shapes = [s if s.is_valid else s.buffer(0) for s in shapes]
         lines = _snap_endpoints(opened.get(name, []), tolerance)
         faces = _even_odd_faces(lines, tolerance)
@@ -218,12 +288,14 @@ def import_dxf(path: str | Path, tolerance: float | None = None) -> ImportedDraw
             geometry = geometry.union(unary_union(faces)) if not geometry.is_empty else unary_union(faces)
         layers[name] = _clean(geometry)
         if layers[name].is_empty:
-            warnings.append(f"Layer {name}: no closed outline was found.")
+            warnings.append(f"Layer {layer_name}: no closed outline was found.")
     required = {"b", "g"} if mode == "MS" else {"db", "ub", "g"}
     for name in sorted(required - present):
-        warnings.append(f"Layer {name} is missing ({mode} mode).")
+        label = mapping.sources.get(name) if mapping else None
+        warnings.append(f"Layer {name}{f' ← {label}' if label else ''} is missing ({mode} mode).")
     return ImportedDrawing(mode=mode, layers=layers, version=doc.dxfversion, warnings=warnings,
-                           ignored_layers=sorted(ignored), tolerance=tolerance)
+                           ignored_layers=sorted(ignored), tolerance=tolerance,
+                           layer_sources=dict(mapping.sources) if mapping else {})
 
 
 def holes_of(drawing: ImportedDrawing) -> BaseGeometry:

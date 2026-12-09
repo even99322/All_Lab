@@ -1,5 +1,5 @@
 # 2D 熱圖的 X／Y 對調
-> 一個按鈕把熱圖轉 90 度：原本的 X 軸變成 Y，反之亦然。2.0 新增。
+> 一個按鈕把熱圖轉 90 度：原本的 X 軸變成 Y，反之亦然。
 
 ## 最短流程
 1. **切到 2D。** 把 **Plot Mode（繪圖模式）** 設為 **2D Heatmap**，在 **PLOT SETTINGS** 選 Z、X、Y；**Swap X / Y** 在 Y 下方。 ![](new_swap_button.png)

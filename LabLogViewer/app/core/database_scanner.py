@@ -71,6 +71,7 @@ class LogEntry:
     metadata_complete: bool = True
     file_tags: list[str] | None = None     # tag names stored in the file's /Tags group; None = not read
     file_star: bool | None = None          # the root attribute 'star' (missing = False); None = not read
+    comment: str | None = None             # v1.0.11: the file's comment (for automatic Tag rules); None = not read
 
     @property
     def folder_parts(self) -> tuple[str, ...]:
@@ -233,6 +234,7 @@ class DatabaseScanner:
             "error_message": entry.error_message, "size_bytes": entry.size_bytes, "mtime": entry.mtime,
             "creation_time": entry.creation_time, "sweep_dimension": entry.sweep_dimension,
             "metadata_complete": True, "file_tags": entry.file_tags, "file_star": entry.file_star,
+            "comment": entry.comment,
         }
 
     @staticmethod
@@ -429,6 +431,10 @@ class DatabaseScanner:
                     file_star = bool(reader.get_attrs("/").get("star", False))
                 except Exception:
                     file_star = None
+                comment = getattr(experiment, "comment", None)
+                if isinstance(comment, bytes):
+                    comment = comment.decode("utf-8", "replace")
+                comment = None if comment is None else str(comment)[:4000]
             finally:
                 experiment.close()  # closes `reader` too
             return LogEntry(
@@ -436,7 +442,7 @@ class DatabaseScanner:
                 log_name=log_name, status="ok", error_message=None,
                 size_bytes=size_bytes, mtime=mtime,
                 creation_time=creation_time, sweep_dimension=sweep_dimension, file_tags=file_tags,
-                file_star=file_star,
+                file_star=file_star, comment=comment,
             )
         except (HDF5ReadError, UnsupportedLabberFormat) as e:
             if reader is not None:

@@ -228,3 +228,33 @@ def test_small_folder_shows_everything(qapp, tmp_path):
     assert browser.data_list.topLevelItemCount() == 40
     assert browser._select_relative_path("m0039.hdf5")
     browser.close()
+
+
+def test_a_copy_slow_enough_to_show_progress_still_opens(qapp, monkeypatch):
+    """2026-12-05: closing the progress window emitted canceled(), so the file only opened on a second click."""
+    from app.core import net_cache
+    from app.gui import net_fetch
+
+    def slow(path, progress=None, cancel=None, max_bytes=0):
+        for i in range(8):
+            time.sleep(0.08)
+            if progress:
+                progress(i + 1, 8)
+        return path
+
+    monkeypatch.setattr(net_cache, "needs_copy", lambda *a, **k: True)
+    monkeypatch.setattr(net_cache, "ensure_local", slow)
+    assert net_fetch.fetch(None, "/nas/slow.hdf5") is True
+
+
+def test_cache_limit_defaults_to_5_gb_and_is_set_in_settings(tmp_path, monkeypatch):
+    from app.core import net_cache
+
+    monkeypatch.delenv("LABLOGVIEWER_NET_CACHE_GB", raising=False)
+    monkeypatch.setenv("LABLOGVIEWER_PREFS_FILE", str(tmp_path / "prefs.ini"))
+    monkeypatch.setenv("LABLOGVIEWER_NET_CACHE_DIR", str(tmp_path / "cache"))
+    assert net_cache.limit_gb() == 5
+    net_cache.set_limit_gb(200000)                                      # no upper bound
+    assert net_cache.limit_gb() == 200000
+    net_cache.set_limit_gb(1)
+    assert net_cache.limit_bytes() == 1 << 30

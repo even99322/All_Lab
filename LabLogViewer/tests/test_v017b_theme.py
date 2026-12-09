@@ -54,8 +54,10 @@ def test_browser_and_settings_controls_share_one_theme_mode(qapp, tmp_path):
             browser.debackground_button
         )
         assert browser.APPEARANCE_CYCLE == ("light", "dark", "system")
-        assert [settings.appearance_combo.itemData(i)
-                for i in range(settings.appearance_combo.count())] == ["light", "dark", "system"]
+        assert [settings.style_combo.itemData(i)                  # v2.2: Solara styles + liquid glass
+                for i in range(settings.style_combo.count())] == ["moonlight", "solar", "daylight", "glass"]
+        assert [settings.shade_combo.itemData(i)
+                for i in range(settings.shade_combo.count())] == ["system", "light", "dark"]
         # v0.19A: clicking the Settings menu opens Settings directly (one fallback item, no sub-items).
         assert [action.text() for action in browser.settings_menu.actions()] == ["Settings..."]
         assert not any(action.menu() for action in browser.settings_menu.actions())
@@ -65,18 +67,18 @@ def test_browser_and_settings_controls_share_one_theme_mode(qapp, tmp_path):
         assert manager.mode == "light"
         browser.appearance_toggle_button.click()
         assert manager.mode == "dark"
-        assert settings.appearance_combo.currentData() == "dark"
+        assert settings.style_combo.currentData() == "glass" and settings.shade_combo.currentData() == "dark"
         assert qapp.palette().color(qapp.palette().ColorRole.Window).name() == DARK.window.lower()
 
-        settings.appearance_combo.setCurrentIndex(0)
+        settings.shade_combo.setCurrentIndex(settings.shade_combo.findData("light"))
         assert manager.mode == "light"
         assert browser.appearance_toggle_button.property("appearanceMode") == "light"
         assert qapp.palette().color(qapp.palette().ColorRole.Window).name() == LIGHT.window.lower()
 
-        settings.appearance_combo.setCurrentIndex(2)
+        settings.shade_combo.setCurrentIndex(settings.shade_combo.findData("system"))
         assert manager.mode == "system"
         assert json.loads(settings_path.read_text())["general"]["appearance"] == "system"
-        assert settings.appearance_combo.currentData() == "system"
+        assert settings.shade_combo.currentData() == "system"
         assert browser.appearance_toggle_button.property("appearanceMode") == "system"
         assert browser.scanner_root is None
         assert browser.scan_result is None
@@ -144,10 +146,10 @@ def test_scientific_and_export_plot_appearance_persist_independently(tmp_path):
     store = SettingsStore(path)
     assert store.scientific_plot_appearance() == "white"
     assert store.export_plot_background() == "white"
-    store.set_scientific_plot_appearance("dark")
+    store.set_scientific_plot_appearance("theme")
     store.set_export_plot_background("white")
     restored = SettingsStore(path)
-    assert restored.scientific_plot_appearance() == "dark"
+    assert restored.scientific_plot_appearance() == "theme"
     assert restored.export_plot_background() == "white"
     with pytest.raises(ValueError):
         store.set_scientific_plot_appearance("system")
@@ -172,22 +174,23 @@ def test_appearance_page_is_independent_from_quick_theme(qapp, tmp_path):
         browser._open_settings("appearance")
         settings = browser._settings_dialog
         assert settings is not None and settings.pages.currentIndex() == SettingsDialog.PAGES.index("appearance")
-        assert [settings.scientific_plot_combo.itemData(i) for i in range(2)] == ["white", "dark"]
-        assert [settings.export_plot_combo.itemData(i) for i in range(2)] == ["white", "dark"]
+        assert [settings.scientific_plot_combo.itemData(i) for i in range(2)] == ["theme", "white"]
+        assert [settings.export_plot_combo.itemData(i) for i in range(2)] == ["theme", "white"]
 
-        settings.scientific_plot_combo.setCurrentIndex(1)
-        settings.export_plot_combo.setCurrentIndex(0)
-        settings.appearance_combo.setCurrentIndex(1)
+        settings.scientific_plot_combo.setCurrentIndex(0)                  # follow the theme
+        settings.export_plot_combo.setCurrentIndex(1)                      # always white
+        settings.shade_combo.setCurrentIndex(settings.shade_combo.findData("dark"))
         assert manager.mode == "dark"
-        assert manager.scientific_plot_appearance == "dark"
+        assert manager.scientific_plot_appearance == "theme"
         assert manager.export_plot_background == "white"
         assert browser.appearance_toggle_button.property("appearanceMode") == "dark"
         assert json.loads((tmp_path / "settings.json").read_text())["general"] == {
             "language": "en", "appearance": "dark",
-            "scientific_plot_appearance": "dark", "export_plot_background": "white",
+            "scientific_plot_appearance": "theme", "export_plot_background": "white",
             "glass_thickness": 0.5, "glass_frost": 0.25, "three_d_profile": "balanced",
             "three_d_export_style": "publication", "app_icon": 5,
-            "three_d_icon": 3, "three_d_icon_sync": False,
+            "three_d_icon": 5, "three_d_icon_sync": False, "three_d_icon_v1011": True,
+            "solara_switch_v1011": True,
         }
 
         # Glass dials on the page and in the Browser toolbar stay in sync.
@@ -248,7 +251,11 @@ def test_app_theme_and_plot_appearance_are_independent(qapp, tmp_path):
         assert "e6e6e6" in heatmap.plot_item.titleLabel.item.toHtml().lower()
         assert "e6e6e6" in heatmap.color_bar.getAxis("left").label.toHtml().lower()
         manager.set_mode("light")
-        assert line._plot_colors == DARK_PLOT
+        qapp.processEvents()
+        from app.palette import APP_LIGHT, _tint_plot
+
+        # "follow theme": plots follow the app back to light -- since v1.1.0 a tint of the light window, not white
+        assert line._plot_colors.background == _tint_plot(APP_LIGHT.window) != WHITE_PLOT.background
         assert heatmap.img_item.image is source_image
         assert np.array_equal(line._trace_data[0][1], source_values)
         assert np.array_equal(heatmap._grid.z_values, grid_values)
@@ -273,7 +280,8 @@ def test_export_renders_target_plot_appearance_then_restores_display(qapp, tmp_p
     previous_palette = qapp.palette()
     previous_stylesheet = qapp.styleSheet()
     manager = ThemeManager(qapp, SettingsStore(tmp_path / "settings.json"), qapp)
-    manager.set_scientific_plot_appearance("dark")
+    manager.set_mode("dark")                                   # plots follow the dark glass shade
+    manager.set_scientific_plot_appearance("theme")
     manager.set_export_plot_background("white")
     host = QWidget()
     layout = QVBoxLayout(host)
@@ -367,11 +375,18 @@ def test_analysis_fit_controls_remain_present_and_scrollable(qapp):
 
     window = MainWindow()
     try:
-        titles = {group.title() for group in window.control_scroll.widget().findChildren(QGroupBox)}
-        assert {
-            "DATA", "PREPROCESSING", "FIT MODEL", "FIT SETTINGS", "SINGLE FIT",
-            "OUTPUT", "CONTINUOUS FIT SETTINGS",
-        } <= titles
+        # Step layout: the DATA widgets form the shared data strip and the SINGLE FIT buttons the action bar;
+        # the other groups sit in the step settings panel or the rows the strip opens.
+        titles = {group.title() for group in window.findChildren(QGroupBox)}
+        assert {"PREPROCESSING", "FIT MODEL", "FIT SETTINGS", "CONTINUOUS FIT SETTINGS"} <= titles  # OUTPUT: export window (v1.1.0)
+        assert {group.title() for group in window.control_scroll.widget().findChildren(QGroupBox)} >= {
+            "FIT MODEL", "FIT SETTINGS", "CONTINUOUS FIT SETTINGS"}
+        for name in ("cmb_s", "cmb_axis", "spin_scale", "slider_idx", "spin_idx", "spin_f1", "spin_f2", "btn_full",
+                     "chk_zoom"):
+            assert window.data_strip.isAncestorOf(getattr(window, name)), name
+        for name in ("btn_guess", "btn_preview", "btn_fit", "btn_cancel", "btn_apply", "btn_copy", "btn_export"):
+            assert window.action_stack.isAncestorOf(getattr(window, name)), name
+        assert window.output_row.isHidden() and window.btn_output_toggle.isHidden()   # v1.1.0: in the export window
         for name in (
             "cmb_s", "cmb_axis", "spin_f1", "spin_f2", "chk_spike", "txt_excl",
             "btn_library", "btn_builder", "chk_weight", "cmb_method", "cmb_loss",
@@ -395,7 +410,8 @@ def test_analysis_plots_keep_selected_style_after_replot_and_export(qapp, tmp_pa
     previous_palette = qapp.palette()
     previous_stylesheet = qapp.styleSheet()
     manager = ThemeManager(qapp, SettingsStore(tmp_path / "settings.json"), qapp)
-    manager.set_scientific_plot_appearance("dark")
+    manager.set_mode("dark")                                   # plots follow the dark glass shade
+    manager.set_scientific_plot_appearance("theme")
     manager.set_export_plot_background("white")
     monkeypatch.setattr(plots, "get_theme_manager", lambda: manager)
 

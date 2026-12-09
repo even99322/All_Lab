@@ -284,23 +284,17 @@ class CompanionPanel(QFrame):
             else:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(backpack.payload_path(item))))
 
-    @staticmethod
-    def _as_text(item: dict) -> str:
-        if item["kind"] == "text":
-            return item.get("text", "")
-        return item.get("path") or str(backpack.payload_path(item) or item["title"])
-
     def _bag_copy(self) -> None:
         sel = self._selected_bag()
-        if len(sel) == 1 and sel[0]["kind"] == "image":
-            from PySide6.QtGui import QImage
-
-            QGuiApplication.clipboard().setImage(QImage(str(backpack.payload_path(sel[0]))))
-        elif sel:
-            QGuiApplication.clipboard().setText("\n".join(self._as_text(i) for i in sel))
+        if sel:
+            mime = bag_mime_data(sel)
+            if mime is not None:
+                QGuiApplication.clipboard().setMimeData(mime)
 
     def _bag_copy_all(self) -> None:
-        QGuiApplication.clipboard().setText("\n".join(self._as_text(i) for i in backpack.items()))
+        mime = bag_mime_data(backpack.items())
+        if mime is not None:
+            QGuiApplication.clipboard().setMimeData(mime)
 
     def _bag_export(self) -> None:
         sel = self._selected_bag()
@@ -394,3 +388,40 @@ class CompanionPanel(QFrame):
             y = geo.bottom() + 6
         self.move(x, y)
         self.show()
+
+
+def bag_mime_data(items: list[dict]):
+    """Clipboard contents for backpack items, copied like files in Finder / Explorer (not as path text).
+
+    Pictures, files and measurements → file URLs (Windows: a file drop list; macOS: file URLs), so pasting
+    into Finder / Explorer gives the files and Word, PowerPoint, chat programs insert them. A single picture
+    also goes on as the image itself. Text items → plain text; path text is never added, so other programs
+    do not paste paths. Missing files are skipped. None when there is nothing to copy."""
+    from PySide6.QtCore import QMimeData
+    from PySide6.QtGui import QImage
+
+    urls, texts, images = [], [], []
+    for item in items:
+        if item.get("kind") == "text":
+            if item.get("text"):
+                texts.append(item["text"])
+            continue
+        path = Path(item["path"]) if item.get("kind") == "measurement" and item.get("path") \
+            else backpack.payload_path(item)
+        if path is None or not path.exists():
+            continue
+        urls.append(QUrl.fromLocalFile(str(path.resolve())))
+        if item.get("kind") == "image":
+            images.append(path)
+    if not urls and not texts:
+        return None
+    mime = QMimeData()
+    if urls:
+        mime.setUrls(urls)
+    if len(items) == 1 and len(images) == 1:
+        image = QImage(str(images[0]))
+        if not image.isNull():
+            mime.setImageData(image)
+    if texts:
+        mime.setText("\n\n".join(texts))
+    return mime

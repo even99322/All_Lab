@@ -6,6 +6,8 @@ the shortcut off. Open Viewers rebind at once (``notifier.changed``).
 
 from __future__ import annotations
 
+from app.core.prefs import prefs
+
 from PySide6.QtCore import QObject, QSettings, Signal
 
 # (action, default key) — the order is the order in Settings
@@ -25,7 +27,7 @@ DEFAULTS = dict(ACTIONS)
 
 
 def _settings() -> QSettings:
-    return QSettings("CCU QEL", "LabLogViewer")
+    return prefs()
 
 
 def key_for(action: str) -> str:
