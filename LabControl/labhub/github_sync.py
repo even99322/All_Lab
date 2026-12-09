@@ -5,6 +5,7 @@
     POST /api/platform/console/github/fetch      {publish: bool} → 下載線上還沒有的檔案到暫存（跟上傳的一樣列在「發佈更新」），
                                                    publish = true 時下載完直接發佈（Hub 最後才更新）
     PUT  /api/platform/console/github/auto       {auto: bool} → 每 30 分鐘檢查一次，有新版自動下載並發佈
+                                                   （1.0.51：Hub、論文庫只下載到暫存，不自動發佈）
 
 GitHub repo 是公開的，不需要 token（每小時 60 次 API 查詢；結果快取 60 秒）。``LABHUB_GITHUB_TOKEN`` 可以給 token，
 ``LABHUB_GITHUB_REPO`` / ``LABHUB_GITHUB_API`` 改 repo / API 位址（測試用）。只用標準函式庫。
@@ -178,7 +179,7 @@ class GithubSync:
         if auto:
             failed = self.config().get("failed") or {}
             files = [f for f in files if time.time() - float(failed.get(f["name"], 0)) > RETRY_FAILED_S]
-        job = {"id": secrets.token_hex(4), "by": by, "publish": bool(publish), "started": time.time(),
+        job = {"id": secrets.token_hex(4), "by": by, "publish": bool(publish), "auto": bool(auto), "started": time.time(),
                "done": not files, "files": [{"name": f["name"], "size": f["size"], "got": 0, "status": "等待",
                                             "item": None} for f in files], "message": "" if files else "線上都是最新版"}
         with self.lock:
@@ -240,6 +241,10 @@ class GithubSync:
             # Hub 最後才更新（它會重新啟動）
             for it in sorted(staged, key=lambda x: x.get("target") == "hub"):
                 idx = next(k for k, x in enumerate(job["files"]) if x.get("item") == it["id"])
+                if job.get("auto") and it.get("kind") == "web":
+                    # 1.0.51：repo 有其他協作者時，GitHub 上的 Hub / 論文庫更新不自動套用，等站長在控制台按發佈
+                    self._set(job, idx, status="已下載：Hub / 論文庫要站長在「發佈更新」按發佈")
+                    continue
                 self._set(job, idx, status="發佈中")
                 try:
                     r = self.console.publish(it["id"], f"{job['by']}（GitHub）")

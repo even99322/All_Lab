@@ -10,4 +10,6 @@
 
 版本號取自 `LabControl/labcontrol/__init__.py`、`LabLogViewer/app/__init__.py`。產生的檔案在該次執行的 **Artifacts**（下載後解壓），拖進平台網頁「控制台」→「全部發佈」。
 
+多人開發：先讀 [CLAUDE.md](CLAUDE.md)（共同說明）、[RELEASING.md](RELEASING.md)（各模組發佈規則）、[PROGRESS.md](PROGRESS.md)（進度）。
+
 注意：這個 repo 是公開的，**不要放 token、密碼**。Hub token 在各電腦的「設定 ▾ → Hub 連線設定…」或 `LAB/settings.yaml` 的 `remote.token` 填。

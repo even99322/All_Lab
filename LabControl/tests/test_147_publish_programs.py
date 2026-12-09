@@ -204,3 +204,37 @@ def test_github_release_for_registered_program(tmp_path, monkeypatch):
         psrv.shutdown()
         gsrv.shutdown()
         packages.set_registry({}, {})
+
+
+def test_github_auto_never_publishes_hub(tmp_path, monkeypatch):
+    """1.0.51：repo 有協作者時，GitHub 上的 Hub 更新在自動模式只下載到暫存，等站長按發佈。"""
+    import threading
+
+    from labhub.server import Config, make_server
+    from tests import fake_paperlib
+    from tests.test_113 import _fake_github
+
+    hubzip = zbytes({"labhub/server.py": "", "labhub/__init__.py": '__version__ = "9.9.9"'})
+    assets = {"LabControlHub_v9.9.9.zip": hubzip, "LabLogViewer_v1.0.12_windows-setup.exe": b"MZ" + b"z" * 50}
+    tags = {"hub-v9.9.9": ["LabControlHub_v9.9.9.zip"], "lablogviewer-v1.0.12": ["LabLogViewer_v1.0.12_windows-setup.exe"]}
+    gsrv, gurl, hits = _fake_github(assets, tags)
+    monkeypatch.setenv("LABHUB_GITHUB_API", gurl)
+    monkeypatch.setenv("LABHUB_GITHUB_REPO", "o/r")
+    psrv, _, purl = fake_paperlib.start()
+    srv, state = make_server(Config(tmp_path / "hub", token="t", paperlib_url=purl, agent_url="http://127.0.0.1:9"),
+                             "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        gh = state.console.github
+        gh._save_cfg(auto=True, auto_by="boss")
+        gh.auto_once()
+        st = {f["name"]: f["status"] for f in gh.job_view()["files"]}
+        assert st["LabLogViewer_v1.0.12_windows-setup.exe"].startswith("✔")
+        assert "站長" in st["LabControlHub_v9.9.9.zip"]
+        hub_items = [it for it in state.console.items() if it.get("target") == "hub"]
+        assert len(hub_items) == 1 and not hub_items[0].get("done")
+        gh._save_cfg(auto=False)
+    finally:
+        srv.shutdown()
+        psrv.shutdown()
+        gsrv.shutdown()
