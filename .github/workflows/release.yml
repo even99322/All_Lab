@@ -39,7 +39,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: echo "sha=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/${{ inputs.run_id }} --jq .head_sha)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
-        if: startsWith(inputs.tag, 'labcontrol-')
         with:
           ref: ${{ steps.build.outputs.sha }}
           path: src
@@ -69,6 +68,11 @@ jobs:
                 src/LabControl/CHANGELOG.md | sed -E 's/[[:space:]]*詳見[[:space:]]*\[[^]]*\]\([^)]*\)。?//' | sed '/./,$!d'
               echo
             fi
+            # 讀檔（lablogviewer-v*）：放 help/whats_new/<版本>.zh.md（Hub 1.0.51 起把 Release 說明當更新說明）
+            case "$TAG" in lablogviewer-v*)
+              wn="src/LabLogViewer/help/whats_new/${TAG#*-v}.zh.md"
+              if [ -f "$wn" ]; then cat "$wn"; echo; fi;;
+            esac
             echo "平台網頁「控制台 → 從 GitHub 取得新版」會直接下載這些檔案並發佈；也可以下載後拖進控制台。"
             echo
             echo "| 檔案 | 大小 | sha256 |"
@@ -77,6 +81,7 @@ jobs:
           } > notes.md
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" files/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "${TITLE:-$TAG}" --notes-file notes.md
