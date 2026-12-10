@@ -154,13 +154,6 @@ class MonitorPanel(QtWidgets.QWidget):
         self.b_trig_edit.setObjectName("monitorTriggerEdit")
         row.insertWidget(5, self.b_trig)
         row.insertWidget(6, self.b_trig_edit)
-        # 1.0.37：EP n 次方擬合（每條 trace 先去背，再擬合谷底 |S|² ∝ |f − f0|ⁿ；只讀，不動儀器）
-        self.b_ep = QtWidgets.QPushButton("⟡ EP n 擬合")
-        self.b_ep.setObjectName("monitorEPButton")
-        self.b_ep.setToolTip("開啟 EP n 次方擬合：每一點的 S21 除以已量的背景後，擬合谷底附近 |S|² ∝ |f − f0|ⁿ，"
-                             "同時看 dB、phase、IQ 與 n")
-        self.b_ep.clicked.connect(self.open_ep)
-        row.insertWidget(7, self.b_ep)
         self.b_trig.toggled.connect(self._trig_toggled)
         self.b_trig_edit.clicked.connect(self._trig_edit)
         self.trig_bar = QtWidgets.QLabel()
@@ -837,16 +830,6 @@ class MonitorPanel(QtWidgets.QWidget):
         start_thread(lambda: self._export(exp, ds, out), name="export")
 
     # ---- QC 挑選（1.0.7）------------------------------------------------------------
-    def open_ep(self) -> None:
-        from .ep_panel import ep_window
-
-        w = ep_window(bus=self.bridge.bus)
-        if getattr(self, "for_ds", None) is not None and not w.ds_info:
-            w._on_started({"dataset": self.for_ds, "run_id": getattr(self, "_own_run_id", "") or ""})
-        w.show()
-        w.raise_()
-        w.activateWindow()
-
     def open_review(self) -> None:
         """量測中提前挑（不存檔；量完會再開一次最後確認）。"""
         ds = getattr(self.runner, "dataset", None) if self.runner is not None else None

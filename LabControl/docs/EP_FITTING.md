@@ -1,7 +1,7 @@
 # EP / CPAEP 即時擬合（Lab Control 1.0.37）
 
 > **目前畫面只上線 n 次方擬合**（2026-12-09 決定先精簡）：`labcontrol/analysis/ep/power.py`＋
-> `labcontrol/apps/qt/workbench/ep_panel.py`。流程：電流 0 量大範圍背景 → 電流升上來量 EP → 每條先去背
+> `labcontrol/apps/qt/live/ep_window.py`（1.0.39 起在即時數據）。流程：電流 0 → 在 EP 視窗「📏 量背景」（大範圍、點數多）→ 電流升上來循環量測，量一筆擬合一筆 → 每條先去背
 >（頻點對不齊就插值）→ 擬合 |S|² = A·|f − f0|ⁿ + C。下面的完整零點 / pole 核心（M1）留在 `labcontrol/analysis/ep/`
 > 並有測試，但還沒接上畫面；之後要恢復時從這裡接。
 
@@ -27,11 +27,11 @@
 | `labcontrol/analysis/ep/acceptance.py` | 校驗矩陣與需求追蹤報告 | 14–18 |
 | `labcontrol/analysis/ep/synth.py` | 合成資料（F-01..F-08） | 15 |
 | `labcontrol/analysis/ep/power.py` | **目前上線**：去背＋n 次方擬合 | 08（power exponent） |
-| `labcontrol/apps/qt/workbench/ep_panel.py` | **目前上線**：n 次方擬合視窗（量測監控「⟡ EP n 擬合」；即時數據 VNA 也會送） | 12、13 |
+| `labcontrol/apps/qt/live/ep_window.py` | **目前上線**：n 次方擬合視窗（即時數據 VNA「⟡ EP n 擬合」；量背景、量一筆擬合一筆） | 12、13 |
 
 ## 用法
 
-- 即時：量測監控 →「⟡ EP n 擬合」。說明視窗「量測監控」章有操作步驟。
+- 即時：即時數據 → VNA →「⟡ EP n 擬合」。說明視窗「即時數據」章有操作步驟。
 - 離線：`python -m labcontrol.analysis.ep.replay 檔案 [--bg 背景] [--height H1] [--window 起 終] [--audit] --out 資料夾`
 - 驗收：`python -m labcontrol.analysis.ep.acceptance [--data-1209 1209 X2 CPAEP_debg.nc] [--data-0831 Data_0831 資料夾] --out 資料夾`
 

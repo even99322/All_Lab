@@ -309,6 +309,15 @@ class VNAPanel(QtWidgets.QWidget):
         self.b_plotwin.setToolTip("把曲線拿出來單獨一個視窗")
         self.b_plotwin.clicked.connect(self.popout_plots)
         row.addWidget(self.b_plotwin)
+        # 1.0.39：EP n 次方擬合（量背景、循環時量一筆擬合一筆）
+        self.b_ep = QtWidgets.QPushButton("⟡ EP n 擬合")
+        self.b_ep.setObjectName("vnaEPButton")
+        self.b_ep.setToolTip("開 EP n 次方擬合：在那裡量背景（電流先降到 0）；之後每量一條就去背、擬合 |S|² ∝ |f − f0|ⁿ，"
+                             "循環時量一筆擬合一筆")
+        self.b_ep.clicked.connect(self.open_ep)
+        row.addWidget(self.b_ep)
+        #: LivePanel 設定：回傳 [(電源群組名稱, 目前值 A)]，EP 視窗記錄每一筆的電流
+        self.current_provider = None
         bl.addLayout(row)
         # 1.0.10：trace 像 VNA 面板——每條 trace = S 參數 ＋ 格式，好幾條可以疊在同一張圖或分開
         sp0 = saved.get("sparam") or "S21"
@@ -1140,19 +1149,32 @@ class VNAPanel(QtWidgets.QWidget):
             x, data, unit = res
             self.last = (tr, x, data, unit)
             self.plots.update_data(tr, x, data, unit)
-            try:                                      # 1.0.37：EP 即時擬合視窗開著時也送過去（只讀）
-                from ..workbench.ep_panel import feed_live_vna
 
-                feed_live_vna(name, x, data, unit)
+            def schedule(extra: str = "") -> None:
+                total = time.monotonic() - t0
+                txt = f"讀取 {dt:.2f} s{extra}"
+                if cont is not None and cont == self._cont_gen and self.cont.isChecked():
+                    wait = max(0.0, float(self.interval.value()) - total)
+                    period = total + wait
+                    txt += f"　每 {period:.2f} s（{1 / period if period > 0 else 0:.1f} 次/s）"
+                    QtCore.QTimer.singleShot(int(wait * 1000), lambda c=cont: self._next(c))
+                self.rate.setText(txt)
+
+            # 1.0.39：EP n 擬合視窗開著 → 送過去；「量一筆擬合一筆」時擬合完才排下一次量測
+            ep = None
+            try:
+                from .ep_window import active_window
+
+                ep = active_window()
             except Exception:  # noqa: BLE001
-                pass
-            txt = f"讀取 {dt:.2f} s"
-            if cont is not None and cont == self._cont_gen and self.cont.isChecked():
-                wait = max(0.0, float(self.interval.value()) - dt)
-                period = dt + wait
-                txt += f"　每 {period:.2f} s（{1 / period if period > 0 else 0:.1f} 次/s）"
-                QtCore.QTimer.singleShot(int(wait * 1000), lambda c=cont: self._next(c))
-            self.rate.setText(txt)
+                ep = None
+            if ep is not None:
+                try:
+                    if ep.take_trace(name, x, data, unit, then=schedule):
+                        return
+                except Exception as e:  # noqa: BLE001
+                    self.message.emit(f"EP 擬合：{e}")
+            schedule()
 
         def fail(m):
             done()
@@ -1166,6 +1188,94 @@ class VNAPanel(QtWidgets.QWidget):
                 x, data[s], unit = be.vna_trace(name, s, True)
             return x, data, unit
         run_bg(work, ok, fail)
+
+    # ---- 1.0.39：EP 視窗 --------------------------------------------------------------------
+    def open_ep(self) -> None:
+        from .ep_window import ep_window
+
+        w = ep_window(self)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def measure_background(self, todo: List[tuple], sparam: str, n_avg: int, ok, fail) -> None:
+        """EP 背景：暫停循環 → 寫入 todo（[(參數 key, SI 值)]）→ 量 n_avg 次取複數平均 → 改回原本設定 → 恢復循環。
+
+        ok((頻率 Hz, 複數平均, 實際寫入的設定))；任何一步失敗都會試著改回原本設定再 fail(訊息)。
+        """
+        be, name = self.backend, self.name
+        if be is None or not name:
+            fail("還沒有連上 VNA")
+            return
+        missing = [k for k, _v in todo if k not in self.params or not self.params[k].get("settable")]
+        if missing:
+            fail(f"這台 VNA 不能設定：{', '.join(missing)}")
+            return
+        was_cont = self.cont.isChecked()
+        self.cont.setChecked(False)
+        self._cont_gen += 1
+        refs = {k: self.params[k]["ref"] for k, _v in todo}
+        waited = [0]
+
+        def start() -> None:
+            if self._reading:                         # 等目前這一條讀完
+                waited[0] += 1
+                if waited[0] > 600:
+                    fail("VNA 一直在讀，沒辦法開始量背景")
+                    return
+                QtCore.QTimer.singleShot(100, start)
+                return
+            self.set_busy(True)
+
+            def write(pairs, cur):
+                d = dict(pairs)
+                order = list(d)
+                if "start_freq" in d and "stop_freq" in d and cur.get("stop_freq") is not None \
+                        and d["start_freq"] >= cur["stop_freq"]:
+                    order.remove("stop_freq")
+                    order.insert(0, "stop_freq")          # 往高頻移：先設終點，免得起點 > 終點
+                for k in order:
+                    be.set(refs[k], d[k])
+
+            def work():
+                got = be.get(list(refs.values()))
+                orig = {k: got.get(r, (None, "x"))[0] for k, r in refs.items() if not got.get(r, (None, "x"))[1]}
+                try:
+                    write(todo, orig)
+                    xs, acc = None, []
+                    for _ in range(max(1, int(n_avg))):
+                        if hasattr(be, "vna_traces"):
+                            x, data, _unit = be.vna_traces(name, [sparam], True)
+                        else:
+                            x, d1, _unit = be.vna_trace(name, sparam, True)
+                            data = {sparam: d1}
+                        xs = np.asarray(x, float)
+                        acc.append(np.asarray(data[sparam], complex))
+                    S = np.mean(np.stack(acc), axis=0)
+                finally:
+                    now = dict(todo)
+                    write([(k, v) for k, v in orig.items() if v is not None], now)
+                return xs, S, {k: v for k, v in todo}
+
+            def done_ok(res):
+                self.set_busy(False)
+                self.read_params()
+                try:
+                    ok(res)
+                finally:
+                    if was_cont:
+                        self.cont.setChecked(True)
+
+            def done_fail(m):
+                self.set_busy(False)
+                self.read_params()
+                try:
+                    fail(m)
+                finally:
+                    if was_cont:
+                        self.cont.setChecked(True)
+            run_bg(work, done_ok, done_fail)
+        start()
 
     def _next(self, cont: int) -> None:
         if cont == self._cont_gen and self.cont.isChecked() and not self.busy:
