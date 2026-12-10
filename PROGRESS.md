@@ -3,22 +3,23 @@
 大家共用的進度表。開工前先讀；收工時更新自己那一行（格式：`- [模組] 內容 — @帳號 — 分支或 PR`）。
 較大的工作請開 GitHub Issue，這裡只放一行和 Issue 連結。
 
-## 目前版本（2026-12-09）
+## 目前版本（2026-12-10）
 
 | 模組 | 版本 |
 | --- | --- |
 | Hub | 1.0.51 |
-| Lab Control | 1.0.37 |
+| Lab Control | 1.0.38 |
 | LabLogViewer | 1.1.0 |
 | HFSS 自動化工具 | 3.9.5 |
 | QEL 流量監看 | 1.0.12 |
 
 ## 進行中
 
-- [Lab Control] 1.0.38：量測變慢（VNA 設定改成只在開始時檢查）、量測中 VNA 點數變了存不了檔、EP n 擬合修正；條件觸發冷卻 — @edison413220047-byte — edison413220047-byte/labcontrol-1.0.38
+- （目前沒有）
 
 ## 最近完成
 
+- [Lab Control] 1.0.38：量測變慢（VNA 設定只在開始時檢查）、量測中 VNA 點數變了存不了檔、EP n 擬合修正；條件觸發冷卻 — @edison413220047-byte — #5
 - [Lab Control] 1.0.37：EP n 次方擬合（去背＋|S|² ∝ |f − f0|ⁿ，量測監控「⟡ EP n 擬合」）；完整零點 / pole 核心在 analysis/ep 尚未接上畫面，見 `LabControl/docs/EP_FITTING.md` — @even99322
 - [Lab Control] 1.0.36：條件觸發、QC 多組合匯出、電源記住與升回、手機控制、Solara 外觀、說明；Windows 實機修正（量程、預覽重開）— @even99322
 - [LabLogViewer] 1.1.0：新分析與 EP 報告、動畫、Solara 外觀、教學；Windows 工作列圖示修正 — @even99322
