@@ -75,7 +75,10 @@ def apply(f: np.ndarray, S: np.ndarray, bg: Optional[Background], bg_min_rel: fl
         info["method"] = "same_grid"
     else:
         lo, hi = float(bg.frequency_Hz[0]), float(bg.frequency_Hz[-1])
-        if float(np.min(f)) < lo or float(np.max(f)) > hi:
+        # 1.0.38：端點容許背景頻點間隔的 1%（同一個範圍、點數不同時，端點常差 1e-6 Hz 等級的浮點誤差，
+        # 以前整條就判 BG_OOB 擬合不了）；容許範圍內用端點值（np.interp 的行為），不算外推
+        tol = 0.01 * float(np.median(np.diff(bg.frequency_Hz))) if bg.frequency_Hz.size > 1 else 0.0
+        if float(np.min(f)) < lo - tol or float(np.max(f)) > hi + tol:
             info["bg_range_Hz"] = [lo, hi]
             return None, np.zeros(f.shape, bool), ["BG_OOB"], info
         B = interpolate(bg, f, method)

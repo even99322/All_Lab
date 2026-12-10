@@ -648,6 +648,12 @@ class MonitorPanel(QtWidgets.QWidget):
     def _draw(self, shot: Dict[str, Any], index: int, setpoints: Dict[str, float]) -> None:
         if self.show_ch is None or self.show_ch not in shot or self.x is None:
             return
+        ds = getattr(self, "for_ds", None)
+        vec = next((c for c in getattr(ds, "channels", []) if c.name == self.show_ch), None)
+        if vec is not None and vec.x_values is not None and len(vec.x_values) != len(self.x):
+            self._setup_axes(ds)            # 1.0.38：開始時讀到的頻率軸重新讀過（點數不同）→ 跟著換
+        if np.size(shot[self.show_ch]) != len(self.x):
+            return                          # 點數跟頻率軸不同的一筆（不會被收進數據）：不畫，免得整排圖停住
         data = {n: np.asarray(shot[n]) for n in self.vec_names if n in shot}
         title = "　".join(f"{k} = {v * a.display_scale:.6g} {a.display_unit}"
                          for a in getattr(self, "axes", []) for k, v in setpoints.items() if k == a.name)

@@ -77,6 +77,12 @@ def test_window_requires_background_then_fits_n_per_current(win, tmp_path):
     bus.publish("run.started", run_id="r1", dataset=SimpleNamespace(channels=[ch],
                                                                     axes=[SimpleNamespace(name="magnet_X2", unit="A")]))
     assert _wait(lambda: w.cur_axis.currentText() == "magnet_X2")
+    # 1.0.38：視窗關著（隱藏）不收、不擬合
+    bus.publish("point.shot", run_id="r1", index=0, setpoints={"magnet_X2": 0.1626}, shot={"S21": trace(300e3, 1)})
+    time.sleep(0.5)
+    QtWidgets.QApplication.processEvents()
+    assert not w.frames and w.current is None
+    w.show()
     bus.publish("point.shot", run_id="r1", index=0, setpoints={"magnet_X2": 0.1626}, shot={"S21": trace(300e3, 1)})
     assert _wait(lambda: w.current is not None)
     assert "背景" in w.current["error"] and not w.history          # 沒背景不擬合

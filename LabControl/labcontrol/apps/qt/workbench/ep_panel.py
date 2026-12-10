@@ -269,7 +269,7 @@ class EPWindow(QtWidgets.QMainWindow):
         ds = p.get("dataset")
         if ds is None:
             return
-        self.ds_info = {"run_id": p.get("run_id", ""),
+        self.ds_info = {"run_id": p.get("run_id", ""), "ds": ds,
                         "x": {c.name: np.asarray(c.x_values, float) for c in ds.channels
                               if getattr(c, "vector", False) and c.x_values is not None},
                         "complex": [c.name for c in ds.channels if getattr(c, "vector", False) and getattr(c, "complex", True)],
@@ -289,12 +289,19 @@ class EPWindow(QtWidgets.QMainWindow):
         self._log(f"量測開始（{p.get('run_id', '')}）：電流軸 {self.cur_axis.currentText()}")
 
     def _on_shot(self, p: Dict[str, Any]) -> None:
-        if not self.src_monitor.isChecked() or self.paused.isChecked():
+        # 1.0.38：視窗關著（只是隱藏）就不收、不擬合（以前照樣每一筆都存原始 trace 並擬合，量測中白白吃 CPU 與記憶體）
+        if not self.isVisible() or not self.src_monitor.isChecked() or self.paused.isChecked():
             return
         ch = self.channel.currentText()
         shot = p.get("shot") or {}
-        x = (self.ds_info.get("x") or {}).get(ch)
+        ds = self.ds_info.get("ds")
+        vec = next((c for c in getattr(ds, "channels", []) if c.name == ch), None)
+        x = np.asarray(vec.x_values, float) if vec is not None and vec.x_values is not None else \
+            (self.ds_info.get("x") or {}).get(ch)        # 從 dataset 讀：開始後頻率軸重新讀過也跟得上
         if ch not in shot or x is None:
+            return
+        if np.size(shot[ch]) != len(x):
+            self.skipped += 1                             # 點數跟頻率軸不同的一筆（不會收進數據）：不擬合
             return
         sp = p.get("setpoints") or {}
         ax = self.cur_axis.currentText()
