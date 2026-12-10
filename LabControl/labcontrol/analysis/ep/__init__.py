@@ -11,7 +11,7 @@
       → FitResult（JSON：frame_id、height_id、background_id、fit_config_hash…）
 
 這裡只做分析：不送任何儀器指令、不動線圈、不動高度（RT-06）。
-即時視窗在 labcontrol/apps/qt/workbench/ep_panel.py；離線回放：python -m labcontrol.analysis.ep.replay。
+即時視窗（目前只有 n 次方擬合）在 labcontrol/apps/qt/live/ep_window.py；離線回放：python -m labcontrol.analysis.ep.replay。
 """
 from __future__ import annotations
 

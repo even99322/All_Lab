@@ -31,6 +31,17 @@ def deembed(f: np.ndarray, S: np.ndarray, bg: Optional[Background], method: str 
                 bg_points=int(bg.frequency_Hz.size))
     if Sn is None:
         return f, None, info
+    if info["interpolated"]:
+        # 1.0.39：背景頻帶比數據大、頻點不同（例如背景 4.9–5.1 GHz、數據 4.95–4.99 GHz）→ 插值。
+        # 用兩種插值（實虛部 / 振幅相位）的差估計插值誤差：背景點太疏、相位轉太快時會變大
+        from .background import interpolate
+
+        Bc, Bp = interpolate(bg, f, "cartesian"), interpolate(bg, f, "polar")
+        with np.errstate(all="ignore"):
+            err = np.abs(Bc - Bp) / np.abs(Bp)
+        info["interp_err"] = float(np.nanmax(err)) if np.any(np.isfinite(err)) else None
+        info["bg_step_Hz"] = float(np.median(np.diff(bg.frequency_Hz)))
+        info["data_step_Hz"] = float(np.median(np.diff(f))) if f.size > 1 else None
     return f, Sn, info
 
 

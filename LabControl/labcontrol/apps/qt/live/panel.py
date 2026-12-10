@@ -77,6 +77,10 @@ class LivePanel(QtWidgets.QWidget):
         v.addWidget(self.msg)
         for w in (self.dc, self.vna):
             w.message.connect(self._msg)
+        # 1.0.39：EP n 擬合記錄每一筆量測時各電源群組的目前值（master 那一台）
+        self.vna.current_provider = lambda: [(g.get("name") or f"群組 {g.get('index', '')}",
+                                              self.dc.levels.get(g["members"][0]) if g.get("members") else None)
+                                             for g in self.dc.groups]
         self.refresh_timer = QtCore.QTimer(self)
         self.refresh_timer.timeout.connect(self._maybe_reload)
         self.refresh_timer.start(5000)
