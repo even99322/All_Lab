@@ -1,4 +1,4 @@
-"""即時數據 → EP n 次方擬合（1.0.39）。
+"""即時數據 → EP n 次方擬合（1.0.39；1.0.40 改用讀檔程式 CPA-EP §4 的 n 擬合）。
 
 從即時數據的 VNA 打開（「⟡ EP n 擬合」）：
 
@@ -7,8 +7,11 @@
      背景自動存一份到 LAB/ep/backgrounds/（.npz），之後也能從「背景…」選回來（或選 .nc / Labber 檔）。
      量背景前請先把電流降到 0（會列出目前電源群組的值提醒；這個視窗不會動電流）。
   2. 循環量測時「量一筆擬合一筆」：每讀完一條 trace 先擬合完，才量下一條（不會跳過）。
-  3. 擬合：每條先除以背景（頻點對不齊就在背景頻帶內插值，不外推），再擬合谷底附近
-     |S|² = A·|f − f0|ⁿ + C（log 域，C = 底噪），兩側另做 log-log 直線。
+  3. 擬合：每條先除以背景（頻點對不齊就在背景頻帶內插值，不外推），再用讀檔程式（LabLogViewer）
+     CPA-EP §4 的同一份程式與參數擬合 n（analysis/ep/cpaep_live.py）：
+       R = |S/S_bg|² = B0 (1 + b1 δ) · (δ² / |(δ + iΓ)² − s²|)^{n/2} + F
+     即時擬合跑 §4 的主要窗口（|δ| ≤ k·Γ̂）；「🔬 完整 §4」對目前這一筆跑讀檔程式的完整分析
+     （四個窗口、profile 區間、bootstrap、PASS / WARN / FAIL）。參數 = 讀檔程式的 CPAEPConfig（「參數…」可改）。
 
 畫面同時顯示：去背後的 dB、phase、IQ 平面、I / Q、n 次方擬合（log-log）、n 對電流（或對量測次序）。
 """
@@ -29,7 +32,8 @@ from PyQt6.QtCore import Qt, pyqtSignal
 
 from ....analysis.ep import MeasurementFrame
 from ....analysis.ep.background import Background, _same_grid, interpolate
-from ....analysis.ep.power import deembed, describe, fit_power
+from ....analysis.ep import cpaep_live as cpaep
+from ....analysis.ep.power import deembed
 from ....paths import lab_path
 
 MAX_FRAMES = 5000
@@ -110,13 +114,15 @@ def analyze(fr: MeasurementFrame, bg: Optional[Background], pre: bool, prm: Dict
     r["f"], r["Sn"], r["S_raw"] = ff, Sn, S[order]
     if bg is not None:
         r["bg_on_f"] = np.array(bg.S_bg) if _same_grid(ff, bg.frequency_Hz) else interpolate(bg, ff, prm["method"])
-    r["fit"] = fit_power(ff, Sn, prm["r_max_Hz"], prm["r_min_Hz"], prm["f0_Hz"])
+    r["fit"] = cpaep.fit_n(ff, Sn, prm["cfg"], prm["band_Hz"])
     return r
 
 
 class _Emitter(QtCore.QObject):
     result = pyqtSignal(object, int, object, float)        # 結果、generation、then、擬合秒數
     failed = pyqtSignal(str, object)
+    full = pyqtSignal(object, object, str)                 # 完整 §4：結果、那一筆的 dict、錯誤
+    progress = pyqtSignal(str)
 
 
 def _f(v: Optional[float], fmt: str = "{:.3g}") -> str:
@@ -132,6 +138,10 @@ class EPWindow(QtWidgets.QMainWindow):
         self.emitter = _Emitter()
         self.emitter.result.connect(self._on_result)
         self.emitter.failed.connect(self._on_failed)
+        self.emitter.full.connect(self._on_full)
+        self.emitter.progress.connect(self._on_progress)
+        self.cfg = cpaep.DEFAULT
+        self._full_busy = False
         self.frames: List[MeasurementFrame] = []
         self.history: List[Dict[str, Any]] = []
         self.current: Optional[Dict[str, Any]] = None
@@ -219,29 +229,24 @@ class EPWindow(QtWidgets.QMainWindow):
         self.sync.setChecked(True)
         self.sync.setToolTip("勾選：每讀完一條，先擬合完才量下一條（每一條都有 n）；不勾：量測不等擬合，來不及的跳過")
         self.paused = QtWidgets.QCheckBox("暫停擬合")
-        self.r_max = QtWidgets.QDoubleSpinBox()
-        self.r_max.setRange(1, 100000)
-        self.r_max.setDecimals(1)
-        self.r_max.setValue(400)
-        self.r_max.setSuffix(" kHz")
-        self.r_max.setToolTip("擬合範圍：谷底 ± 這麼寬")
-        self.r_min = QtWidgets.QDoubleSpinBox()
-        self.r_min.setRange(0, 100000)
-        self.r_min.setDecimals(1)
-        self.r_min.setSpecialValueText("自動")
-        self.r_min.setSuffix(" kHz")
-        self.r_min.setToolTip("兩側直線不用 |f − f0| 小於這個值的點（自動 = 2 個頻點間隔）")
-        self.center = QtWidgets.QLineEdit()
-        self.center.setPlaceholderText("自動（最低點）")
-        self.center.setMaximumWidth(130)
-        self.center.setToolTip("谷底中心（GHz）：空白 = 自動找最低點；好幾個谷時填大約的位置")
+        self.band_lo, self.band_hi = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
+        for e, t in ((self.band_lo, "起"), (self.band_hi, "訖")):
+            e.setPlaceholderText(f"{t}（整條）")
+            e.setMaximumWidth(110)
+            e.setToolTip("只用這段頻率擬合（GHz）；空白 = 整條。有好幾個谷時框住要看的那一個。"
+                         "擬合窗口（|δ| ≤ k·Γ̂）由讀檔程式 §4 的步驟自己決定")
+        self.b_cfg = QtWidgets.QPushButton("參數…")
+        self.b_cfg.setToolTip("讀檔程式 CPA-EP 的參數（CPAEPConfig）；預設與讀檔程式相同，改過的記在這台電腦")
+        self.b_full = QtWidgets.QPushButton("🔬 完整 §4")
+        self.b_full.setToolTip("對目前這一筆跑讀檔程式 §4 的完整分析（四個窗口、profile 區間、bootstrap、"
+                               "複數檢定、PASS / WARN / FAIL），約 20 秒；不影響循環量測")
         self.chk_raw = QtWidgets.QCheckBox("dB 疊原始與背景")
         self.b_refit = QtWidgets.QPushButton("重新擬合")
         self.b_clear = QtWidgets.QPushButton("清除 n 紀錄")
         self.b_export = QtWidgets.QPushButton("匯出…")
         for w in (QtWidgets.QLabel("通道"), self.channel, QtWidgets.QLabel("電流"), self.cur, self.b_cur, self.sync,
-                  self.paused, QtWidgets.QLabel("範圍 ±"), self.r_max, QtWidgets.QLabel("兩側不含 <"), self.r_min,
-                  QtWidgets.QLabel("中心"), self.center, self.chk_raw, self.b_refit):
+                  self.paused, QtWidgets.QLabel("頻率"), self.band_lo, QtWidgets.QLabel("–"), self.band_hi,
+                  QtWidgets.QLabel("GHz"), self.b_cfg, self.chk_raw, self.b_refit, self.b_full):
             r2.addWidget(w)
         r2.addStretch()
         r2.addWidget(self.b_clear)
@@ -258,15 +263,15 @@ class EPWindow(QtWidgets.QMainWindow):
         self.p_iq = pg.PlotWidget(title="去背後 IQ 平面")
         self.p_iq.setAspectLocked(True)
         self.p_reim = pg.PlotWidget(title="去背後 I（藍）/ Q（綠）")
-        self.p_n = pg.PlotWidget(title="n 次方擬合：|S|² 對 |f − f0|")
+        self.p_n = pg.PlotWidget(title="n 擬合（log-log，極點修正後斜率 = n）")
         self.p_hist = pg.PlotWidget(title="n 紀錄")
         for p in (self.p_db, self.p_ph, self.p_reim):
             p.setLabel("bottom", "頻率", "Hz")
         self.p_iq.setLabel("bottom", "I")
         self.p_iq.setLabel("left", "Q")
         self.p_n.setLogMode(x=True, y=True)
-        self.p_n.setLabel("bottom", "|f − f0| (kHz)")
-        self.p_n.setLabel("left", "|S|²")
+        self.p_n.setLabel("bottom", "δ_eff = √(δ² / |(δ+iΓ)² − s²|)")
+        self.p_n.setLabel("left", "(R − F) / (B0 (1 + b1 δ))")
         self.p_hist.setLabel("left", "n")
         for p in (self.p_db, self.p_ph, self.p_iq, self.p_reim, self.p_n, self.p_hist):
             p.showGrid(x=True, y=True, alpha=0.25)
@@ -293,9 +298,10 @@ class EPWindow(QtWidgets.QMainWindow):
         self.b_cur.clicked.connect(self.refresh_currents)
         self.interp.currentIndexChanged.connect(lambda _i: self._changed())
         self.b_refit.clicked.connect(lambda: self._changed())
-        for w in (self.r_max, self.r_min):
+        for w in (self.band_lo, self.band_hi):
             w.editingFinished.connect(self._changed)
-        self.center.editingFinished.connect(self._changed)
+        self.b_cfg.clicked.connect(self.edit_config)
+        self.b_full.clicked.connect(self.run_full)
         self.chk_raw.toggled.connect(lambda _on: self._render())
         self.b_clear.clicked.connect(self._clear_history)
         self.b_export.clicked.connect(lambda: self.export())
@@ -318,12 +324,17 @@ class EPWindow(QtWidgets.QMainWindow):
             if d.get("bg", {}).get(k) is not None:
                 e.setText(str(d["bg"][k]))
         self.bg_avg.setValue(int(d.get("bg_avg", self.bg_avg.value())))
-        self.r_max.setValue(float(d.get("r_max_kHz", self.r_max.value())))
         self.channel.setCurrentText(str(d.get("channel", "S21")))
+        band = d.get("band_GHz") or ["", ""]
+        self.band_lo.setText(str(band[0] or ""))
+        self.band_hi.setText(str(band[1] or ""))
+        self.cfg = cpaep.config_from(d.get("cpaep") or {})
 
     def _save_prefs(self) -> None:
         d = {"bg": {k: e.text().strip() for k, e in self.bg_edit.items()}, "bg_avg": self.bg_avg.value(),
-             "r_max_kHz": self.r_max.value(), "channel": self.channel.currentText()}
+             "channel": self.channel.currentText(),
+             "band_GHz": [self.band_lo.text().strip(), self.band_hi.text().strip()],
+             "cpaep": cpaep.config_overrides(self.cfg)}
         try:
             self._prefs_path.parent.mkdir(parents=True, exist_ok=True)
             self._prefs_path.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -510,13 +521,20 @@ class EPWindow(QtWidgets.QMainWindow):
                                   "　先把電流降到 0，按「📏 量背景」，或從「背景…」選一個")
 
     # ---- 收資料與擬合 -------------------------------------------------------------------------------
+    def _band(self) -> Optional[Tuple[Optional[float], Optional[float]]]:
+        def ghz(e):
+            t = e.text().strip()
+            try:
+                return float(t) * 1e9 if t else None
+            except ValueError:
+                return None
+        lo, hi = ghz(self.band_lo), ghz(self.band_hi)
+        if lo is not None and hi is not None and hi < lo:
+            lo, hi = hi, lo
+        return None if lo is None and hi is None else (lo, hi)
+
     def _params(self) -> Dict[str, Any]:
-        c = self.center.text().strip()
-        try:
-            f0 = float(c) * 1e9 if c else None
-        except ValueError:
-            f0 = None
-        return {"r_max_Hz": self.r_max.value() * 1e3, "r_min_Hz": self.r_min.value() * 1e3 or None, "f0_Hz": f0,
+        return {"cfg": self.cfg, "band_Hz": self._band(),
                 "method": "polar" if self.interp.currentIndex() == 1 else "cartesian"}
 
     def take_trace(self, name: str, x: Any, data: Dict[str, Any], unit: str = "Hz",
@@ -572,18 +590,24 @@ class EPWindow(QtWidgets.QMainWindow):
                 self.count += 1
                 fit = r.get("fit") or {}
                 if fit.get("ok"):
-                    self.history.append({
-                        "time": time.strftime("%H:%M:%S"), "index": self.count, "frame_id": r["frame_id"],
-                        "I_A": r.get("I_A"), "current_name": self.cur.currentText(), "n": fit["n"],
-                        "n_sigma": fit.get("n_sigma"), "n_left": fit.get("n_left"), "n_right": fit.get("n_right"),
-                        "f0_Hz": fit["f0_Hz"], "floor_dB": fit["floor_dB"], "min_dB": fit["min_dB"],
-                        "r_min_Hz": fit["r_min_Hz"], "r_max_Hz": fit["r_max_Hz"], "background": self.bg_name,
-                        "interp": r["params"]["method"], "warning": fit.get("warning", ""),
-                        "input_hash": r["input_hash"]})
+                    self.history.append(self._row(r, fit))
                 self._render()
         finally:
             if then is not None:
                 then(f"　擬合 {dt:.2f} s")
+
+    def _row(self, r: Dict[str, Any], fit: Dict[str, Any]) -> Dict[str, Any]:
+        ci = fit.get("n_ci") or (None, None)
+        return {"time": time.strftime("%H:%M:%S"), "index": self.count, "frame_id": r["frame_id"],
+                "I_A": r.get("I_A"), "current_name": self.cur.currentText(), "mode": fit.get("mode", "quick"),
+                "n": fit["n"], "n_sigma": fit.get("n_sigma"), "n_ci_low": ci[0], "n_ci_high": ci[1],
+                "ci_kind": fit.get("ci_kind", ""), "f0_Hz": fit["f0_Hz"], "Gamma_Hz": fit["Gamma_Hz"],
+                "sr_Hz": fit["sr_Hz"], "q": fit["q"], "B0": fit["B0"], "F": fit["F"], "b1_per_MHz": fit["b1_per_MHz"],
+                "chi2_red": fit["chi2_red"], "dAIC_n2_n4": fit["dAIC_n2_n4"], "k": fit["k"],
+                "window_Hz": fit["window_Hz"], "points": fit["points"], "unique": fit["unique"],
+                "min_dB": fit["min_dB"], "floor_dB": fit["floor_dB"], "overall": fit.get("overall", ""),
+                "background": self.bg_name, "interp": r["params"]["method"], "warning": fit.get("warning", ""),
+                "input_hash": r["input_hash"]}
 
     def _changed(self) -> None:
         with self._lock:
@@ -621,6 +645,8 @@ class EPWindow(QtWidgets.QMainWindow):
             self.nlabel.setText(f"<span style='font-size:15px;color:#e8590c;font-weight:700'>擬合不成：{fit.get('reason', '')}</span>")
             return
         sd = f" ± {fit['n_sigma']:.2g}" if fit.get("n_sigma") else ""
+        ci = fit.get("n_ci")
+        ci_t = f"　95% [{ci[0]:.2f}, {ci[1]:.2f}]（{fit.get('ci_kind', '')}）" if ci else ""
         cur = f"　{self.cur.currentText()} {r['I_A'] * 1e3:.4f} mA" if r.get("I_A") is not None else ""
         bi = r.get("bg_info") or {}
         interp = ""
@@ -633,13 +659,21 @@ class EPWindow(QtWidgets.QMainWindow):
                 warns.append(f"背景插值誤差約 {ie:.0%}：背景點太疏（相位轉太快），背景點數加多或縮小背景範圍")
         warn = "".join(f"<br><span style='color:#e8590c'>⚠ {x}</span>" for x in warns)
         col = "#2b8a3e" if fit["n"] >= 3.5 else ("#f08c00" if fit["n"] >= 2.5 else "#1971c2")
+        full = ""
+        if fit.get("mode") == "full":
+            oc = {"PASS": "#2b8a3e", "WARN": "#f08c00", "FAIL": "#c92a2a"}.get(fit.get("overall"), "#868e96")
+            full = f"　<b style='color:{oc}'>完整 §4：{fit.get('overall', '')}</b>"
+        changed = cpaep.config_overrides(self.cfg)
+        cfg_t = f"參數改過 {len(changed)} 項" if changed else "讀檔程式預設參數"
         self.nlabel.setText(
-            f"<span style='font-size:22px;font-weight:700;color:{col}'>n = {fit['n']:.3f}{sd}</span>"
-            f"　兩側直線：左 {_f(fit.get('n_left'), '{:.2f}')}　右 {_f(fit.get('n_right'), '{:.2f}')}"
-            f"　<b>{describe(fit['n'])}</b>　第 {self.count} 筆{cur}<br>"
-            f"f0 = {fit['f0_Hz'] / 1e9:.6f} GHz　谷底 {fit['min_dB']:.1f} dB　底噪 C {fit['floor_dB']:.1f} dB"
-            f"　範圍 ±{fit['r_max_Hz'] / 1e3:g} kHz（{fit['points']} 點，間隔 {fit['grid_Hz'] / 1e3:.3g} kHz）"
-            f"　去背{interp}　<span style='color:#868e96'>跳過 {self.skipped}</span>{warn}")
+            f"<span style='font-size:22px;font-weight:700;color:{col}'>n = {fit['n']:.3f}{sd}</span>{ci_t}"
+            f"　<b>{fit.get('describe', '')}</b>　{cpaep.aic_text(fit['dAIC_n2_n4'], self.cfg)}{full}"
+            f"　第 {self.count} 筆{cur}<br>"
+            f"f0 = {fit['f0_Hz'] / 1e9:.6f} GHz　Γ = {fit['Gamma_Hz'] / 1e3:.4g} kHz　s = {fit['sr_Hz'] / 1e3:.4g} kHz"
+            f" + i·{fit['q']:.2f}Γ　χ²_red {fit['chi2_red']:.2f}　起點一致 {fit.get('starts', '')}"
+            f"　窗口 ±{fit['window_Hz'] / 1e3:.4g} kHz（k = {fit['k']:g}，{fit['points']} 點，間隔 {fit['grid_Hz'] / 1e3:.3g} kHz）"
+            f"　谷底 {fit['min_dB']:.1f} dB　去背{interp}　<span style='color:#868e96'>CPA-EP {fit.get('config_version', '')}"
+            f"·{cfg_t}　跳過 {self.skipped}</span>{warn}")
 
     def _render(self) -> None:
         self._render_n()
@@ -674,36 +708,39 @@ class EPWindow(QtWidgets.QMainWindow):
         self.p_iq.plot([0], [0], pen=None, symbol="+", symbolSize=12, symbolPen="#868e96")
         self.p_reim.plot(f, Sn.real, pen=pg.mkPen("#1971c2", width=1), connect="finite")
         self.p_reim.plot(f, Sn.imag, pen=pg.mkPen("#2b8a3e", width=1), connect="finite")
+        band = r["params"].get("band_Hz")
+        if band:
+            lo = band[0] if band[0] is not None else float(np.nanmin(f))
+            hi = band[1] if band[1] is not None else float(np.nanmax(f))
+            self.p_db.addItem(pg.LinearRegionItem((lo, hi), movable=False, brush=pg.mkBrush(134, 142, 150, 18),
+                                                  pen=pg.mkPen("#adb5bd", style=Qt.PenStyle.DashLine)))
         fit = r.get("fit") or {}
         if not fit.get("ok"):
             return
-        f0, rmax = fit["f0_Hz"], fit["r_max_Hz"]
-        self.p_db.plot(fit["_curve_f"], 10 * np.log10(fit["_curve_P"]),
+        f0, hw = fit["f0_Hz"], fit["window_Hz"]
+        self.p_db.plot(fit["_curve_f"], 10 * np.log10(np.maximum(fit["_curve_P"], 1e-30)),
                        pen=pg.mkPen("#e8590c", width=2, style=Qt.PenStyle.DashLine))
         for p in (self.p_db, self.p_ph, self.p_reim):
             p.addItem(pg.InfiniteLine(f0, angle=90, pen=pg.mkPen("#e8590c", width=1, style=Qt.PenStyle.DotLine)))
-            p.addItem(pg.LinearRegionItem((f0 - rmax, f0 + rmax), movable=False,
+            p.addItem(pg.LinearRegionItem((f0 - hw, f0 + hw), movable=False,
                                           brush=pg.mkBrush(232, 89, 12, 20), pen=pg.mkPen(None)))
         k = int(np.nanargmin(np.abs(f - f0)))
         self.p_iq.plot([Sn.real[k]], [Sn.imag[k]], pen=None, symbol="o", symbolSize=8, symbolBrush="#e8590c")
-        P = np.abs(Sn) ** 2
-        d = (f - f0) / 1e3
-        sel = np.isfinite(P) & (P > 0) & (np.abs(d) > 0) & (np.abs(d) <= rmax / 1e3)
-        L, R = sel & (d < 0), sel & (d > 0)
-        self.p_n.plot(np.abs(d[L]), P[L], pen=None, symbol="o", symbolSize=4, symbolPen=None,
-                      symbolBrush="#1971c2", name=f"左 n={_f(fit.get('n_left'), '{:.2f}')}")
-        self.p_n.plot(d[R], P[R], pen=None, symbol="t", symbolSize=5, symbolPen=None,
-                      symbolBrush="#2b8a3e", name=f"右 n={_f(fit.get('n_right'), '{:.2f}')}")
-        xs = np.logspace(np.log10(max(fit["grid_Hz"] / 2e3, 1e-3)), np.log10(rmax / 1e3), 200)
-        A, n, C = fit["A_per_kHz_n"], fit["n"], fit["C"]
-        self.p_n.plot(xs, A * xs ** n + C, pen=pg.mkPen("#e8590c", width=2), name=f"擬合 n={n:.3f}")
-        xr = rmax / 1e3
-        for nn, col in ((2, "#adb5bd"), (4, "#868e96")):
-            self.p_n.plot(xs, A * xr ** n * (xs / xr) ** nn, pen=pg.mkPen(col, width=1, style=Qt.PenStyle.DotLine),
-                          name=f"斜率 {nn}")
-        if fit.get("r_min_Hz"):
-            self.p_n.addItem(pg.InfiniteLine(np.log10(fit["r_min_Hz"] / 1e3), angle=90,
-                                             pen=pg.mkPen("#adb5bd", style=Qt.PenStyle.DashLine)))
+        x, y, use, low = fit["_ll_x"], fit["_ll_y"], fit["_ll_in"], fit["_ll_low"]
+        out = ~use
+        if np.any(out):
+            self.p_n.plot(x[out], y[out], pen=None, symbol="o", symbolSize=3, symbolPen=None,
+                          symbolBrush=(173, 181, 189, 120), name="窗口外 / 底噪內")
+        self.p_n.plot(x[use & low], y[use & low], pen=None, symbol="o", symbolSize=4, symbolPen=None,
+                      symbolBrush="#1971c2", name="f &lt; f0")
+        self.p_n.plot(x[use & ~low], y[use & ~low], pen=None, symbol="t", symbolSize=5, symbolPen=None,
+                      symbolBrush="#2b8a3e", name="f &gt; f0")
+        if np.any(use):
+            xs = np.logspace(np.log10(max(float(np.min(x[use])), 1e-6)), np.log10(max(float(np.max(x)), 1e-5)), 200)
+            n = fit["n"]
+            self.p_n.plot(xs, xs ** n, pen=pg.mkPen("#e8590c", width=2), name=f"擬合 n = {n:.3f}")
+            for nn, c in ((2, "#adb5bd"), (4, "#868e96")):
+                self.p_n.plot(xs, xs ** nn, pen=pg.mkPen(c, width=1, style=Qt.PenStyle.DotLine), name=f"斜率 {nn}")
 
     def _render_hist(self) -> None:
         self.p_hist.clear()
@@ -717,16 +754,84 @@ class EPWindow(QtWidgets.QMainWindow):
         x = np.array([e["I_A"] * 1e3 for e in rows]) if use_I else np.array([e["index"] for e in rows], float)
         o = np.argsort(x, kind="stable")
         n = np.array([e["n"] for e in rows])
-        nl = np.array([np.nan if e["n_left"] is None else e["n_left"] for e in rows])
-        nr = np.array([np.nan if e["n_right"] is None else e["n_right"] for e in rows])
+        lo = np.array([np.nan if e.get("n_ci_low") is None else e["n_ci_low"] for e in rows])
+        hi = np.array([np.nan if e.get("n_ci_high") is None else e["n_ci_high"] for e in rows])
         self.p_hist.setTitle(f"n 對 {self.cur.currentText()} 電流" if use_I else "n 對量測次序")
         self.p_hist.setLabel("bottom", "電流 (mA)" if use_I else "第幾筆")
+        ok = np.isfinite(lo) & np.isfinite(hi)
+        if np.any(ok):
+            self.p_hist.addItem(pg.ErrorBarItem(x=x[ok], y=n[ok], top=hi[ok] - n[ok], bottom=n[ok] - lo[ok],
+                                                beam=0, pen=pg.mkPen((232, 89, 12, 110))))
         self.p_hist.plot(x[o], n[o], pen=pg.mkPen("#e8590c", width=1.5), symbol="o", symbolSize=5,
                          symbolBrush="#e8590c", symbolPen=None)
-        self.p_hist.plot(x[o], nl[o], pen=None, symbol="o", symbolSize=3, symbolBrush="#1971c2", symbolPen=None)
-        self.p_hist.plot(x[o], nr[o], pen=None, symbol="t", symbolSize=4, symbolBrush="#2b8a3e", symbolPen=None)
-        for y in (2, 4):
-            self.p_hist.addItem(pg.InfiniteLine(y, angle=0, pen=pg.mkPen("#adb5bd", style=Qt.PenStyle.DotLine)))
+        full = np.array([e.get("mode") == "full" for e in rows])
+        if np.any(full):
+            self.p_hist.plot(x[full], n[full], pen=None, symbol="s", symbolSize=8, symbolBrush=None,
+                             symbolPen=pg.mkPen("#c92a2a", width=1.5))
+        for yv in (2, 4):
+            self.p_hist.addItem(pg.InfiniteLine(yv, angle=0, pen=pg.mkPen("#adb5bd", style=Qt.PenStyle.DotLine)))
+
+    # ---- 參數 / 完整 §4 -------------------------------------------------------------------------------
+    def edit_config(self) -> None:
+        dlg = CPAEPConfigDialog(self.cfg, self)
+        if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+        self.cfg = dlg.result_config()
+        ch = cpaep.config_overrides(self.cfg)
+        self._log("參數：" + ("讀檔程式預設" if not ch else "、".join(f"{k} = {cpaep.field_text(v)}" for k, v in ch.items())))
+        self._save_prefs()
+        self._changed()
+
+    def run_full(self) -> None:
+        r = self.current
+        if self._full_busy:
+            return
+        if r is None or r.get("Sn") is None:
+            self._log("❌ 完整 §4：還沒有去背後的數據")
+            return
+        self._full_busy = True
+        self.b_full.setEnabled(False)
+        self.b_full.setText("🔬 分析中…")
+        cfg, band, row = self.cfg, r["params"].get("band_Hz"), r
+        self._log(f"完整 §4：分析第 {self.count} 筆（讀檔程式 analyse_trace，約 20 秒）…")
+
+        def prog(msg, _frac):
+            if msg:
+                try:
+                    self.emitter.progress.emit(str(msg))
+                except RuntimeError:
+                    pass
+
+        def run():
+            try:
+                res = cpaep.full_analysis(row["f"], row["Sn"], cfg, band, progress=prog)
+                self.emitter.full.emit(res, row, "")
+            except Exception as e:  # noqa: BLE001
+                try:
+                    self.emitter.full.emit(None, row, f"{e}")
+                except RuntimeError:
+                    pass
+        threading.Thread(target=run, name="ep-full", daemon=True).start()
+
+    def _on_progress(self, msg: str) -> None:
+        self.b_full.setToolTip(f"分析中：{msg}")
+
+    def _on_full(self, res, row, err: str) -> None:
+        self._full_busy = False
+        self.b_full.setEnabled(True)
+        self.b_full.setText("🔬 完整 §4")
+        if err or res is None:
+            self._log(f"❌ 完整 §4 失敗：{err}")
+            return
+        ci = res.get("n_ci") or (np.nan, np.nan)
+        self._log(f"完整 §4：n = {res['n']:.3f}，profile 95% [{ci[0]:.3f}, {ci[1]:.3f}]，{res['overall']}　{res['conclusion']}")
+        if self.current is row:                         # 還是同一筆：畫面換成完整分析的結果
+            self.current = {**row, "fit": res}
+        for e in self.history:
+            if e.get("frame_id") == row.get("frame_id"):
+                e.update({k: v for k, v in self._row(row, res).items() if k not in ("time", "index")})
+        self._render()
+        FullReportDialog(res, self).show()
 
     # ---- 匯出 -------------------------------------------------------------------------------------
     def export(self, folder: Optional[Path] = None) -> Optional[Path]:
@@ -737,8 +842,10 @@ class EPWindow(QtWidgets.QMainWindow):
             folder = Path(d)
         out = folder / f"EP_n_{time.strftime('%Y%m%d_%H%M%S')}"
         out.mkdir(parents=True, exist_ok=True)
-        cols = ["time", "index", "current_name", "I_A", "n", "n_sigma", "n_left", "n_right", "f0_Hz", "min_dB",
-                "floor_dB", "r_min_Hz", "r_max_Hz", "background", "interp", "warning", "frame_id", "input_hash"]
+        cols = ["time", "index", "current_name", "I_A", "mode", "n", "n_sigma", "n_ci_low", "n_ci_high", "ci_kind",
+                "f0_Hz", "Gamma_Hz", "sr_Hz", "q", "B0", "F", "b1_per_MHz", "chi2_red", "dAIC_n2_n4", "k",
+                "window_Hz", "points", "unique", "min_dB", "floor_dB", "overall", "background", "interp", "warning",
+                "frame_id", "input_hash"]
         with open(out / "n_results.csv", "w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=cols)
             w.writeheader()
@@ -756,8 +863,12 @@ class EPWindow(QtWidgets.QMainWindow):
                                 meta=np.array(json.dumps(self.bg_meta, ensure_ascii=False, default=str)))
         info = {"exported_at": _dt.datetime.now().astimezone().isoformat(), "background": self.bg_name,
                 "background_id": self.bg.background_id if self.bg is not None else ("pre" if self.pre_debg else None),
-                "background_meta": self.bg_meta, "params": self._params(), "frames": meta, "skipped_fits": self.skipped,
-                "model": "|S|^2 = A*|f-f0|^n + C（log 域擬合）；兩側另做 log-log 直線",
+                "background_meta": self.bg_meta, "frames": meta, "skipped_fits": self.skipped,
+                "band_Hz": self._band(), "interp": self._params()["method"],
+                "model": "讀檔程式 CPA-EP §4：R = B0 (1 + b1 δ) (δ² / |(δ + iΓ)² − s²|)^(n/2) + F；"
+                         "即時 = 主要窗口 k·Γ̂ 的 n 自由擬合，mode=full = 完整 §4（analyse_trace）",
+                "cpaep_version": cpaep.VERSION, "cpaep_config": self.cfg.to_dict(),
+                "cpaep_changed": cpaep.config_overrides(self.cfg),
                 "log": self.log.toPlainText().splitlines()}
         (out / "session.json").write_text(json.dumps(info, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
         self._log(f"✔ 已匯出 {len(self.history)} 個 n、{len(self.frames)} 條原始 trace → {out}")
@@ -767,3 +878,124 @@ class EPWindow(QtWidgets.QMainWindow):
         self._save_prefs()
         self.hide()                       # 關掉只隱藏：紀錄留著，再開還在；隱藏時不收資料
         e.ignore()
+
+
+#: 參數對話框列出的欄位（§2 噪聲、§4 n 擬合與判定；§5 / §6 與這裡無關）。後面標 * 的只有完整 §4 用到。
+CONFIG_FIELDS = ["seed", "far_detuning_gamma", "smooth_points", "window_k", "reference_k", "pole_model",
+                 "pole_q_max", "n_free_bounds", "multistart", "multistart_agree", "aic_strong", "aic_moderate",
+                 "profile_n_grid*", "profile_delta_chi2*", "scale_profile_by_reduced_chi2*", "bootstrap*",
+                 "complex_check*", "zero_merge_ratio*", "phase_convention*", "n_tolerance*", "chi2_red_range*",
+                 "runs_p_min*", "lag1_max*", "dynamic_range_db*", "window_decades_min*", "window_snr_min*",
+                 "floor_ratio_max*"]
+
+
+class CPAEPConfigDialog(QtWidgets.QDialog):
+    """讀檔程式 CPA-EP 的參數（CPAEPConfig）。預設值 = 讀檔程式的預設；跟預設不同的欄位標粗體。"""
+
+    def __init__(self, cfg, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"EP n 擬合參數（讀檔程式 CPA-EP {cpaep.VERSION}）")
+        self.cfg = cfg
+        v = QtWidgets.QVBoxLayout(self)
+        note = QtWidgets.QLabel("跟讀檔程式「EP 標準分析」的設定相同（預設值也相同）。即時擬合只用主要窗口 "
+                                "reference_k；標 * 的只有「🔬 完整 §4」會用到。window_k 等多個值用逗號分開。")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(body)
+        self.edits: Dict[str, QtWidgets.QLineEdit] = {}
+        self.labels: Dict[str, QtWidgets.QLabel] = {}
+        for name in CONFIG_FIELDS:
+            star = name.endswith("*")
+            key = name.rstrip("*")
+            e = QtWidgets.QLineEdit(cpaep.field_text(getattr(cfg, key)))
+            e.setToolTip(f"{key}；讀檔程式預設 {cpaep.field_text(getattr(cpaep.DEFAULT, key))}")
+            e.textChanged.connect(lambda _t, k=key: self._mark(k))
+            lab = QtWidgets.QLabel(f"{cpaep.FIELD_LABELS.get(key, key)}{' *' if star else ''}")
+            lab.setToolTip(key)
+            self.edits[key], self.labels[key] = e, lab
+            form.addRow(lab, e)
+            self._mark(key)
+        scroll.setWidget(body)
+        v.addWidget(scroll, 1)
+        self.err = QtWidgets.QLabel()
+        self.err.setStyleSheet("color:#e8590c;")
+        v.addWidget(self.err)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                        | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        b_def = bb.addButton("恢復讀檔程式預設", QtWidgets.QDialogButtonBox.ButtonRole.ResetRole)
+        b_def.clicked.connect(self._defaults)
+        bb.accepted.connect(self._accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.resize(560, 640)
+
+    def _mark(self, key: str) -> None:
+        try:
+            same = cpaep.parse_field(key, self.edits[key].text()) == getattr(cpaep.DEFAULT, key)
+        except ValueError:
+            same = False
+        f = self.labels[key].font()
+        f.setBold(not same)
+        self.labels[key].setFont(f)
+
+    def _defaults(self) -> None:
+        for k, e in self.edits.items():
+            e.setText(cpaep.field_text(getattr(cpaep.DEFAULT, k)))
+
+    def _accept(self) -> None:
+        try:
+            self.result_config()
+        except ValueError as e:
+            self.err.setText(str(e))
+            return
+        self.accept()
+
+    def result_config(self):
+        changes = {k: cpaep.parse_field(k, e.text()) for k, e in self.edits.items()}
+        if changes["reference_k"] not in changes["window_k"]:
+            raise ValueError("reference_k 要是 window_k 其中一個")
+        return self.cfg.with_changes(**changes)
+
+
+class FullReportDialog(QtWidgets.QDialog):
+    """完整 §4 的結果：判定、結論、各窗口的 n、檢查表（同讀檔程式）。"""
+
+    def __init__(self, res: Dict[str, Any], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"完整 §4：n = {res['n']:.3f}　{res.get('overall', '')}")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        v = QtWidgets.QVBoxLayout(self)
+        tb = QtWidgets.QTextBrowser()
+        v.addWidget(tb)
+        esc = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
+        ci, bci = res.get("n_ci") or (np.nan, np.nan), res.get("bootstrap_ci") or (np.nan, np.nan)
+        oc = {"PASS": "#2b8a3e", "WARN": "#f08c00", "FAIL": "#c92a2a"}.get(res.get("overall"), "#868e96")
+        h = [f"<h3>n = {res['n']:.4f}　<span style='color:{oc}'>{esc(res.get('overall', ''))}</span></h3>",
+             f"<p>{esc(res.get('conclusion', ''))}</p>",
+             f"<p>profile 95%：[{ci[0]:.3f}, {ci[1]:.3f}]　bootstrap 95%：[{bci[0]:.3f}, {bci[1]:.3f}]　"
+             f"f0 = {res['f0_Hz'] / 1e9:.7f} GHz　Γ = {res['Gamma_Hz'] / 1e3:.4g} kHz　χ²_red {res['chi2_red']:.2f}　"
+             f"{esc(cpaep.aic_text(res['dAIC_n2_n4']))}　動態範圍 {res.get('dynamic_range_db', np.nan):.1f} dB</p>",
+             "<table border=1 cellspacing=0 cellpadding=3><tr><th>k</th><th>±半寬</th><th>點數</th><th>n</th>"
+             "<th>profile 95%</th><th>問題</th></tr>"]
+        for w in res.get("windows", []):
+            wci = w.get("ci")
+            h.append(f"<tr><td>{w['k']:g}</td><td>{w['half_width_Hz'] / 1e3:.4g} kHz</td><td>{w['points']}</td>"
+                     f"<td>{'' if w.get('n') is None else format(w['n'], '.3f')}</td>"
+                     f"<td>{'' if not wci else f'[{wci[0]:.3f}, {wci[1]:.3f}]'}</td><td>{esc(w.get('issue', ''))}</td></tr>")
+        h.append("</table><br><table border=1 cellspacing=0 cellpadding=3><tr><th>項目</th><th>數值</th>"
+                 "<th>規則</th><th>判定</th><th>備註</th></tr>")
+        for c in res.get("checks", []):
+            cc = {"PASS": "#2b8a3e", "WARN": "#f08c00", "FAIL": "#c92a2a"}.get(c["verdict"], "#868e96")
+            h.append(f"<tr><td>{esc(c['item'])}</td><td>{esc(c['value'])}</td><td>{esc(c['rule'])}</td>"
+                     f"<td style='color:{cc}'>{esc(c['verdict'])}</td><td>{esc(c.get('note', ''))}</td></tr>")
+        h.append("</table>")
+        if res.get("warning"):
+            h.append(f"<p style='color:#e8590c'>⚠ {esc(res['warning'])}</p>")
+        tb.setHtml("".join(h))
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        bb.rejected.connect(self.close)
+        v.addWidget(bb)
+        self.resize(900, 620)
