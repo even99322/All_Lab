@@ -1,9 +1,17 @@
 # EP / CPAEP 即時擬合（Lab Control 1.0.37）
 
-> **目前畫面只上線 n 次方擬合**（2026-12-09 決定先精簡）：`labcontrol/analysis/ep/power.py`＋
-> `labcontrol/apps/qt/live/ep_window.py`（1.0.39 起在即時數據）。流程：電流 0 → 在 EP 視窗「📏 量背景」（大範圍、點數多）→ 電流升上來循環量測，量一筆擬合一筆 → 每條先去背
->（頻點對不齊就插值）→ 擬合 |S|² = A·|f − f0|ⁿ + C。下面的完整零點 / pole 核心（M1）留在 `labcontrol/analysis/ep/`
-> 並有測試，但還沒接上畫面；之後要恢復時從這裡接。
+> **目前畫面上線的是 n 擬合**，1.0.40 起用**讀檔程式（LabLogViewer）CPA-EP §4 的同一份程式與參數**：
+> `labcontrol/analysis/ep/cpaep/`（從 `LabLogViewer/app/analysis/yig_fitting/cpaep/` 原檔複製，只改 report_lang 的
+> import 路徑）＋ `labcontrol/analysis/ep/cpaep_live.py`（即時用的主要窗口擬合、完整 §4）＋
+> `labcontrol/apps/qt/live/ep_window.py`（即時數據 VNA「⟡ EP n 擬合」）。
+> 流程：電流 0 → 在 EP 視窗「📏 量背景」（大範圍、點數多）→ 電流升上來循環量測，量一筆擬合一筆 → 每條先去背
+>（頻點對不齊就插值，`power.deembed`）→ §4 的 n 擬合。
+>
+> **讀檔程式的 cpaep 改了要同步**：`python LabControl/tools/sync_cpaep.py`，再跑 `tests/test_1040_ep_cpaep.py`
+> （`test_vendored_copy_matches_lablogviewer` 會檢查兩邊一致）。不要直接改 `analysis/ep/cpaep/` 裡的檔案。
+>
+> 1.0.37–1.0.39 的 |S|² = A·|f − f0|ⁿ + C 擬合（`power.fit_power`）留著給測試與離線比較，畫面不再用。
+> 下面的完整零點 / pole 核心（M1）留在 `labcontrol/analysis/ep/` 並有測試，但還沒接上畫面。
 
 依《VNA 即時複數擬合與手動 YIG 高度調參 技術報告 v1.0（2026-12-09）》實作。這份文件說明程式在哪、怎麼用、
 跟報告與現有 driver / schema 的差異，以及驗收結果與未完成項目。
@@ -26,7 +34,9 @@
 | `labcontrol/analysis/ep/replay.py` | 離線回放 CLI | 18 |
 | `labcontrol/analysis/ep/acceptance.py` | 校驗矩陣與需求追蹤報告 | 14–18 |
 | `labcontrol/analysis/ep/synth.py` | 合成資料（F-01..F-08） | 15 |
-| `labcontrol/analysis/ep/power.py` | **目前上線**：去背＋n 次方擬合 | 08（power exponent） |
+| `labcontrol/analysis/ep/power.py` | **目前上線**：去背（`deembed`，插值與誤差估計）；舊的 n 次方擬合 `fit_power` 畫面不再用 | 08（power exponent） |
+| `labcontrol/analysis/ep/cpaep/` | **目前上線（1.0.40）**：讀檔程式 CPA-EP §4 原檔複製（config、models、preprocess、fit_quartic、progress、report_lang） | 讀檔程式 §2、§4 |
+| `labcontrol/analysis/ep/cpaep_live.py` | **目前上線（1.0.40）**：`fit_n`（§4 主要窗口，即時）、`full_analysis`（完整 §4）、參數存取 | 讀檔程式 §4 |
 | `labcontrol/apps/qt/live/ep_window.py` | **目前上線**：n 次方擬合視窗（即時數據 VNA「⟡ EP n 擬合」；量背景、量一筆擬合一筆） | 12、13 |
 
 ## 用法

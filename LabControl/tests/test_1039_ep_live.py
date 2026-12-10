@@ -169,7 +169,7 @@ def test_loop_measures_one_fits_one(live):
     assert all(abs(e["n"] - 4) < 0.3 for e in w.history)
     assert "n = " in w.nlabel.text()
     out = w.export(w._prefs_path.parent / "out")
-    assert (out / "n_results.csv").read_text(encoding="utf-8").startswith("time,index,current_name,I_A,n,")
+    assert (out / "n_results.csv").read_text(encoding="utf-8").startswith("time,index,current_name,I_A,mode,n,")
 
 
 def test_no_background_no_fit_and_hidden_window_gets_nothing(live):
