@@ -255,6 +255,8 @@ class TraceCanvas(QtWidgets.QWidget):
         for k, c in self.curves.items():
             xx, yy = self.view_fn(k, x, z)
             xx, yy = np.asarray(xx, float), np.asarray(yy, float)
+            if xx.shape != yy.shape:        # 1.0.38：頻率軸跟資料點數不同 → 這條不畫，其他條照常（以前整排停住）
+                xx, yy = np.array([]), np.array([])
             self.data[k] = (xx, yy)
             c.setData(xx, yy + self.offsets.get(k, 0.0))
         if self.is_iq():

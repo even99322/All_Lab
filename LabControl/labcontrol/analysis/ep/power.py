@@ -62,9 +62,16 @@ def fit_power(f: np.ndarray, Sn: np.ndarray, r_max_Hz: float = 400e3, r_min_Hz: 
     r_min = float(r_min_Hz) if r_min_Hz else 2 * df
     out["r_min_Hz"] = r_min
     # 谷底初值：3 點中位數平滑後的最低點（只當初值，不當結果）
-    Ps = P.copy()
+    # 1.0.38：不能用的頻點（背景近零 → NaN）不參與平滑；以前 NaN 會擴散到鄰點，argmin 挑到 NaN → 谷底找錯位置
+    Ps = np.where(ok, P, np.nan)
     if P.size >= 3:
-        Ps[1:-1] = np.median(np.stack([P[:-2], P[1:-1], P[2:]]), axis=0)
+        with np.errstate(all="ignore"):
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                Ps[1:-1] = np.nanmedian(np.stack([Ps[:-2], Ps[1:-1], Ps[2:]]), axis=0)
+    Ps = np.where(np.isfinite(Ps), Ps, np.inf)
     cand = ok.copy()
     if f0_Hz is not None:
         cand &= np.abs(f - f0_Hz) <= (search_Hz or r_max_Hz)
@@ -146,7 +153,7 @@ def fit_power(f: np.ndarray, Sn: np.ndarray, r_max_Hz: float = 400e3, r_min_Hz: 
         out["warning"] = "；".join([out["warning"]] + warn if out.get("warning") else warn)
     if not best.success:
         out["warning"] = (out.get("warning", "") + "；最佳化沒有完全收斂").strip("；")
-    if p[2] in (0.2, 12):
+    if abs(p[2] - lo[2]) < 1e-3 or abs(p[2] - hi[2]) < 1e-3:     # 1.0.38：以前用 == 比，永遠不會成立
         out["warning"] = (out.get("warning", "") + "；n 碰到邊界").strip("；")
     return out
 

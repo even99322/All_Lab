@@ -24,7 +24,7 @@
 | 手動步進一進來就循環 | `run_defaults.manual_loop` | true |
 | 卡住多久存狀態檔 | `run_defaults.stall_warn_s`（0 = 關） | 120 |
 | 條件觸發預設 | `run_defaults.triggers` | 關 |
-| 量之前檢查 VNA 設定有沒有被改 | `measure.verify_instrument_settings` | true |
+| 開始量測時提示 VNA 設定跟流程圖不同 | `measure.verify_instrument_settings` | true |
 | 新方塊的初始值 | `editor.new_blocks` | DC 100 → 150 mA，步進 0.5 |
 | 單位選單、小數位數、方塊顏色 | `editor.units`、`editor.colors` | |
 | 2D 影像色表、截面 | `monitor.colormap`、`monitor.cuts` | viridis、true |

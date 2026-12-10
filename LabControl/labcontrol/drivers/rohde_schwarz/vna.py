@@ -228,7 +228,7 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
             raise InstrumentError(f"[{self.name}] 設定後儀器回報錯誤：{'; '.join(errs)}")
         self._baseline = self.settings_readback()
 
-    # ---- 1.0.36：量測中途有人在 VNA 前面板改設定（go to local）→ 每次量之前比對 ----------------------
+    # ---- 1.0.36：開始量測時，VNA 的設定跟流程圖不同（例如前面板 go to local 改過）→ 記一行提示 ----------
     #: 回讀比對的項目（名稱, 查詢, 型別）；儀器會捨入的值（IF 頻寬、功率）比的是「套用後讀回」的值
     VERIFY = (("points", ":SENS{ch}:SWE:POIN?", int), ("start_freq", ":SENS{ch}:FREQ:STAR?", float),
               ("stop_freq", ":SENS{ch}:FREQ:STOP?", float), ("if_bw", ":SENS{ch}:BAND?", float),
@@ -252,23 +252,23 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
                 pass
         return out
 
-    def settings_mismatch(self) -> List[str]:
-        """跟這次套用設定後讀回的值比；不同的項目 → ['點數 2001 → 501', ...]（沒有基準 = 不比）。"""
+    def settings_changed_from(self, before: Dict[str, Any]) -> List[str]:
+        """套用前讀回的 before 跟這次套用後讀回的值（_baseline）比；不同的項目 → ['點數 501 → 2001', ...]。
+        1.0.36：只在開始量測時用一次（量測途中不再回讀，避免每一筆多送查詢、拖慢量測）。"""
         base = getattr(self, "_baseline", None)
-        if not base:
+        if not base or not before:
             return []
-        now = self.settings_readback()
         out = []
-        for k, want in base.items():
-            got = now.get(k)
-            if got is None:
+        for k, now in base.items():
+            old = before.get(k)
+            if old is None:
                 continue
-            if isinstance(want, float):
-                same = abs(got - want) <= max(abs(want) * 1e-9, 1e-6)
+            if isinstance(now, float):
+                same = abs(old - now) <= max(abs(now) * 1e-9, 1e-6)
             else:
-                same = got == want
+                same = old == now
             if not same:
-                out.append(f"{self.VERIFY_LABEL.get(k, k)} {_fmt_setting(k, want)} → {_fmt_setting(k, got)}")
+                out.append(f"{self.VERIFY_LABEL.get(k, k)} {_fmt_setting(k, old)} → {_fmt_setting(k, now)}")
         return out
 
     # ---- TraceAcquirer -------------------------------------------------------------

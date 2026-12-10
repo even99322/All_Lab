@@ -146,3 +146,47 @@ def test_replay_labcontrol_nc(tmp_path):
 def test_config_roundtrip():
     cfg = EPConfig(eps_gap_Hz=30e3, power_bands_Hz=((1e3, 2e3),))
     assert EPConfig.from_dict(json.loads(json.dumps(cfg.as_dict()))).hash() == cfg.hash()
+
+
+# ---- 1.0.38 檢查後的修正 ----------------------------------------------------------------------
+def _dev(f, f0=5.0248e9, n=4):
+    return np.sqrt(1e-9 * np.abs((f - f0) / 1e3) ** n + 1e-6)
+
+
+def _cable(f):
+    return 0.3 * np.exp(-2j * np.pi * f * 60e-9)
+
+
+def test_background_endpoint_rounding_is_not_out_of_band():
+    """同一個範圍、點數不同：端點的浮點誤差不能讓整條判成背景沒涵蓋。"""
+    from labcontrol.analysis.ep.background import Background
+    from labcontrol.analysis.ep.power import deembed, fit_power
+
+    fd = np.linspace(5.0198e9, 5.0298e9, 2001)
+    fb = np.linspace(5.0198e9, 5.0298e9, 1601)
+    fb[-1] -= 1e-6
+    f, Sn, _ = deembed(fd, _dev(fd) * _cable(fd), Background(fb, _cable(fb)))
+    assert Sn is not None and abs(fit_power(f, Sn, 400e3)["n"] - 4) < 0.01
+    fb2 = np.linspace(5.03e9, 5.04e9, 101)                       # 真的沒涵蓋：仍然拒絕（不外推）
+    assert deembed(fd, _dev(fd), Background(fb2, _cable(fb2)))[1] is None
+
+
+def test_unusable_background_point_does_not_move_the_valley():
+    """背景有一點近零（那點不可用）：谷底不能跑掉（以前 NaN 擴散到平滑，argmin 挑到 NaN）。"""
+    from labcontrol.analysis.ep.background import Background
+    from labcontrol.analysis.ep.power import deembed, fit_power
+
+    fd = np.linspace(5.0198e9, 5.0298e9, 2001)
+    B = _cable(fd).copy()
+    B[200] = 1e-12
+    f, Sn, _ = deembed(fd, _dev(fd) * _cable(fd), Background(fd, B))
+    r = fit_power(f, Sn, 400e3)
+    assert abs(r["f0_Hz"] - 5.0248e9) < 2e3 and abs(r["n"] - 4) < 0.01
+
+
+def test_n_at_the_bound_is_flagged():
+    from labcontrol.analysis.ep.power import fit_power
+
+    fd = np.linspace(5.0198e9, 5.0298e9, 2001)
+    S = np.sqrt(1e-30 * np.abs((fd - 5.0248e9) / 1e3) ** 14 + 1e-8)
+    assert "n 碰到邊界" in fit_power(fd, S, 400e3).get("warning", "")

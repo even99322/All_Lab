@@ -401,6 +401,30 @@ class TriggerDialog(QtWidgets.QDialog):
         eb.addLayout(_hrow(QtWidgets.QLabel("最多"), self.max_shots, QtWidgets.QLabel("筆 或"), self.max_seconds,
                            self._muted("　按「✅ 記錄並下一點」可以提早結束")), 3, 1)
         mb.addWidget(self.end_box)
+        # 1.0.38 觸發冷卻：a b c d 連續成立，在 b 切回自動掃描後，c 不會馬上又停
+        self.cooldown = QtWidgets.QCheckBox("切回自動掃描後先不觸發")
+        self.cooldown.setObjectName("triggerCooldown")
+        r3 = QtWidgets.QHBoxLayout()
+        r3.addWidget(self.cooldown)
+        r3.addWidget(self._muted("（你按回自動，或自動結束後回到自動掃描時）"))
+        r3.addStretch()
+        mb.addLayout(r3)
+        self.cool_box = QtWidgets.QWidget()
+        cb = QtWidgets.QHBoxLayout(self.cool_box)
+        cb.setContentsMargins(24, 0, 0, 0)
+        self.cool_count = QtWidgets.QRadioButton("接下來")
+        self.cool_points = QtWidgets.QSpinBox()
+        self.cool_points.setRange(1, 100000)
+        self.cool_leave = QtWidgets.QRadioButton("直到遇到條件不成立的點")
+        cool = QtWidgets.QButtonGroup(self)
+        cool.addButton(self.cool_count)
+        cool.addButton(self.cool_leave)
+        for w in (self.cool_count, self.cool_points, QtWidgets.QLabel("點不觸發"), QtWidgets.QLabel("　或　"),
+                  self.cool_leave):
+            cb.addWidget(w)
+        cb.addWidget(self._muted("　之後自動恢復"))
+        cb.addStretch()
+        mb.addWidget(self.cool_box)
         l2.addWidget(self.manual_box)
         left.addWidget(g2)
         cols.addLayout(left, 1)
@@ -453,7 +477,7 @@ class TriggerDialog(QtWidgets.QDialog):
         self.set_config(cfg)
         self.group.changed.connect(self._timer.start)
         for w in (self.enabled, self.retain, self.auto_end, self.until_count, self.until_leave, self.then_auto,
-                  self.sound, *self.act.values()):
+                  self.sound, self.cooldown, self.cool_count, *self.act.values()):
             w.toggled.connect(lambda _v: (self._sync_enabled(), self._timer.start()))
         self._sync_enabled()
         self._recompute()
@@ -489,6 +513,11 @@ class TriggerDialog(QtWidgets.QDialog):
             self.max_seconds.setValue(600)
         self.leave_cfg = e.get("leave")
         self._leave_text()
+        cool = d.get("cooldown")
+        c = dict(cool) if isinstance(cool, dict) else {}
+        self.cooldown.setChecked(bool(cool) and c.get("enabled", True) is not False)
+        (self.cool_leave if c.get("until") == "leave" else self.cool_count).setChecked(True)
+        self.cool_points.setValue(int(c.get("points", 5) or 5))
 
     def config(self) -> Dict[str, Any]:
         d = {"enabled": self.enabled.isChecked(), **self.group.config(), "confirm": self.group.confirm.value(),
@@ -503,12 +532,17 @@ class TriggerDialog(QtWidgets.QDialog):
         if self.leave_cfg:
             end["leave"] = self.leave_cfg
         d["auto_end"] = end
+        d["cooldown"] = {"enabled": self.cooldown.isChecked(),
+                         "until": "leave" if self.cool_leave.isChecked() else "count",
+                         "points": self.cool_points.value()}
         return d
 
     def _sync_enabled(self) -> None:
         manual = self.act["manual"].isChecked()
         self.manual_box.setEnabled(manual)
         self.end_box.setEnabled(manual and self.auto_end.isChecked())
+        self.cool_box.setEnabled(manual and self.cooldown.isChecked())
+        self.cool_points.setEnabled(manual and self.cooldown.isChecked() and self.cool_count.isChecked())
         for w in (self.sound_style, self.sound_repeat, self.b_try):
             w.setEnabled(self.sound.isChecked())
 

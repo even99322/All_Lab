@@ -274,12 +274,13 @@
   與「上次關閉：+104.009 mA」；伺服器也沒有開關輸出的網址。開關請在電腦上的 ⏻ 按鈕。
 - QR code 是程式自己產生的（`labcontrol/core/qr.py`，不用額外套件、打包大小不變）；用 macOS 內建的 CoreImage 解碼驗證過版本 1–10。
 
-### VNA：手動步進中途在前面板改設定（go to local）→ 下一次量之前改回流程圖的設定
-- 原因：手動步進時「單次量測 / 循環量測」是同一次量測裡面再量，流程圖的 VNA 設定只在按「開始量測」時送一次；
-  中途在 ZNA 前面板改成 501 點、平均關，之後量的都是改過的設定。（直接按「開始量測」本來就會重送，沒問題。）
-- 現在：每次量之前回讀 VNA 的點數、起訖頻率、IF 頻寬、功率、平均，跟這次量測一開始套用後讀回的值比；
-  不一樣 → 重送流程圖的設定，量測監控寫一行「⚠️ VNA1 的設定被改過（點數 2001 → 501、平均 4 次 → 關），已改回流程圖的設定」；
-  重送後還是不一樣 → 停止量測。每一筆多 7 個查詢（約幾毫秒）；不要的話 settings.yaml `measure.verify_instrument_settings: false`。
+### VNA：手動步進中途在前面板改設定（1.0.38 第 18 節改成只在開始量測時檢查）
+- 流程圖的 VNA 設定在按「開始量測」（流程圖或量測監控）時送一次。之前在 ZNA 前面板 go to local 改過（例如 501 點、平均關），
+  開始時一定會被改回流程圖的設定。
+- 現在開始量測時：套用前先回讀 VNA 的點數、起訖頻率、IF 頻寬、功率、平均，套用後比；不一樣 → 量測監控寫一行
+  「⚠️ VNA1 的設定跟流程圖不同（點數 501 → 2001、平均 關 → 4 次），開始量測時已改成流程圖的設定」。
+- 量測途中（包括手動步進的「單次量測 / 循環量測」）**不回讀**：在前面板改的設定會沿用到這次量測結束。
+  不要開始時的提示：settings.yaml `measure.verify_instrument_settings: false`（設定照樣會套用）。
 
 ### 即時數據版面整理
 - 電源欄預設 500 像素寬、拖過的寬度記在這台電腦（`LAB/live_prefs.json` 的 `dc_width`）；視窗變寬時多出來的給 VNA。
@@ -379,21 +380,73 @@
 - 合併後在 Mac 全套 80 個測試檔跑過：只有 `test_122` 略過（沒裝 cryptography），其他全部通過。
 - 測試：`tests/test_1036_power_resume.py`（6 項，含虛擬電源 `magnet_A` 兩台都換到 200 mA）、新增 `tests/test_1036_preview_restart.py`（3 項）。
 
-## 目前狀態（2026-12-09 整理）
-- **版本**：1.0.36（Lab Control、Lab Control Monitor）。版本號、`CHANGELOG.md`、`docs/releases/v1.0.36.md` 都已備好，
-  **沒有發佈、沒有上傳**（使用者：不要自動發佈，之後自己上傳 GitHub）。Hub 有改到程式碼但版本號仍是 1.0.49。
-- **Windows 測試包**：`lab all/update/LabControl-1.0.36-windows-test-20261209/`（另有同名 .zip；跟讀檔程式的測試包放在一起，不在 repo 裡）：`功能更新包_1.0.36_解壓到code資料夾.zip`（已裝 1.0.35 的電腦解壓到
-  `%USERPROFILE%\.qel\labcontrol\code\` 就會用 1.0.36；刪掉資料夾就退回）、`LabControl_v1.0.36.zip`、`LabControlMonitor_v1.0.36.zip`、
-  `Windows測試說明.md`（步驟與測試清單）。`tools/make_release.py` 不再把 `update/`、`temp/` 打包進去。
-- **測試（13:31 全套 79 個檔）**：只剩 `test_122` 略過（沒裝 cryptography）；改版本號後 `test_settings` 的版本檢查改成 1.0.36，
-  版本 / 打包相關的 17 個測試檔全部通過。
-- **Windows 修正已合併**：第 17 節（⏻ 開啟電流量程、預覽重新開始），來源 `lab all/control windows.zip`。
-  合併後的新包在 `lab all/updated 1209/`（舊的 `lab all/update/LabControl-1.0.36-windows-test-20261209/` 是合併前的版本）。
-- **還沒在實驗室實機試過**：遠端量測（第 15 節閃退修正）、條件觸發提示音（Windows）、從讀檔程式拖數據、📱 手機控制、
-  電源記住與升回、VNA 設定自動改回、Solara 外觀、📖 說明視窗、VNA 量測設定視窗（第 16 節）。
-- **使用者資料**：2026-12-09 12:36–12:47 測試可能啟動過使用者的讀檔程式並加過寵物經驗值（`~/LabLogViewerData/state/pet.json`），
-  無法分辨哪些是測試加的，沒有修改；被開起來的讀檔程式已依使用者要求關閉。
-- **沒改、等使用者決定**：分檔檔名預設 `nodot`（50 mA 寫成 `50000mA`），可改 `data.label_style: plain`。
+## 18. 修正：1.0.36 同樣參數量測時間約變兩倍 → VNA 設定只在開始量測時檢查（1.0.38）
+- **狀況**：實驗室實測，同樣的方案 1.0.36 量測時間約是 1.0.35 的兩倍。
+- **原因**：第 1 節的「VNA 設定被改過會改回」寫成**每一筆量測之前**都回讀 VNA 設定（`TraceSweep.measure()` 一開始呼叫 `ensure_setup()`），
+  每筆多 7 個查詢（`SWE:POIN?`、`FREQ:STAR?`、`FREQ:STOP?`、`BAND?`、`SOUR:POW?`、`AVER?`、`AVER:COUN?`），自動掃描也一樣。
+  掃描快（點數少、IF 頻寬大）時，這 7 趟 LAN 來回跟原本量一筆的時間差不多，所以總時間約變兩倍。
+- **修正**（使用者決定）：只在**開始量測當下**檢查（流程圖或量測監控按「開始量測」）。
+  - `labcontrol/measure/procedure.py` `apply_setup()`：套用前回讀一次，套用後比，不同就記一行提示；拿掉 `ensure_setup()`。
+  - `labcontrol/measure/procedures.py`：`measure()` 不再呼叫檢查；每一筆只剩掃描與讀資料，跟 1.0.35 一樣。
+  - `labcontrol/drivers/rohde_schwarz/vna.py`：`settings_mismatch()` 換成 `settings_changed_from(before)`（只比開始前後）。
+  - 量測途中在前面板改的設定**不會**自動改回（以前會）。
+- **port 延遲 / trace 偏移（第 9 節的偏移量記錄）**：只在開始量測時讀一次寫進資料檔（`runner.py` 的 `station.snapshot()`），
+  量測途中不讀。4-port、4 條 trace 約 11 個查詢，一次不到一秒。
+- 測試：`tests/test_1036_vna_verify.py` 改寫成 5 項（開始時改回並提示、相同時不提示、**每一筆不回讀設定**、途中改的不改回、可關閉）。
+
+## 19. 修正：量測途中 VNA 點數變了，整次量測存檔失敗（1.0.38）
+- **狀況**：量測監控 Lin Mag / dB / Phase 整排空白（座標停在 0–1），只有 Polar 有圖、2D 圖一片同色；量完存不了檔。
+- **原因**：一筆 trace 的點數跟這次量測的頻率軸（開始時讀的）不同：
+  - 存檔：`Dataset.column()` 用 `np.stack` 疊所有筆 → `all input arrays must have the same shape`；
+    全部都不同時 → netCDF `conflicting sizes for dimension 'Frequency'`。失敗只寫進 log 檔，量測監控看不到。
+  - 畫圖：pyqtgraph `setData` 的 x、y 長度不同會丟例外，第一條失敗後整排不更新；Polar 不用頻率軸所以有圖。
+  - 什麼時候會發生：量測途中在 ZNA 前面板改點數（第 18 節後途中不再改回），或開始時讀到的頻率軸跟之後的數據不同。
+- **修正**：
+  - `labcontrol/measure/procedures.py` `TraceSweep._same_points()`：每一筆比對點數（只比長度，不送查詢）。不同 →
+    改回流程圖的設定重量一次；還沒有任何數據時重新讀頻率軸（一致就改用新的）；都不行 → `InstrumentError`，
+    那一筆不收，Runner 重試一次後自動暫停並說明，之前的數據照常存檔。
+  - 量測監控（`monitor_panel.py`）：頻率軸重新讀過就跟著換；點數不同的一筆不畫。`live/canvas.py`：x、y 長度不同的那條不畫，其他條照常。
+- 測試：`tests/test_1038_points_guard.py`（途中改點數 → 改回並能存檔；改不回 → 不收、前面的照常存檔；開始時頻率軸過時 → 重新讀；點數相同時不多送查詢）。
+
+## 20. 修正：EP n 擬合的運行邏輯（1.0.38）
+檢查 `labcontrol/analysis/ep/power.py`、`background.py`、`apps/qt/workbench/ep_panel.py`（目前上線的部分），用合成資料確認後修：
+- **背景端點**：背景與數據同一個範圍、點數不同時，端點常差 1e-6 Hz 等級的浮點誤差 → 整條 `BG_OOB`、擬合不了。
+  改成端點容許背景頻點間隔的 1%（容許範圍內用端點值）；真的沒涵蓋仍拒絕、不外推。
+- **谷底找錯**：背景有近零的頻點（那點不可用、NaN）時，3 點中位數平滑把 NaN 擴散到鄰點，`argmin` 挑到 NaN →
+  谷底跑到別處、n 變成上限 12（合成資料：f0 5.020815 GHz，正確是 5.0248）。改成不可用的點不參與平滑。
+- **n 碰到邊界的提醒**：以前 `p[2] in (0.2, 12)` 用等號比，最佳化結果不會剛好等於邊界 → 永遠不提醒。改成容許 1e-3。
+- **視窗關著仍在算**：關掉視窗只是隱藏，量測監控每一筆照樣存原始 trace（最多 5000 條）並擬合，量測中白吃 CPU 與記憶體
+  （即時數據那條有檢查，量測監控那條沒有）。改成視窗開著才收。
+- **頻率軸**：改從 dataset 讀（第 19 節重新讀頻率軸後也跟得上）；點數跟頻率軸不同的一筆不擬合、記在「跳過」。
+- 速度：2001 點每條約 0.02–0.1 s（擬合範圍越窄越慢，因為谷底附近要多試初值），即時監控夠用。
+- 測試：`tests/test_1037_ep_fit.py` 新增 3 項、`tests/test_1037_ep_window.py` 加「視窗關著不收」。
+- **還沒改、待決定**：背景插值預設是「實部 / 虛部」；寬範圍、點數少、線長的背景（每點相位差大）會在去背後留下漣波
+  （合成：背景 301 點、每點 0.38 rad → 1.8%），「振幅 / 相位」沒有這個問題。另外背景沒有完全涵蓋數據時整條不擬合
+  （可以改成只用涵蓋到的頻點）；原始 trace 最多留 5000 條（2001 點約 240 MB）。
+
+## 21. 條件觸發：切回自動掃描後先不觸發（冷卻）（1.0.38）
+- **需求**（使用者）：a、b、c、d 連續符合條件，a 觸發手動步進，在 b 按回自動掃描 → c 又馬上觸發。要可以指定之後 x 點不觸發、過了自動恢復，可開關。
+  使用者選 A + B 兩種都放；「自動結束後回到自動掃描」也套用。
+- **設定**：「條件…」→「觸發後」→「進入手動步進」底下勾「切回自動掃描後先不觸發」（預設關）：
+  - **接下來 x 點不觸發**（count，預設 5）；
+  - **直到遇到條件不成立的點**（leave）：條件還成立就繼續跳過，第一個不成立的點之後恢復。
+  - 方案 YAML：`triggers.cooldown: {enabled: true, until: count | leave, points: 5}`（關著也存，下次打開還在）。
+- **什麼時候開始**：手動步進中你按回自動（`set_manual(False)`，從手動變自動的那一刻）；或「自動結束」後回到自動掃描。
+- **冷卻中**：每一點照樣算條件（量測監控看得到數值），不執行動作、不響提示音；條件成立時量測訊息寫「條件成立，冷卻中不觸發」；
+  數據 `notes["trigger_cooldown"] = {until, left, condition_ok}`。量測中改設定關掉冷卻 → 立刻恢復。
+- **程式**：`labcontrol/measure/conditions.py`（`TriggerSpec.cooldown / cooldown_until / cooldown_points`、`cooldown_text()`）、
+  `labcontrol/measure/runner.py`（`_start_cooldown()`、`_cooling()`、事件 `trigger.cooldown`）、
+  `labcontrol/apps/qt/trigger_dialog.py`（設定列）、`labcontrol/apps/qt/workbench/monitor_panel.py`（觸發列「冷卻中，剩 N 點」）。
+- 測試：`tests/test_1038_trigger_cooldown.py`（設定讀寫、沒開冷卻時會一再觸發、固定 x 點、直到條件不成立、自動結束後也冷卻、量測中關掉冷卻）。
+
+## 目前狀態（2026-12-10 整理）
+- **版本**：1.0.36、1.0.37 已發佈（`labcontrol-v1.0.36`、`labcontrol-v1.0.37`）。第 18–21 節是 **1.0.38**（還沒發佈，沒有建標籤）：
+  `CHANGELOG.md`、`docs/releases/v1.0.38.md` 已寫好。Hub 沒有改（1.0.51）。
+- **測試**：macOS 上全套測試通過（`test_122` 沒裝 cryptography 時略過）。
+- **還沒在實驗室實機試過**：1.0.38 的量測速度、量測中改點數、條件觸發冷卻、EP n 擬合；以及 1.0.36 的遠端量測閃退修正、
+  條件觸發提示音（Windows）、從讀檔程式拖數據、📱 手機控制、Solara 外觀、📖 說明視窗、VNA 量測設定視窗。
+- **沒改、等決定**：分檔檔名預設 `nodot`（50 mA 寫成 `50000mA`），可改 `data.label_style: plain`；
+  EP 背景插值預設「實部 / 虛部」（見第 20 節）。
 
 ## 測試
 
