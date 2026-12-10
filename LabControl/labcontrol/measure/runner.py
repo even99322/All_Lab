@@ -148,6 +148,7 @@ class Runner:
         self.trigger: Optional[TriggerSpec] = TriggerSpec.from_config(self.options.triggers)
         self._xmap: Dict[str, Any] = {}
         self._after: Optional[str] = None       # 觸發動作 pause / stop：這一點存檔後執行
+        self._cool: Optional[Dict[str, Any]] = None   # 1.0.38 觸發冷卻：{"until": count|leave, "left": 剩幾點}
 
         self._cmds: "queue.Queue[Tuple[Cmd, Any]]" = queue.Queue()
         self._stop = threading.Event()
@@ -335,11 +336,16 @@ class Runner:
         elif cmd == Cmd.ROLLBACK:
             self._rollback += 1
         elif cmd in (Cmd.MANUAL_ON, Cmd.MANUAL_OFF):
+            was = self.manual
             self.manual = cmd == Cmd.MANUAL_ON
             self.bus.publish("run.manual", run_id=self.run_id, enabled=self.manual)
+            if was and not self.manual:
+                self._start_cooldown("切回自動掃描")
         elif cmd == Cmd.TRIGGERS:
             self.trigger = arg
             on = arg is not None and arg.active
+            if self._cool is not None and not (on and arg.cooldown):
+                self._end_cooldown(None)              # 新設定關了冷卻（或關了條件觸發）→ 不再冷卻
             self.bus.log(f"🎯 條件觸發已更新：{arg.describe()}" if on else "🎯 條件觸發已關閉")
             self.bus.publish("trigger.config", run_id=self.run_id,
                              config=arg.to_config() if arg is not None else None, active=on)
@@ -442,6 +448,8 @@ class Runner:
                 self.bus.publish("manual.shots", run_id=self.run_id, index=i, count=len(shots))
         tr = self.trigger
         if tr is not None and tr.active and not self.manual:
+            if self._cool is not None:
+                return self._cooling(i, ctx, tr, shots)
             return self._check_trigger(i, ctx, tr, shots)
         return PointRecord(index=i, setpoints=dict(ctx.setpoints), shots=shots, selected=len(shots) - 1,
                            retained=n > 1)
@@ -473,6 +481,8 @@ class Runner:
             rec, end = self._acquire_auto_end(i, ctx, tr, shots)
             if rec is not None and tr.then == "manual":
                 self._enter_manual()
+            elif rec is not None and not self.manual:
+                self._start_cooldown("自動結束後回到自動掃描")
         elif tr.action == "manual":
             self._enter_manual()
             rec = self._acquire_manual(i, ctx, seed=shots, retain_default=tr.retain)
@@ -483,6 +493,50 @@ class Runner:
                                    selected=len(shots) - 1, retained=len(shots) > 1), tr.action
         if rec is not None:
             rec.notes["trigger"] = {**note, "end": end, "shots": len(rec.shots)}
+        return rec
+
+    # ---- 1.0.38 觸發冷卻 ------------------------------------------------------------------
+    def _start_cooldown(self, why: str) -> None:
+        tr = self.trigger
+        if tr is None or not tr.active or not tr.cooldown:
+            return
+        self._cool = {"until": tr.cooldown_until, "left": tr.cooldown_points}
+        self.bus.log(f"🎯 {why}：{tr.cooldown_text()}")
+        self._publish_cooldown()
+
+    def _publish_cooldown(self) -> None:
+        c = self._cool
+        self.bus.publish("trigger.cooldown", run_id=self.run_id, active=c is not None,
+                         until=(c or {}).get("until"), left=(c or {}).get("left"))
+
+    def _end_cooldown(self, why: Optional[str]) -> None:
+        self._cool = None
+        if why:
+            self.bus.log(f"🎯 {why}，條件觸發恢復")
+        self._publish_cooldown()
+
+    def _cooling(self, i: int, ctx: RunContext, tr: TriggerSpec,
+                 shots: List[Dict[str, Any]]) -> PointRecord:
+        """冷卻中：照樣計算條件（量測監控看得到數值），但不觸發。
+        count：每一點減 1，減到 0 恢復；leave：遇到條件不成立的點就恢復（下一點起照常觸發）。"""
+        res = self._eval(i, tr, shots[-1])
+        c = self._cool
+        if c["until"] == "count":
+            c["left"] -= 1
+            done = c["left"] <= 0
+            why = f"冷卻 {tr.cooldown_points} 點結束"
+        else:
+            done = not res.ok and not res.missing
+            why = f"第 {i + 1} 點條件不成立"
+        rec = PointRecord(index=i, setpoints=dict(ctx.setpoints), shots=shots, selected=len(shots) - 1,
+                          retained=len(shots) > 1)
+        rec.notes["trigger_cooldown"] = {"until": c["until"], "left": c.get("left"), "condition_ok": bool(res.ok)}
+        if res.ok:
+            self.bus.log(f"🎯 第 {i + 1} 點 {self._fmt_sp(ctx.setpoints)} 條件成立，冷卻中不觸發")
+        if done:
+            self._end_cooldown(why)
+        else:
+            self._publish_cooldown()
         return rec
 
     def _eval(self, i: int, tr: TriggerSpec, shot: Dict[str, Any]) -> GroupResult:

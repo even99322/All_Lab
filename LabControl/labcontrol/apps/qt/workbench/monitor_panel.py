@@ -87,6 +87,7 @@ class MonitorPanel(QtWidgets.QWidget):
         self.bridge.on("run.trigger", self._on_trigger)
         self.bridge.on("trigger.eval", self._on_trigger_eval)
         self.bridge.on("trigger.end", self._on_trigger_end)
+        self.bridge.on("trigger.cooldown", self._on_trigger_cooldown)
         self.bridge.on("trigger.config", self._on_trigger_config)
         self.bridge.on("run.manual", self._on_run_manual)
 
@@ -402,9 +403,27 @@ class MonitorPanel(QtWidgets.QWidget):
         self._draw_overlays()
 
     def _on_trigger_eval(self, p: Dict[str, Any]) -> None:
+        self._last_eval = p
         if self._trig_spec is None or self._trig_index is not None:
             return                                  # 觸發後的狀態列留著，直到這一點存好
-        self._bar(f"🎯 等待條件（第 {int(p.get('index', 0)) + 1} 點）：{_esc(p.get('text', ''))}", "info", faint=True)
+        self._render_wait_bar()
+
+    def _render_wait_bar(self) -> None:
+        p = getattr(self, "_last_eval", None) or {}
+        cool = getattr(self, "_cool", None)
+        if cool:                                    # 1.0.38 觸發冷卻中：照樣算條件，不觸發
+            left = (f"剩 <b>{cool.get('left')}</b> 點" if cool.get("until") == "count"
+                    else "直到遇到條件不成立的點")
+            self._bar(f"🎯 冷卻中，暫不觸發（{left}）　第 {int(p.get('index', 0)) + 1} 點：{_esc(p.get('text', ''))}",
+                      "info", faint=True)
+            return
+        if p:
+            self._bar(f"🎯 等待條件（第 {int(p.get('index', 0)) + 1} 點）：{_esc(p.get('text', ''))}", "info", faint=True)
+
+    def _on_trigger_cooldown(self, p: Dict[str, Any]) -> None:
+        self._cool = p if p.get("active") else None
+        if self._trig_spec is not None and self._trig_index is None:
+            self._render_wait_bar()
 
     def _on_trigger_end(self, p: Dict[str, Any]) -> None:
         n = p.get("count", 0)
@@ -568,6 +587,8 @@ class MonitorPanel(QtWidgets.QWidget):
         self._restore_traces()
         self._setup_axes(ds)
         self._trig_index = None
+        self._cool = None                    # 1.0.38 觸發冷卻（新的量測重新開始）
+        self._last_eval = None
         self._trig_x = None
         self._auto_end = False
         if self._trig_spec is not None:

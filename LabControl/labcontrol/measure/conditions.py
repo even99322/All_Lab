@@ -24,6 +24,10 @@
         then: auto            # 結束後：auto 回到自動掃描 | manual 保持手動（跟平常手動步進一樣）
         max_shots: 400        # 上限保護（兩種結束方式都適用）
         max_seconds: 600 s
+      cooldown:               # 1.0.38：切回自動掃描後先不觸發（a b c d 連續成立，在 b 切回自動時 c 不會馬上又停）
+        enabled: true
+        until: count          # count = 接下來 points 點不觸發 | leave = 直到遇到條件不成立的點才重新啟用
+        points: 5
 
 量（quantity）與即時數據視窗相同：db、lin、phase、uphase、re、im、delay；
 polar = 到 center (Re, Im) 的距離 |z − c|（圓形範圍）。
@@ -371,6 +375,10 @@ class TriggerSpec:
     then: str = "auto"                  # 自動結束後：auto 回到自動掃描 | manual 保持手動
     max_shots: int = 400
     max_seconds: float = 600.0
+    #: 1.0.38 觸發冷卻：手動步進切回自動掃描（自己按，或自動結束後回到自動）後先不觸發
+    cooldown: bool = False
+    cooldown_until: str = "count"       # count = 接下來 cooldown_points 點 | leave = 直到條件不成立的點
+    cooldown_points: int = 5
 
     def __post_init__(self) -> None:
         if self.action not in ACTIONS:
@@ -387,6 +395,9 @@ class TriggerSpec:
         self.leave_confirm = max(1, int(self.leave_confirm))
         self.max_shots = max(1, int(self.max_shots))
         self.max_seconds = max(0.0, float(self.max_seconds))
+        if self.cooldown_until not in ("count", "leave"):
+            raise ConfigError("冷卻方式只能是 count（固定點數）或 leave（直到條件不成立）")
+        self.cooldown_points = max(1, int(self.cooldown_points))
 
     @property
     def active(self) -> bool:
@@ -403,6 +414,9 @@ class TriggerSpec:
         auto_end = bool(end) and (not isinstance(end, dict) or end.get("enabled", True) is not False)
         end = dict(end) if isinstance(end, dict) else {}
         leave = end.get("leave")
+        cool = d.get("cooldown")
+        cool_on = bool(cool) and (not isinstance(cool, dict) or cool.get("enabled", True) is not False)
+        cool = dict(cool) if isinstance(cool, dict) else {}
         from ..core.units import parse_quantity
 
         return cls(
@@ -422,6 +436,9 @@ class TriggerSpec:
             then=str(end.get("then", "auto")),
             max_shots=int(end.get("max_shots", 400) or 400),
             max_seconds=parse_quantity(end.get("max_seconds", 600), "s"),
+            cooldown=cool_on,
+            cooldown_until=str(cool.get("until", "count")),
+            cooldown_points=int(cool.get("points", 5) or 5),
         )
 
     def to_config(self) -> Dict[str, Any]:
@@ -434,7 +451,14 @@ class TriggerSpec:
         if self.leave is not None:
             end["leave"] = self.leave.to_config()
         d["auto_end"] = end          # 關著也存，下次打開設定視窗還在
+        d["cooldown"] = {"enabled": self.cooldown, "until": self.cooldown_until, "points": self.cooldown_points}
         return d
+
+    def cooldown_text(self) -> str:
+        if self.cooldown_until == "leave":
+            return "切回自動掃描後，直到條件不成立才重新觸發"
+        return f"切回自動掃描後，接下來 {self.cooldown_points} 點不觸發"
+
 
     def left(self, shot: Dict[str, Any], xmap: Optional[Dict[str, Any]] = None) -> GroupResult:
         """自動結束「離開目標」：有寫離開條件就用它；沒寫 = 觸發條件不再成立。"""
@@ -450,7 +474,8 @@ class TriggerSpec:
     def describe(self) -> str:
         s = f"{self.group.describe()} → {ACTIONS[self.action]}"
         if self.action == "manual":
-            extra = (["保留所有暫存"] if self.retain else []) + ([self.end_text()] if self.auto_end else [])
+            extra = (["保留所有暫存"] if self.retain else []) + ([self.end_text()] if self.auto_end else []) + \
+                ([self.cooldown_text()] if self.cooldown else [])
             if extra:
                 s += "（" + "，".join(extra) + "）"
         return s
