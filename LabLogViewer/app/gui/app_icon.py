@@ -103,15 +103,192 @@ def install_taskbar_buttons(app) -> object | None:
     from PySide6.QtCore import QEvent, QObject
     from PySide6.QtWidgets import QMainWindow
 
+    from PySide6.QtCore import QTimer
+
     class _TaskbarButtons(QObject):
         def eventFilter(self, obj, event):  # noqa: N802 - Qt API spelling
             if event.type() == QEvent.Type.Show and isinstance(obj, QMainWindow) and obj.isWindow():
-                give_taskbar_button(obj)
+                if give_taskbar_button(obj):
+                    _BUTTONED.add(obj)
+                    obj.destroyed.connect(lambda _o=None, w=obj: _BUTTONED.discard(w))
+                    # the button was made with the icon of that moment: rebuild it once the window is up
+                    QTimer.singleShot(400, lambda w=obj: refresh_taskbar_button(w))
             return False
 
     buttons = _TaskbarButtons(app)
     app.installEventFilter(buttons)
     return buttons
+
+
+def current_icon_file(store=None) -> Path | None:
+    """The .ico of the icon this process shows (app icon; the 3D process: its 3D icon), for Windows shortcuts."""
+    if ROLE == "3d":
+        sync = store is not None and hasattr(store, "three_d_icon_sync") and store.three_d_icon_sync()
+        number = store.three_d_icon() if store is not None and hasattr(store, "three_d_icon") else THREE_D_DEFAULT
+        if not sync:
+            path = custom_icon_path(store, True).with_suffix(".ico") if number == CUSTOM \
+                else three_d_icon_path(number if 1 <= int(number) <= THREE_D_COUNT else THREE_D_DEFAULT).with_suffix(".ico")
+            return path if path.is_file() else None
+    number = store.app_icon() if store is not None and hasattr(store, "app_icon") else DEFAULT
+    if number == CUSTOM:
+        path = custom_icon_path(store).with_suffix(".ico")
+        if path.is_file():
+            return path
+        number = DEFAULT
+    path = icon_path(number if 1 <= int(number) <= COUNT else DEFAULT).with_suffix(".ico")
+    return path if path.is_file() else None
+
+
+def set_window_relaunch(window, icon_file: Path | None) -> bool:
+    """Windows: tell the taskbar how to start this program again and which picture to use, on this window.
+
+    Pinning a window to the taskbar makes a shortcut from these properties: without them the pin started (and
+    showed) python.exe when the program runs from source, so a pinned LabLogViewer kept the Python icon and never
+    followed the icon chosen in Settings. Set on every main window; again when the icon changes."""
+    import sys
+
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        import subprocess
+        import uuid
+        from ctypes import wintypes
+
+        from app.core.local_link import launch_command
+
+        hwnd = int(window.winId())
+        command = launch_command()
+        if not getattr(sys, "frozen", False):                # source: start without a console window
+            gui = Path(command[0]).with_name("pythonw.exe")
+            if gui.is_file():
+                command[0] = str(gui)
+        values = {5: WINDOWS_APP_IDS["3d" if ROLE == "3d" else "main"],                 # AppUserModel_ID
+                  2: subprocess.list2cmdline(command),                                    # RelaunchCommand
+                  4: "LabLogViewer"}                                                      # RelaunchDisplayNameResource
+        if icon_file is not None:
+            values[3] = f"{icon_file},0"                                                  # RelaunchIconResource
+
+        class Key(ctypes.Structure):
+            _fields_ = [("fmtid", ctypes.c_ubyte * 16), ("pid", wintypes.DWORD)]
+
+        class Value(ctypes.Structure):
+            _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort),
+                        ("r3", ctypes.c_ushort), ("p", ctypes.c_void_p), ("pad", ctypes.c_void_p)]
+
+        fmtid = (ctypes.c_ubyte * 16)(*uuid.UUID("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3").bytes_le)
+        iid = (ctypes.c_ubyte * 16)(*uuid.UUID("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99").bytes_le)
+        store = ctypes.c_void_p()
+        if ctypes.windll.shell32.SHGetPropertyStoreForWindow(wintypes.HWND(hwnd), ctypes.byref(iid),
+                                                            ctypes.byref(store)) != 0 or not store.value:
+            return False
+        table = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        set_value = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(Key), ctypes.POINTER(Value))(table[6])
+        commit = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(table[7])
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])
+        try:
+            # the ID last: the taskbar reads the relaunch properties when the ID is set
+            for pid in sorted(values, key=lambda p: p == 5):
+                text = ctypes.create_unicode_buffer(values[pid])
+                key = Key(fmtid, pid)
+                value = Value(31, 0, 0, 0, ctypes.cast(text, ctypes.c_void_p), None)          # VT_LPWSTR
+                set_value(store, ctypes.byref(key), ctypes.byref(value))
+            commit(store)
+        finally:
+            release(store)
+        return True
+    except (AttributeError, OSError, RuntimeError, ValueError, ImportError):
+        return False
+
+
+def install_relaunch_properties(app, store=None) -> object | None:
+    """Windows, main program: every main window gets the relaunch properties when it is first shown."""
+    import sys
+
+    if sys.platform != "win32":
+        return None
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QMainWindow
+
+    class _Relaunch(QObject):
+        def eventFilter(self, obj, event):  # noqa: N802 - Qt API spelling
+            if event.type() == QEvent.Type.Show and isinstance(obj, QMainWindow) and obj.isWindow() \
+                    and obj not in _RELAUNCH:
+                if set_window_relaunch(obj, current_icon_file(_relaunch_store.get("store"))):
+                    _RELAUNCH.add(obj)
+                    obj.destroyed.connect(lambda _o=None, w=obj: _RELAUNCH.discard(w))
+            return False
+
+    _relaunch_store["store"] = store
+    relaunch = _Relaunch(app)
+    app.installEventFilter(relaunch)
+    return relaunch
+
+
+_RELAUNCH: set = set()                 # main windows given the relaunch properties
+_relaunch_store: dict = {}
+_BUTTONED: set = set()                 # windows of this process given a taskbar button (3D / Fitting / Animation)
+_TASKBAR_LIST = None                   # ITaskbarList (None: not made yet; False: not available)
+
+
+def _taskbar_list():
+    """The shell's ITaskbarList, made once: (object, AddTab, DeleteTab, ActivateTab), or None."""
+    global _TASKBAR_LIST
+    if _TASKBAR_LIST is None:
+        _TASKBAR_LIST = False
+        try:
+            import ctypes
+            import uuid
+            from ctypes import wintypes
+
+            def guid(text):
+                raw = uuid.UUID(text).bytes_le
+                return (ctypes.c_ubyte * 16)(*raw)
+
+            ole32 = ctypes.windll.ole32
+            ole32.CoInitialize(None)                     # Qt has already done it on this thread: harmless
+            clsid, iid = guid("56FDF344-FD6D-11D0-958A-006097C9A090"), guid("56FDF342-FD6D-11D0-958A-006097C9A090")
+            obj = ctypes.c_void_p()
+            if ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(obj)) == 0 \
+                    and obj.value:
+                table = ctypes.cast(ctypes.cast(obj, ctypes.POINTER(ctypes.c_void_p))[0],
+                                    ctypes.POINTER(ctypes.c_void_p))
+                method = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)
+                tab = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND)
+                if method(table[3])(obj) == 0:              # HrInit
+                    _TASKBAR_LIST = (obj, tab(table[4]), tab(table[5]), tab(table[6]))
+        except (AttributeError, OSError, ValueError):
+            _TASKBAR_LIST = False
+    return _TASKBAR_LIST or None
+
+
+def refresh_taskbar_button(window) -> bool:
+    """Windows: rebuild the window's taskbar button so it shows the window's icon of now.
+
+    The taskbar reads the icon of a window given a button this way (3D process) only when the button is made:
+    the 3D / Fitting button was blank (the icon came a moment later) and never followed a new 3D icon chosen in
+    Settings — re-sending the icon does not help, a new button does (the same as hiding and showing the
+    window, without the flicker)."""
+    import sys
+
+    if sys.platform != "win32":
+        return False
+    taskbar = _taskbar_list()
+    if taskbar is None:
+        return False
+    try:
+        if not window.isVisible():
+            return False
+        hwnd = int(window.winId())
+        active = window.isActiveWindow()
+    except RuntimeError:                                  # deleted
+        return False
+    obj, add_tab, delete_tab, activate_tab = taskbar
+    delete_tab(obj, hwnd)
+    add_tab(obj, hwnd)
+    if active:
+        activate_tab(obj, hwnd)
+    return True
 
 
 def icon_path(number: int) -> Path:
@@ -241,5 +418,21 @@ def apply_app_icon(store=None) -> int:
         for window in app.topLevelWidgets():
             own = three_d if type(window).__name__ in ANALYSIS_WINDOWS else icon
             window.setWindowIcon(own)
+        # Windows: the 3D process's taskbar buttons keep the icon they were made with — rebuild them, but only when
+        # the icon really changed (this runs after every settings save there)
+        global _last_icons
+        now = (icon.cacheKey(), three_d.cacheKey())
+        if _last_icons is not None and now != _last_icons:
+            for window in list(_BUTTONED):
+                refresh_taskbar_button(window)
+            if _RELAUNCH:                                   # a pin made from these windows takes the new picture
+                _relaunch_store["store"] = store
+                picture = current_icon_file(store)
+                for window in list(_RELAUNCH):
+                    set_window_relaunch(window, picture)
+        _last_icons = now
     return number
+
+
+_last_icons = None
 

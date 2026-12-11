@@ -90,9 +90,29 @@ class LightWave(QWidget):
         self._timer.timeout.connect(self._tick)
         window.installEventFilter(self)
         QApplication.instance().installEventFilter(self)          # clicks outside the target are kept away
+        self._keep_above(window)
         self._follow()
         self.show()
         self._timer.start()
+
+    def _keep_above(self, window: QWidget) -> None:
+        """Windows: let ``window`` own the light, so the system keeps the light above it.
+
+        A parentless tool window floats above the program's windows on macOS, but on Windows it is an ordinary
+        window: as soon as the window under it is raised or clicked (every step raises it) it covers the light —
+        the tutorial then showed its card with no dimming and no particle rings. An owned window always stays
+        above its owner (the card is owned by the home window the same way)."""
+        import sys
+
+        if sys.platform != "win32":
+            return
+        try:
+            self.winId()                                          # the native window, before it is shown
+            own, owner = self.windowHandle(), window.window().windowHandle()
+            if own is not None and owner is not None:
+                own.setTransientParent(owner)
+        except RuntimeError:
+            pass
 
     # -- target ----------------------------------------------------------------------------------------
     def point_at(self, target: QWidget | None) -> None:

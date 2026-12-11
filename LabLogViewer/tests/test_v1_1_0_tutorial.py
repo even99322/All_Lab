@@ -515,3 +515,51 @@ def test_choose_parts_marks_the_parts_done(qapp, tmp_path, monkeypatch):
         assert tour.choose_parts(window, "en") is None
     finally:
         window.close()
+
+
+_LIGHT_ABOVE_SCRIPT = r"""
+import ctypes, sys
+from ctypes import wintypes
+sys.path.insert(0, sys.argv[1])
+from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
+app = QApplication(sys.argv[:1])
+from app.tutorial.lightwave import LightWave
+win = QWidget(); win.resize(600, 400); lay = QVBoxLayout(win); button = QPushButton("target"); lay.addWidget(button)
+win.show(); app.processEvents()
+light = LightWave(win); light.point_at(button); app.processEvents()
+win.raise_(); win.activateWindow()                       # every tutorial step raises the window under the light
+for _ in range(20): app.processEvents()
+u = ctypes.windll.user32
+u.GetWindow.restype = wintypes.HWND
+order, me = [], ctypes.windll.kernel32.GetCurrentProcessId()
+@ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+def each(h, _):
+    pid = wintypes.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    if pid.value == me and u.IsWindowVisible(h): order.append(int(h or 0))
+    return True
+u.EnumWindows(each, 0)
+w, l = int(win.winId()), int(light.winId())
+print("light_above", int(l in order and w in order and order.index(l) < order.index(w)))
+print("owned_by_window", int(int(u.GetWindow(l, 4) or 0) == w))
+light.stop()
+"""
+
+
+def test_light_stays_above_its_window_on_windows(tmp_path):
+    """Windows: the light (particle rings, dimming) was a parentless tool window — raising the window under it
+    (every step does) covered it, so the tutorial showed its card with no light. Owned by the window it stays above."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if sys.platform != "win32":
+        pytest.skip("Windows window stacking")
+    script = tmp_path / "light_above.py"
+    script.write_text(_LIGHT_ABOVE_SCRIPT, encoding="utf-8")
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    result = subprocess.run([sys.executable, str(script), str(Path(__file__).resolve().parents[1])],
+                            capture_output=True, text=True, timeout=60, env=env)
+    lines = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    assert lines.get("owned_by_window") == "1", result.stdout + result.stderr
+    assert lines.get("light_above") == "1", result.stdout + result.stderr

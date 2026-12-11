@@ -86,8 +86,9 @@ def test_shortcut_update_only_touches_our_own_shortcuts(tmp_path, monkeypatch):
         return "changed"
 
     monkeypatch.setattr(ws, "_powershell", fake)
-    monkeypatch.setattr(ws, "refresh_shell", lambda: commands.append("refresh"))
-    done = ws.update_shortcut_icons(2, folders=[desktop, tmp_path / "missing"], program=r"C:\x\LabLogViewer.exe")
+    monkeypatch.setattr(ws, "refresh_shell", lambda *_a: commands.append("refresh"))
+    done = ws.update_shortcut_icons(2, folders=[desktop, tmp_path / "missing"], program=r"C:\x\LabLogViewer.exe",
+                                    pinned=False)
     assert done == [str(desktop / ws.SHORTCUT_NAME)]
     assert "app_icon_2.ico" in commands[0] and "TargetPath -ieq" in commands[0]
     assert commands[-1] == "refresh"
@@ -127,7 +128,61 @@ def test_recreated_desktop_shortcut_carries_the_taskbar_app_id(tmp_path, monkeyp
 
     (tmp_path / "Desktop").mkdir()
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(ws, "refresh_shell", lambda: None)
+    monkeypatch.setattr(ws, "refresh_shell", lambda *_a: None)
     link = ws.create_desktop_shortcut(3)
     assert link == str(tmp_path / "Desktop" / ws.SHORTCUT_NAME) and (tmp_path / "Desktop" / ws.SHORTCUT_NAME).is_file()
     assert ws.shortcut_app_id(link) == app_icon.WINDOWS_APP_IDS["main"] == "LabLogViewer.App"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
+def test_pinned_shortcuts_of_this_program_follow_the_icon(tmp_path, monkeypatch):
+    """Taskbar pins (any name) that start this program or carry its taskbar ID get the icon and the ID;
+    other programs' pins are left alone — no need to unpin and pin again after an update."""
+    import subprocess
+
+    from app.gui import windows_shortcuts as ws
+
+    monkeypatch.setattr(ws, "refresh_shell", lambda *_a: None)
+    pins = tmp_path / "TaskBar"
+    pins.mkdir()
+    program = sys.executable
+    other = r"C:\Windows\System32\notepad.exe"
+
+    def make(name, target):
+        link = pins / name
+        ws._powershell(f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({ws._quote(str(link))});"
+                       f"$s.TargetPath={ws._quote(target)};$s.Save()")
+        return link
+
+    ours = make("Some name.lnk", program)                  # a pin of this program (any name)
+    stranger = make("Notepad.lnk", other)                  # another program's pin
+    from_window = make("Pinned from window.lnk", other)    # a pin made from a running window: has our ID
+    ws.set_shortcut_app_id(from_window)
+    done = ws.update_shortcut_icons(3, folders=[], program=program, pinned=pins)
+    assert sorted(done) == sorted([str(ours), str(from_window)])
+
+    def icon_of(link):
+        return ws._powershell(f"(New-Object -ComObject WScript.Shell).CreateShortcut({ws._quote(str(link))}).IconLocation").strip()
+
+    assert icon_of(ours).lower().endswith("app_icon_3.ico,0") and icon_of(from_window).lower().endswith("app_icon_3.ico,0")
+    assert "app_icon" not in icon_of(stranger).lower()
+    assert ws.shortcut_app_id(ours) == ws.shortcut_app_id(from_window) == "LabLogViewer.App"
+    assert ws.shortcut_app_id(stranger) == ""
+    assert ws.update_shortcut_icons(5, folders=[], program=program, pinned=pins)        # icon changes again
+    assert icon_of(ours).lower().endswith("app_icon_5.ico,0")
+
+
+def test_sync_at_start_runs_once_per_version_and_icon(tmp_path, monkeypatch):
+    from app.gui import windows_shortcuts as ws
+
+    calls = []
+    monkeypatch.setattr(ws, "can_sync", lambda: True)
+    monkeypatch.setattr(ws, "update_shortcut_icons", lambda n, *a, **k: calls.append(n) or [])
+    import app.core.external_state as es
+
+    monkeypatch.setattr(es, "default_state_path", lambda name: tmp_path / name)
+    ws.sync_at_start(5, "1.1.0")
+    ws.sync_at_start(5, "1.1.0")                          # same version and icon: nothing to do
+    ws.sync_at_start(2, "1.1.0")                          # icon changed while closed
+    ws.sync_at_start(2, "1.1.1")                          # first start after an update
+    assert calls == [5, 2, 2]

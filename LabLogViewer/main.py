@@ -130,6 +130,20 @@ def main() -> int:
     update_result = check_update(data_root(), __version__)
     localizer = initialize_localization(app)
     theme_manager = initialize_theme(app, localizer.store)
+    if sys.platform == "win32":
+        # taskbar pins: every main window says how to start the program again and with which icon, and once per
+        # version / icon the shortcuts and pins that belong to this program are brought in step (in the background)
+        from app.gui.app_icon import install_relaunch_properties
+
+        _relaunch_filter = install_relaunch_properties(app, localizer.store)  # noqa: F841 - kept by the app
+        import threading
+
+        from app import __version__ as _version
+        from app.gui import windows_shortcuts
+
+        QTimer.singleShot(8000, lambda: threading.Thread(
+            target=windows_shortcuts.sync_at_start, args=(localizer.store.app_icon(), _version),
+            name="shortcut-sync", daemon=True).start())
     from app.core.cpu_threads import apply_cpu_threads
     apply_cpu_threads(localizer.store.cpu_threads())
     from app.gui.annotation import apply_personal_pens

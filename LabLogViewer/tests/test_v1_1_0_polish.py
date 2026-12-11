@@ -74,7 +74,7 @@ def test_new_group_follows_the_version():
     for entry in new["articles"]:                                    # every card also lives in its own topic
         assert entry["home"] == home_group_id(entry["id"], index) and entry["home"] != new["id"]
     assert len({a["id"] for a in all_articles(index)}) == len(all_articles(index))
-    later = load_index("1.1.1")
+    later = load_index("1.1.2")                                      # 1.1.1 has its own New card
     assert not any(g.get("auto") == "new_in" for g in later["groups"])  # gone by itself next version
     assert {a["id"] for a in all_articles(later)} == {a["id"] for a in all_articles(index)}
 

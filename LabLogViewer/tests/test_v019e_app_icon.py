@@ -239,3 +239,102 @@ def test_3d_process_windows_get_taskbar_buttons(tmp_path):
     lines = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
     assert lines.get("analysis") == "1 1", result.stdout + result.stderr   # owned, yet on the taskbar
     assert lines.get("dialog") == "1 0", result.stdout + result.stderr     # dialogs stay off the taskbar
+
+
+_REFRESH_SCRIPT = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from PySide6.QtWidgets import QApplication, QMainWindow
+from app.gui import app_icon
+app = QApplication(sys.argv[:1])
+app_icon.ROLE = "3d"
+keep = app_icon.install_taskbar_buttons(app)
+calls = []
+real = app_icon.refresh_taskbar_button
+app_icon.refresh_taskbar_button = lambda w: (calls.append(w), real(w))[1]
+class Store:
+    path = sys.argv[2]
+    n = 5
+    def app_icon(self): return 5
+    def three_d_icon(self): return self.n
+    def three_d_icon_sync(self): return False
+store = Store()
+hidden = QMainWindow(); window = QMainWindow(hidden)              # like the 3D window in the 3D process
+app_icon.apply_app_icon(store); window.show(); app.processEvents()
+print("buttoned", int(window in app_icon._BUTTONED))
+print("refresh_works", int(real(window)))
+calls.clear(); app_icon.apply_app_icon(store)                      # another setting saved: icon unchanged
+print("same_icon_calls", len(calls))
+store.n = 2; app_icon.apply_app_icon(store)                       # a new 3D icon chosen in Settings
+print("new_icon_calls", len(calls))
+"""
+
+
+def test_3d_taskbar_button_is_rebuilt_when_the_icon_changes(tmp_path):
+    """Windows: the taskbar keeps the icon a 3D-process button was made with (it was blank, and a new 3D icon
+    never showed); the button is rebuilt after the icon is set — only when it really changed."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if sys.platform != "win32":
+        pytest.skip("Windows taskbar")
+    script = tmp_path / "refresh.py"
+    script.write_text(_REFRESH_SCRIPT, encoding="utf-8")
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    result = subprocess.run([sys.executable, str(script), str(Path(__file__).resolve().parents[1]),
+                             str(tmp_path / "settings.json")], capture_output=True, text=True, timeout=60, env=env)
+    lines = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    out = result.stdout + result.stderr
+    assert lines.get("buttoned") == "1", out
+    assert lines.get("refresh_works") == "1", out
+    assert lines.get("same_icon_calls") == "0", out
+    assert lines.get("new_icon_calls") == "1", out
+
+
+_RELAUNCH_SCRIPT = r"""
+import ctypes, sys, uuid
+from ctypes import wintypes
+sys.path.insert(0, sys.argv[1])
+from PySide6.QtWidgets import QApplication, QMainWindow
+from app.gui import app_icon
+app = QApplication(sys.argv[:1])
+w = QMainWindow(); w.show(); app.processEvents()
+ico = app_icon.icon_path(3).with_suffix(".ico")
+print("set", int(app_icon.set_window_relaunch(w, ico)))
+class Key(ctypes.Structure): _fields_ = [("fmtid", ctypes.c_ubyte * 16), ("pid", wintypes.DWORD)]
+class Value(ctypes.Structure): _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort), ("r3", ctypes.c_ushort), ("p", ctypes.c_void_p), ("pad", ctypes.c_void_p)]
+iid = (ctypes.c_ubyte * 16)(*uuid.UUID("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99").bytes_le)
+fmt = (ctypes.c_ubyte * 16)(*uuid.UUID("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3").bytes_le)
+store = ctypes.c_void_p()
+ctypes.windll.shell32.SHGetPropertyStoreForWindow(wintypes.HWND(int(w.winId())), ctypes.byref(iid), ctypes.byref(store))
+t = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+get = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(Key), ctypes.POINTER(Value))(t[5])
+for pid, name in ((5, "id"), (2, "command"), (3, "icon")):
+    v = Value(); get(store, ctypes.byref(Key(fmt, pid)), ctypes.byref(v))
+    print(name, ctypes.wstring_at(v.p) if v.vt == 31 and v.p else "")
+"""
+
+
+def test_main_windows_carry_relaunch_properties_for_pins(tmp_path):
+    """Windows: a window pinned to the taskbar becomes a shortcut from these properties — the program's command,
+    its taskbar ID and the chosen icon (from source it pinned python.exe with the Python icon before)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    if sys.platform != "win32":
+        pytest.skip("Windows taskbar")
+    script = tmp_path / "relaunch.py"
+    script.write_text(_RELAUNCH_SCRIPT, encoding="utf-8")
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    result = subprocess.run([sys.executable, str(script), str(Path(__file__).resolve().parents[1])],
+                            capture_output=True, text=True, timeout=60, env=env)
+    lines = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    out = result.stdout + result.stderr
+    assert lines.get("set") == "1", out
+    assert lines.get("id") == "LabLogViewer.App", out
+    assert "main.py" in lines.get("command", "") or "LabLogViewer.exe" in lines.get("command", ""), out
+    assert lines.get("icon", "").lower().endswith("app_icon_3.ico,0"), out
