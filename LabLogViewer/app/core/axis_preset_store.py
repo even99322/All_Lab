@@ -57,11 +57,12 @@ class AxisPreset:
 
 
 class AxisPresetStore:
-    """Atomic external persistence for per-data plotting configurations.
+    """Atomic external persistence for plotting configurations.
 
-    The old list-only file remains readable as a preserved legacy namespace.
-    It is deliberately not attached to every data file because its identity is
-    ambiguous.
+    ``data_key=None`` is the computer-wide namespace (stored as "legacy", so
+    older versions keep it untouched): since 1.1.0 the Viewer saves new
+    presets there and offers them for every file. A ``data_key`` namespace
+    holds the per-file presets saved by earlier versions.
     """
 
     def __init__(self, storage_path: str | Path | None = None):
@@ -136,10 +137,13 @@ class AxisPresetStore:
                     target[preset.name] = previous
                 raise
 
-    def update(self, name: str, preset: AxisPreset, data_key: str) -> bool:
-        """Replace an existing data-scoped preset without changing its name."""
+    def _namespace(self, data_key: str | None) -> dict[str, AxisPreset]:
+        return self._legacy if data_key is None else self._presets.get(data_key, {})
+
+    def update(self, name: str, preset: AxisPreset, data_key: str | None = None) -> bool:
+        """Replace an existing preset without changing its name."""
         with self._lock:
-            target = self._presets.get(data_key, {})
+            target = self._namespace(data_key)
             if name not in target:
                 return False
             if preset.name != name:
@@ -153,13 +157,13 @@ class AxisPresetStore:
                 raise
             return True
 
-    def rename(self, old_name: str, new_name: str, data_key: str) -> bool:
-        """Rename one preset within its existing Data identity namespace."""
+    def rename(self, old_name: str, new_name: str, data_key: str | None = None) -> bool:
+        """Rename one preset within its existing namespace."""
         new_name = str(new_name).strip()
         if not new_name:
             raise ValueError("Axis Preset name cannot be empty.")
         with self._lock:
-            target = self._presets.get(data_key, {})
+            target = self._namespace(data_key)
             if old_name not in target:
                 return False
             if new_name != old_name and new_name in target:
@@ -185,7 +189,7 @@ class AxisPresetStore:
             target = self._legacy if data_key is None else self._presets.get(data_key, {})
             return target.get(name)
 
-    def contains(self, name: str, data_key: str) -> bool:
+    def contains(self, name: str, data_key: str | None = None) -> bool:
         return self.get(name, data_key) is not None
 
     def delete(self, name: str, data_key: str | None = None) -> bool:

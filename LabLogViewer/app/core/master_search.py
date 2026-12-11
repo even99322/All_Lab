@@ -78,5 +78,7 @@ def search(tag_store, root: str | Path, tags: set[str], mode: str, index_store=N
                 creation_time=info.get("creation_time"), sweep_dimension=info.get("sweep_dimension") or "",
                 metadata_complete=bool(info), database_id=database_id,
                 source_folder="." if folder == "" else folder))
-    results.sort(key=lambda e: (e.source_folder.lower(), e.log_name.lower()))
+    from app.core.natural_sort import natural_key
+
+    results.sort(key=lambda e: (e.source_folder.lower(), natural_key(e.log_name)))   # 1.1.1: 1, 2 … 11
     return results

@@ -616,6 +616,7 @@ PATTERNS = [
     ("Analysis unavailable: {}", "無法分析：{0}"), ("Animation encoding failed: {}", "動畫編碼失敗：{0}"),
     ("Animation exported: {}", "動畫已匯出：{0}"), ("Axis Preset '{}' deleted.", "已刪除座標軸預設「{0}」。"),
     ("Axis Preset '{}' updated.", "已更新座標軸預設「{0}」。"),
+    ("Axis Preset '{}' applied to {}.", "已將座標軸預設「{0}」套用到 {1}。"),
     ("Bundled fitting model unavailable ({}): {}", "內建擬合模型無法使用（{0}）：{1}"),
     ("Channel Browser — {}", "通道瀏覽器 — {0}"), ("Checking {} compatibility…", "正在檢查 {0} 相容性⋯"),
     ("Coarse detection failed: {}", "粗略偵測失敗：{0}"), ("Complete: {} ({} s)", "完成：{0}（{1} s）"),
@@ -1279,4 +1280,32 @@ PATTERNS.extend([
     ('Output already exists: {}', '輸出檔已存在：{0}'),
     ('De-background failed: {}', '去背景失敗：{0}'),
     ('Unsupported Labber complex trace storage dtype: {}.', '不支援的 Labber 複數 trace 儲存型別：{0}。'),
+])
+# Batch De-background and the automatic Background (1.1.0, 2026-12-11)
+UI.update({
+    "BATCH DE-BACKGROUND": "批量去背景",
+    "Each Target is divided by its own Background. Rows that do not match are marked ✕ and skipped.":
+        "每個目標各自除以自己的背景。對不上的列會標 ✕ 並略過。",
+    "Background": "背景", "Status": "狀態", "Add Data…": "加入資料⋯", "Remove": "移除",
+    "Choose Background…": "選擇背景⋯", "Auto-select Background": "自動選擇背景",
+    "Auto-selected": "自動選擇", "Waiting": "等待中", "Checking…": "檢查中⋯", "Ready": "可去背",
+    "Generating…": "產生中⋯", "Output already exists": "輸出檔已存在", "Overwrite All": "全部覆蓋",
+    "Skip Existing": "略過已存在的", "Output already exists.": "輸出檔已存在。", "Cancelled.": "已取消。",
+    "Unticked.": "未勾選。", "Not compatible.": "不相容。",
+    "No Background in the same folder; choose one.": "同一層資料夾沒有背景檔，請選一個。",
+    "Found in the Target's folder by its name (BG) and time. Select… to choose another.":
+        "依名稱（BG）和時間在目標的資料夾裡找到。按「選擇⋯」可換別的。",
+})
+PATTERNS.extend([
+    ("Generate ({})", "產生（{0}）"),
+    ("Checking {} of {} Data…", "正在檢查 {0} / {1} 筆資料⋯"),
+    ("{} Data do not match their Background and will be skipped (✕). Choose another Background for a row to check it again.",
+     "{0} 筆資料和背景對不上，會略過（✕）。替該列選別的背景會重新檢查。"),
+    ("{} Data ready.", "{0} 筆資料可去背。"),
+    ("Generating {} ({} / {})…", "正在產生 {0}（{1} / {2}）⋯"),
+    ("{} completed, {} skipped.", "完成 {0} 個，略過 {1} 個。"),
+    ("{} of the outputs already exist.", "有 {0} 個輸出檔已存在。"),
+    ("De-background... (Background ready: {})", "去背景⋯（已找到背景：{0}）"),
+    ("De-background created {} files; refreshing Database…", "已產生 {0} 個去背景檔；正在更新資料庫⋯"),
+    ("Failed: {}", "失敗：{0}"),
 ])

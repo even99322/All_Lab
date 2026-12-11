@@ -63,19 +63,59 @@ def shortcut_folders() -> list[Path]:
     return folders
 
 
-def update_shortcut_icons(number: int, folders: list[Path] | None = None, program: str | None = None) -> list[str]:
-    """Point the installer-made shortcuts at icon ``number``; returns the shortcuts changed."""
+def pinned_folder() -> Path | None:
+    """Where Windows keeps the shortcuts of programs pinned to the taskbar."""
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return None
+    return Path(appdata) / "Microsoft" / "Internet Explorer" / "Quick Launch" / "User Pinned" / "TaskBar"
+
+
+def can_sync() -> bool:
+    """Shortcuts of this program are kept in step on Windows, installed or run from source (only shortcuts that
+    start this program or carry its taskbar ID are touched)."""
+    return sys.platform == "win32"
+
+
+def _candidates(folders: list[Path] | None, pinned: Path | None) -> list[Path]:
+    links = [folder / SHORTCUT_NAME for folder in (folders if folders is not None else shortcut_folders())
+             if (folder / SHORTCUT_NAME).is_file()]
+    if pinned is not None and pinned.is_dir():           # a pin may have any name: the check below decides
+        links += sorted(p for p in pinned.glob("*.lnk") if p.is_file())
+    seen, out = set(), []
+    for link in links:
+        key = str(link).lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(link)
+    return out
+
+
+def update_shortcut_icons(number: int, folders: list[Path] | None = None, program: str | None = None,
+                          pinned: Path | None | bool = True) -> list[str]:
+    """Point this program's shortcuts at icon ``number`` and give them its taskbar ID; returns those changed.
+
+    Looked at: the installer's Desktop / Start-menu shortcuts and every shortcut pinned to the taskbar. Changed
+    only when the shortcut starts this program or already carries LabLogViewer's taskbar ID (a pin made from a
+    running window); other programs' pins are left alone. A pinned LabLogViewer then shows the chosen icon and
+    groups with the open windows — no need to unpin and pin again after an update."""
     program = str(Path(program or sys.executable))
     icon = icon_file(number)
     if not icon.exists():
         return []
-    targets = [folder / SHORTCUT_NAME for folder in (folders if folders is not None else shortcut_folders())
-               if (folder / SHORTCUT_NAME).is_file()]
+    app_id = app_icon.WINDOWS_APP_IDS["main"]
+    if pinned is True:
+        pinned = pinned_folder()
     changed: list[str] = []
-    for link in targets:
+    for link in _candidates(folders, pinned or None):
+        want = str(icon) + ",0"
         script = (
-            f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({_quote(str(link))});"
-            f"if($s.TargetPath -ieq {_quote(program)}){{$s.IconLocation={_quote(str(icon) + ',0')};$s.Save();'changed'}}"
+            _APP_ID_TYPE
+            + f"$l={_quote(str(link))};$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l);"
+            + f"$id='';try{{$id=[LabLogViewerLnk]::GetAppId($l)}}catch{{}};"
+            + f"if($s.TargetPath -ieq {_quote(program)} -or $id -eq {_quote(app_id)}){{"
+            + f"if($s.IconLocation -ne {_quote(want)}){{$s.IconLocation={_quote(want)};$s.Save()}};"
+            + f"if($id -ne {_quote(app_id)}){{[LabLogViewerLnk]::SetAppId($l,{_quote(app_id)})}};'changed'}}"
         )
         try:
             if "changed" in _powershell(script):
@@ -83,7 +123,32 @@ def update_shortcut_icons(number: int, folders: list[Path] | None = None, progra
         except (OSError, subprocess.SubprocessError):
             continue
     if changed:
-        refresh_shell()
+        refresh_shell(changed)
+    return changed
+
+
+def sync_at_start(number: int, version: str) -> list[str]:
+    """Once per version and icon: bring this program's shortcuts and taskbar pins in step (first start after an
+    update, or after the icon changed while the program was not running). Remembered in the state folder."""
+    if not can_sync():
+        return []
+    import json
+
+    from app.core.external_state import default_state_path
+
+    marker = default_state_path("windows_shortcuts.json")
+    want = {"version": str(version), "icon": int(number), "program": str(Path(sys.executable)).lower()}
+    try:
+        if json.loads(marker.read_text(encoding="utf-8")) == want:
+            return []
+    except (OSError, ValueError):
+        pass
+    changed = update_shortcut_icons(number)
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps(want), encoding="utf-8")
+    except OSError:
+        pass
     return changed
 
 
@@ -176,11 +241,14 @@ def create_desktop_shortcut(number: int) -> str:
     return str(link)
 
 
-def refresh_shell() -> None:
-    """Tell Explorer that icons changed (SHCNE_ASSOCCHANGED), so it redraws without a restart."""
+def refresh_shell(paths: list[str] | None = None) -> None:
+    """Tell Explorer that icons changed (SHCNE_ASSOCCHANGED, and SHCNE_UPDATEITEM for each changed shortcut, which
+    the taskbar's pins listen to), so it redraws without a restart."""
     try:
         import ctypes
 
+        for path in paths or []:
+            ctypes.windll.shell32.SHChangeNotify(0x00002000, 0x0005, ctypes.c_wchar_p(path), None)   # UPDATEITEM, PATHW
         ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
     except (AttributeError, OSError):
         pass

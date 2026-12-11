@@ -26,7 +26,7 @@ from app.gui.debackground_worker import (
 class DeBackgroundDialog(QDialog):
     processing_stopped = Signal()
 
-    def __init__(self, browser, target: LogEntry | None = None):
+    def __init__(self, browser, target: LogEntry | None = None, background=None):
         super().__init__(browser)
         self.browser = browser
         self.setWindowTitle("DE-BACKGROUND")
@@ -36,6 +36,7 @@ class DeBackgroundDialog(QDialog):
 
         self.target_path: str | None = None
         self.background_path: str | None = None
+        self.background_auto = False
         self._inspection: DeBackgroundInspection | None = None
         self._inspection_generation = 0
         self._inspection_worker: DeBackgroundInspectionWorker | None = None
@@ -131,6 +132,9 @@ class DeBackgroundDialog(QDialog):
         self._set_pending_checks()
         if target is not None and target.status == "ok":
             self._set_source("target", target.absolute_path)
+            # 1.1.0: the Background found beside the Target (by name and time, confirmed when it could be)
+            if background is not None and background.target_path == target.absolute_path:
+                self._set_source("background", background.background_path, auto=True)
 
     def _make_source_group(self, title: str, role: str) -> QGroupBox:
         group = QGroupBox(title)
@@ -139,6 +143,13 @@ class DeBackgroundDialog(QDialog):
         label.setObjectName(f"debackground{role.title()}Label")
         label.setWordWrap(True)
         row.addWidget(label, 1)
+        if role == "background":
+            self.background_auto_label = QLabel("Auto-selected")
+            self.background_auto_label.setObjectName("debackgroundBackgroundAuto")
+            self.background_auto_label.setToolTip(
+                "Found in the Target's folder by its name (BG) and time. Select… to choose another.")
+            self.background_auto_label.hide()
+            row.addWidget(self.background_auto_label)
         select = QPushButton("Select…")
         select.setObjectName(f"debackground{role.title()}Select")
         select.clicked.connect(lambda _checked=False, selected_role=role: self._select_source(selected_role))
@@ -169,10 +180,13 @@ class DeBackgroundDialog(QDialog):
         if picker.exec() == QDialog.Accepted and picker.selected_entry is not None:
             self._set_source(role, picker.selected_entry.absolute_path)
 
-    def _set_source(self, role: str, path: str | None) -> None:
+    def _set_source(self, role: str, path: str | None, *, auto: bool = False) -> None:
         if self._processing:
             return
         normalized = str(Path(path).expanduser().resolve()) if path else None
+        if role == "background":
+            self.background_auto = bool(auto and normalized)
+            self.background_auto_label.setVisible(self.background_auto)
         setattr(self, f"{role}_path", normalized)
         label = getattr(self, f"{role}_label")
         if normalized:
@@ -188,6 +202,19 @@ class DeBackgroundDialog(QDialog):
             self.output_edit.setText(str(Path(normalized).with_name(
                 f"{Path(normalized).stem}_debg{output_suffix_for(normalized)}")))
         self._schedule_inspection()
+
+    def apply_suggestion(self, suggestion) -> None:
+        """A confirmed Background arrived after the window opened: take it while the Background
+        is still the automatic pick (or empty) for this Target; a hand-picked one is never replaced."""
+        if suggestion is None or self._processing or not self.target_path:
+            return
+        if str(Path(suggestion.target_path).resolve()) != self.target_path:
+            return
+        if self.background_path is not None and not getattr(self, "background_auto", False):
+            return
+        new = str(Path(suggestion.background_path).resolve())
+        if new != self.background_path:
+            self._set_source("background", new, auto=True)
 
     def _on_output_edited(self, _text: str) -> None:
         self._output_customized = True

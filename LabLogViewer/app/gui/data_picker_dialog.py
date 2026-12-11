@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout,
 )
 
+from app.core.natural_sort import natural_key
 from app.core.database_scanner import DatabaseScanResult, LogEntry
 
 
@@ -78,7 +79,7 @@ class DataPickerDialog(QDialog):
         folder_parts = tuple(folder.data(0, Qt.UserRole) or ()) if folder else ()
         for entry in sorted(
             (value for value in self._entries if value.folder_parts == folder_parts),
-            key=lambda value: (value.log_name.casefold(), value.relative_path.casefold()),
+            key=lambda value: (natural_key(value.log_name), value.relative_path.casefold()),   # 1.1.1: 1, 2 … 11
         ):
             item = QTreeWidgetItem([entry.log_name, entry.relative_path])
             item.setData(0, Qt.UserRole, entry)

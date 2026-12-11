@@ -3,9 +3,23 @@
 
 ## Shortest procedure
 1. **Open it.** Select the target in the Browser and click **De-background** in the toolbar (or **Processing → De-background...**). **Target Data** is filled with the selection. ![](debg_open.png)
-2. **Choose the background.** **Background Data** → **Select...** and pick a background measurement (a single trace). The picker opens in the target's folder (the background usually sits beside it). ![](debg_background.png)
+2. **Choose the background.** The **BG** measurement of the same folder is usually selected already and marked **Auto-selected** (found by name, Tag and time while you clicked the target). Otherwise **Background Data** → **Select...** and pick a background measurement (a single trace). The picker opens in the target's folder (the background usually sits beside it). ![](debg_background.png)
 3. **Check compatibility.** Choose the **S Parameter**; the seven **COMPATIBILITY** checks turn to OK one by one: S Parameter, Target, Background shape, Frequency points, Frequency grid, Frequency range, Denominator. ![](debg_checks.png)
 4. **Generate.** **Output** defaults to "Targetname_debg.hdf5" beside the target; click **Generate**. The database refreshes and the Browser jumps to the new file's folder and selects it; click **Open in Viewer** in the window to look at it. Its name contains _debg, so it gets the **De-background** Tag automatically. ![](debg_done.png)
+5. **Several targets at once.** Select several measurements and click **De-background**: the **Batch De-background** window checks each with its own Background, marks a mismatch ✕ with the reason and skips it, and generates the others (see Batch De-background below). ![](debg_batch.png)
+
+## Batch De-background (several targets)
+1. Select several measurements in the Browser (Ctrl/⌘- or Shift-click) and click **De-background**. The **Batch De-background** window lists every Target, each with its own Background (**Auto-selected** from its folder).
+2. Every row is checked like a single De-background. **✓ Ready** rows are ticked; a row that does not match its Background shows **✕ and the reason** (e.g. "Frequency points: Target 4; Background 5 points"), is unticked and cannot be ticked, so it is never mixed in.
+3. To fix a row, select it and click **Choose Background…** (or **Auto-select Background**); it is checked again.
+4. Click **Generate (n)**. The files are made one after another beside their targets as "Targetname_debg"; **Cancel Processing** stops after the current file is cleaned up. If some outputs already exist you are asked once: **Overwrite All**, **Skip Existing** or **Cancel**.
+5. The summary says how many were completed and lists every skipped file with its reason. The database refreshes once at the end.
+
+## How the background is chosen
+- Only the **same folder** as the target is looked at. A background is a measurement with **BG** in its name or the **BG** Tag; `_debg` outputs are never used.
+- First the one whose name has the **same frequency range** (e.g. "5.0197~5.0297GHz"), then the one **measured closest in time**.
+- The first answer uses only names, Tags and times (no file is opened), so clicking through the list never waits. On a local drive the best few are then confirmed in the background by their frequency axes; on a network drive nothing is opened.
+- A background you chose with **Select…** is never replaced automatically.
 
 ## Data requirements
 - Target: one complex S parameter, frequency × sweep (1D or 2D).

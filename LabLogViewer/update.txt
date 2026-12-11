@@ -2664,3 +2664,34 @@ Tests
     (text on the chosen tab: white, or the page colour when the accent is light, e.g. moonlight). Solara off
     (glass light / dark): unchanged. Rail buttons are 48 px with the same 40 px circle (room for the shadow).
     Guide pictures keep their colours. Checked offscreen in daylight, moonlight, glass light and dark.
+
+v1.1.1 - BATCH DE-BACKGROUND, BACKGROUND CHOSEN FOR YOU, COMMENT TYPING
+Date: 2026-12-11 (version number set to 1.1.1 at the user's request; not released, not pushed)
+  - Version: __version__ = "1.1.1". What's New: help/whats_new/1.1.1.<en|zh>.md (completed later the
+    same day, see below); 1.1.0 notes kept unchanged. Help browser-debackground: batch section, how the Background is
+    chosen, new picture debg_batch.png (tools/help_shots/browser.py debackground_batch); new_in "1.1.1".
+  - Batch De-background (app/gui/debackground_batch_dialog.py): several Data selected -> one window, each
+    Target with its own Background; rows checked in a worker thread with the same core checks; a mismatch is
+    marked ✕ with the first failing check, unticked, cannot be ticked, skipped; others generated one after
+    another (cancel, overwrite-all / skip-existing asked once); summary lists skipped files and reasons;
+    another Background re-checks the row; one Database refresh at the end.
+  - Background chosen for you (app/core/background_match.py, app/gui/background_matcher.py): same folder only,
+    BG by name / Tag, no _debg; ranked by frequency range in the name, then time. 300 ms after a click, names
+    only (no file opened); local drives then confirm up to 3 candidates by Frequency axes in a thread; network
+    drives open nothing. Single window: "Auto-selected" mark; a hand-picked Background is never replaced.
+  - Comment typing (app/gui/browser_window.py): our own Comment save is recorded on the listed entry so auto
+    refresh does not reload the Comment / preview / Viewer; a real change of the selected file updates the
+    Comment in place (cursor, selection, scroll, focus kept) and never while typing; on a network drive the
+    same file read again keeps the editor.
+  - Axis Presets (1.1.0 follow-up, 2026-12-10): polar Real/Imag preset restored correctly; presets shared on
+    this computer; adapted to the opened file's channel. Windows icon/shortcut sync merged from the Windows test.
+  - Tests: test_v1_1_0_comment_typing_1211.py, test_v1_1_0_batch_debackground_1211.py,
+    test_v1_1_0_polar_axis_preset_1210.py. Backups: ../備份/main-20261211-pre-comment-fix,
+    main-20261211-pre-batch-debackground, main-20261211-pre-1.1.1.
+  - What's New 1.1.1 completed (user, 2026-12-11: everything after the 1.1.0 test build is 1.1.1): batch
+    De-background, Axis Presets, Comment typing, Windows icon follow-up. The Windows icon changes are in
+    What's New only, not in Help. Help viewer-1d corrected ("remembered per Data" -> kept on this computer).
+  - Natural order for Log names (user, 2026-12-11): app/core/natural_sort.py natural_key (numbers by value,
+    before letters, case ignored); used by the Browser folder list (name sort and the name tie-break of time
+    sort), Tag search results, the Data picker and master-folder search. What's New 1.1.1 "Browser".
+    Test: tests/test_v1_1_1_natural_sort_1211.py. Backup: ../備份/main-20261211-pre-natural-sort.

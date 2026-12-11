@@ -112,12 +112,13 @@
             "zh": "去背景"
           },
           "subtitle": {
-            "en": "Divide a measurement by a background trace.",
-            "zh": "把量測除以背景 trace。"
+            "en": "Divide one or several measurements by a background trace.",
+            "zh": "把一個或好幾個量測除以背景 trace。"
           },
           "icon": "layers",
           "tint": "#BF5AF2",
-          "keywords": "debackground background division debg"
+          "keywords": "debackground background division debg batch bg auto 批量 自動選擇",
+          "new_in": "1.1.1"
         },
         {
           "id": "new-cancel-import",

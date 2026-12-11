@@ -13,7 +13,7 @@ from pathlib import Path
 from time import perf_counter
 
 from PySide6.QtCore import QObject, QSize, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QGroupBox, QSizePolicy, QHBoxLayout, QLabel, QInputDialog, QMainWindow, QMenu,
     QMessageBox, QProgressDialog, QPushButton, QSplitter, QStackedWidget,
@@ -37,6 +37,7 @@ from app.core.session_lifecycle import SessionLifecycleStore, StartupRecovery
 from app.core.database_index_store import DatabaseIndexStore
 from app.core.database_scanner import DatabaseScanResult, DatabaseScanner, LogEntry
 from app.core.data_identity import stable_data_identity
+from app.core.natural_sort import natural_key
 from app.core.external_state import default_state_path
 from app.core.prefs import prefs
 from app.core.measurement_transport import MeasurementReceiver
@@ -273,6 +274,11 @@ class BrowserWindow(QMainWindow):
         from app.gui.auto_refresh import AutoRefresher
 
         self.auto_refresher = AutoRefresher(self, self.localizer.store)
+        from app.gui.background_matcher import BackgroundMatcher
+
+        # 1.1.0: the Background of the same folder is found while clicking, so De-background opens ready
+        self.background_matcher = BackgroundMatcher(self)
+        self.background_matcher.ready.connect(self._on_background_suggestion)
         self._restoring_session = False
         self._pending_session: dict | None = None
         self._reconcile_timer = QTimer(self)
@@ -1147,6 +1153,7 @@ class BrowserWindow(QMainWindow):
 
     def _load_browser_comment(self, entry: LogEntry | None) -> None:
         self._flush_browser_comment()
+        same_file = entry is not None and entry.absolute_path == self._comment_source
         self._comment_source = entry.absolute_path if entry is not None else None
         self._comment_database_id = self._entry_database(entry) if entry is not None and self.scan_result else None
         self._comment_relative_path = entry.relative_path if entry is not None else None
@@ -1164,19 +1171,43 @@ class BrowserWindow(QMainWindow):
         from app.core import net_cache
 
         if not net_cache.is_network_path(entry.absolute_path):
-            self._apply_browser_comment(read_native_comment(entry.absolute_path))
+            self._apply_browser_comment(read_native_comment(entry.absolute_path), soft=same_file)
             return
         # v1.0.2: on a network drive (VPN) opening the file takes a while — read the Comment in the
         # background so clicking through the list never waits for the server
-        self._comment_loading = True
-        try:
-            self.comment_editor.clear()
-            self.comment_editor.setEnabled(False)
-            self.comment_editor.setToolTip("Reading the Comment…")
-        finally:
-            self._comment_loading = False
-            self._comment_dirty = False
-        token, path = self._comment_token, entry.absolute_path
+        if not same_file:
+            # v1.1.0: only a different Data empties the editor; the same file read again keeps it
+            # as it is (text, cursor, focus), so typing is never interrupted
+            self._comment_loading = True
+            try:
+                self.comment_editor.clear()
+                self.comment_editor.setEnabled(False)
+                self.comment_editor.setToolTip("Reading the Comment…")
+            finally:
+                self._comment_loading = False
+                self._comment_dirty = False
+        self._read_comment_in_background(entry.absolute_path, soft=same_file)
+
+    def _refresh_browser_comment_softly(self, entry: LogEntry) -> None:
+        """The selected file changed on disk (auto refresh): bring a new Comment in without moving
+        the cursor, the scroll position, the selection or the focus, and never while typing."""
+        if entry.absolute_path != self._comment_source:
+            self._load_browser_comment(entry)
+            return
+        if self._comment_is_being_edited():
+            return                                      # what is typed wins; it is saved as usual
+        from app.core import net_cache
+
+        if net_cache.is_network_path(entry.absolute_path):
+            self._read_comment_in_background(entry.absolute_path, soft=True)
+        else:
+            self._apply_browser_comment(read_native_comment(entry.absolute_path), soft=True)
+
+    def _comment_is_being_edited(self) -> bool:
+        return bool(self._comment_dirty or self._comment_timer.isActive() or self.comment_editor.hasFocus())
+
+    def _read_comment_in_background(self, path: str, *, soft: bool) -> None:
+        token = self._comment_token
         relay = self._comment_relay
 
         def work():
@@ -1187,19 +1218,22 @@ class BrowserWindow(QMainWindow):
 
                 native = NativeComment("", False, reason=str(error))
             try:
-                relay.done.emit((token, path, native))
+                relay.done.emit((token, path, native, soft))
             except RuntimeError:
                 pass                                    # the window was closed meanwhile
 
         threading.Thread(target=work, name="llv-comment", daemon=True).start()
 
     def _native_comment_arrived(self, payload) -> None:
-        token, path, native = payload
+        token, path, native, *rest = payload             # (token, path, native[, soft])
+        soft = bool(rest and rest[0])
         if token != getattr(self, "_comment_token", None) or path != self._comment_source:
             return                                      # another Data was selected meanwhile
-        self._apply_browser_comment(native)
+        self._apply_browser_comment(native, soft=soft)
 
-    def _apply_browser_comment(self, native) -> None:
+    def _apply_browser_comment(self, native, *, soft: bool = False) -> None:
+        if soft and self._comment_is_being_edited():
+            return                                      # typing goes on undisturbed; the next save writes it
         self._comment_loading = True
         try:
             external = self.comment_store.get_for_source(
@@ -1212,7 +1246,10 @@ class BrowserWindow(QMainWindow):
             # pre-v0.13D external note is deliberately retained, never merged
             # or discarded; the tooltip makes that conservative policy clear.
             text = native.text if native.text else external
-            self.comment_editor.setPlainText(text)
+            if not soft:
+                self.comment_editor.setPlainText(text)
+            elif text != self.comment_editor.toPlainText():
+                self._replace_comment_text_in_place(text)
             self.comment_editor.setEnabled(True)
             if native.text and external and external != native.text:
                 self.comment_editor.setToolTip(
@@ -1229,6 +1266,21 @@ class BrowserWindow(QMainWindow):
             self._comment_loading = False
             self._comment_dirty = False
 
+    def _replace_comment_text_in_place(self, text: str) -> None:
+        """Swap the editor's text keeping the cursor, the selection and the scroll position."""
+        editor = self.comment_editor
+        cursor = editor.textCursor()
+        anchor, position = cursor.anchor(), cursor.position()
+        vertical, horizontal = editor.verticalScrollBar().value(), editor.horizontalScrollBar().value()
+        editor.setPlainText(text)
+        end = len(text)
+        cursor = editor.textCursor()
+        cursor.setPosition(min(anchor, end))
+        cursor.setPosition(min(position, end), QTextCursor.MoveMode.KeepAnchor)
+        editor.setTextCursor(cursor)
+        editor.verticalScrollBar().setValue(vertical)
+        editor.horizontalScrollBar().setValue(horizontal)
+
     def _flush_browser_comment(self) -> None:
         if self._comment_timer.isActive():
             self._comment_timer.stop()
@@ -1237,6 +1289,7 @@ class BrowserWindow(QMainWindow):
         text = self.comment_editor.toPlainText()
         try:
             write_native_comment(self._comment_source, text)
+            self._adopt_own_comment_write(self._comment_source, text)
             # A v0.13B note that was the only displayed Comment is migrated
             # with the user's intentional edit. Distinct native/external text
             # is never overwritten implicitly.
@@ -1256,6 +1309,24 @@ class BrowserWindow(QMainWindow):
             self.statusBar().showMessage(f"Saved external Comment ({error}).", 5000)
         finally:
             self._comment_dirty = False
+
+    def _adopt_own_comment_write(self, source: str, text: str) -> None:
+        """v1.1.0: saving the Comment rewrites the file. Record its new size and time on the
+        listed entry, so auto refresh does not take our own save for a changed measurement
+        (which reloaded the preview, the Viewer and the Comment while typing)."""
+        result = self.scan_result
+        if result is None:
+            return
+        try:
+            stat = Path(source).stat()
+        except OSError:
+            return
+        for entry in result.entries:
+            if entry.absolute_path == source:
+                entry.size_bytes, entry.mtime = stat.st_size, stat.st_mtime
+                if entry.comment is not None:
+                    entry.comment = text                # automatic Tag rules see the new Comment
+                break
 
     def _restore_comment_panel_state(self, state: object) -> None:
         if not isinstance(state, dict):
@@ -1695,7 +1766,7 @@ class BrowserWindow(QMainWindow):
         self.data_list.verticalScrollBar().setValue(scroll)
         if selected is not None and reselected is not None and (
                 reselected.size_bytes, reselected.mtime) != (selected.size_bytes, selected.mtime):
-            self._on_data_selection_changed()              # the selected file changed: refresh its preview
+            self._on_selected_file_changed(reselected)     # the selected file changed: refresh its preview
 
     def auto_refresh_message(self, added: int, changed: int, removed: int) -> str:
         return self.localizer.text("browser.auto_refresh_done").format(added=added, changed=changed, removed=removed)
@@ -1972,7 +2043,7 @@ class BrowserWindow(QMainWindow):
 
     def _sorted_folder_entries(self, entries: list[LogEntry]) -> list[LogEntry]:
         key, descending = getattr(self, "_list_sort", ("time", True))
-        by_name = sorted(entries, key=lambda value: value.log_name.lower())
+        by_name = sorted(entries, key=lambda value: natural_key(value.log_name))      # 1.1.1: 1, 2 … 11
         if key == "name":
             return by_name[::-1] if descending else by_name
         # stable: equal times keep the name order
@@ -2169,12 +2240,27 @@ class BrowserWindow(QMainWindow):
         self.transfer_status.setText(message if success else f"Transfer failed: {message}")
         self.statusBar().showMessage(self.transfer_status.text(), 10000)
 
+    def _on_selected_file_changed(self, entry: LogEntry) -> None:
+        """Auto refresh: the selected Data was rewritten on disk (a running measurement, another
+        computer). Refresh the preview; the Comment editor is updated in place, never while typing."""
+        self._sync_star_button()
+        self._sync_tag_button()
+        self._sync_selected_tags()
+        self._refresh_browser_comment_softly(entry)
+        if entry.status != "ok":
+            self._clear_preview(entry.error_message or "Preview unavailable.")
+        else:
+            self._start_preview(entry)
+
     def _on_data_selection_changed(self) -> None:
         self._sync_star_button()
         self._sync_tag_button()
         _, entry = self._selected_data()
         self._sync_selected_tags()
         self._load_browser_comment(entry)
+        matcher = getattr(self, "background_matcher", None)
+        if matcher is not None:
+            matcher.request(entry)
         if entry is None:
             self._clear_preview("Select a data entry to preview it.")
         elif entry.status != "ok":
@@ -2330,23 +2416,77 @@ class BrowserWindow(QMainWindow):
             self._open_viewer_for(entry)
 
     def _open_debackground(self) -> None:
+        from app.gui.debackground_batch_dialog import BatchDeBackgroundDialog
         from app.gui.debackground_dialog import DeBackgroundDialog
 
+        selected_entries = [item.data(0, Qt.UserRole) for item in self.data_list.selectedItems()]
+        targets = [entry for entry in selected_entries if entry is not None and entry.status == "ok"]
+        batch = len(targets) > 1                       # 1.1.0: several Data selected -> Batch De-background
         if self._debackground_dialog is not None:
             try:
-                if self._debackground_dialog.isVisible():
-                    self._debackground_dialog.showNormal()
-                    self._debackground_dialog.raise_()
-                    self._debackground_dialog.activateWindow()
+                existing = self._debackground_dialog
+                same_kind = isinstance(existing, BatchDeBackgroundDialog) == batch
+                if existing.isVisible() and (existing.is_processing or (same_kind and not batch)):
+                    existing.showNormal()
+                    existing.raise_()
+                    existing.activateWindow()
                     return
+                if existing.isVisible():
+                    existing.close()
             except RuntimeError:
-                self._debackground_dialog = None
-        _item, selected = self._selected_data()
-        target = selected if selected is not None and selected.status == "ok" else None
-        dialog = DeBackgroundDialog(self, target)
+                pass
+            self._debackground_dialog = None
+        matcher = getattr(self, "background_matcher", None)
+        suggest = matcher.suggestion_for if matcher is not None else None
+        if batch:
+            dialog = BatchDeBackgroundDialog(self, targets, suggest)
+        else:
+            _item, selected = self._selected_data()
+            target = selected if selected is not None and selected.status == "ok" else None
+            dialog = DeBackgroundDialog(self, target, suggest(target) if suggest and target is not None else None)
         dialog.operation_journal = self._record_operation
         self._debackground_dialog = dialog
         dialog.show()
+
+    def _on_background_suggestion(self, suggestion) -> None:
+        """The matcher found (or confirmed) the Background of the selected Data."""
+        button = getattr(self, "debackground_button", None)
+        if button is not None:
+            if suggestion is None:
+                button.setToolTip("De-background...")
+            else:
+                button.setToolTip(f"De-background... (Background ready: {Path(suggestion.background_path).name})")
+        dialog = self._debackground_dialog
+        if dialog is not None and suggestion is not None:
+            try:
+                if dialog.isVisible():
+                    dialog.apply_suggestion(suggestion)
+            except RuntimeError:
+                self._debackground_dialog = None
+
+    def _on_debackground_batch_completed(self, output_paths: list[str]) -> None:
+        """Batch De-background: one refresh for all outputs."""
+        from app.pet.hooks import research
+
+        for path in output_paths:
+            research("debackground", path)
+        if not self.scanner_root or not output_paths:
+            return
+        inside = []
+        for path in output_paths:
+            try:
+                Path(path).resolve().relative_to(Path(self.scanner_root).resolve())
+                inside.append(path)
+            except ValueError:
+                continue
+        if not inside:
+            return
+        self.statusBar().showMessage(f"De-background created {len(inside)} files; refreshing Database…", 6000)
+        self._pending_reveal = inside[0]
+        if self._scan_worker is not None and self._scan_worker.isRunning():
+            self._debackground_refresh_pending = True
+        else:
+            self.reload_database()
 
     def _on_debackground_completed(self, output_path: str) -> None:
         from app.pet.hooks import research
@@ -3200,7 +3340,7 @@ class BrowserWindow(QMainWindow):
                 lambda entry: self.tag_store.tags_for(self.scan_result.database_id, entry.relative_path),
             )
             matches.sort(key=lambda entry: (
-                tuple(part.lower() for part in entry.folder_parts), entry.log_name.lower(),
+                tuple(part.lower() for part in entry.folder_parts), natural_key(entry.log_name),
                 entry.relative_path.lower(),
             ))
         self._active_query = (frozenset(tags), mode, scope)

@@ -8163,7 +8163,7 @@ class MainWindow(QMainWindow):
         iq_preset = self._built_in_iq_preset()
         if iq_preset is not None:
             self.axis_preset_combo.addItem(iq_preset.name, userData=iq_preset)
-        for preset in self.axis_preset_store.list_all(self._current_data_key()):
+        for preset in self._available_axis_presets():
             self.axis_preset_combo.addItem(preset.name, userData=preset)
         index = self.axis_preset_combo.findText(current)
         self.axis_preset_combo.setCurrentIndex(index if index >= 0 else 0)
@@ -8176,15 +8176,14 @@ class MainWindow(QMainWindow):
         if not ok or not name.strip():
             return
         name = name.strip()
-        data_key = self._current_data_key()
-        if data_key is None:
+        if self.experiment is None:
             return
-        if name == "IQ Transform" or self.axis_preset_store.contains(name, data_key):
+        if name == "IQ Transform" or self._axis_preset_scope(name)[0]:
             QMessageBox.warning(self, "Preset name in use", "Choose a different Axis Preset name.")
             return
         preset = self._axis_preset_from_current(name, x_cand, y_cand)
         try:
-            self.axis_preset_store.save(preset, data_key)
+            self.axis_preset_store.save(preset, None)        # this computer: every file can use it
         except Exception as error:
             QMessageBox.warning(self, "Cannot Save Axis Preset", str(error))
             return
@@ -8197,7 +8196,10 @@ class MainWindow(QMainWindow):
                                   y_cand: AxisCandidate) -> AxisPreset:
         keys = {x_cand.transform_key, y_cand.transform_key}
         spec = self._current_transform_spec()
-        transformable = self._is_transformable_y_candidate(y_cand)
+        # A Real / Imaginary pair (either order) is a polar plot of the trace itself: no transform
+        # belongs to it, and storing one would turn Y back into Magnitude when the preset is applied.
+        transformable = (self._is_transformable_y_candidate(y_cand)
+                         and not self._is_iq_axis_pair(x_cand, y_cand))
         return AxisPreset(
             name=name,
             x_axis=AxisRef.from_candidate(x_cand),
@@ -8210,13 +8212,31 @@ class MainWindow(QMainWindow):
                 or (transformable and spec.base in {"phase_deg", "phase_rad"})) else False,
         )
 
+    def _available_axis_presets(self) -> list[AxisPreset]:
+        """The presets saved on this computer, then this file's own presets from earlier versions."""
+        shared = self.axis_preset_store.list_all(None)
+        names = {preset.name for preset in shared}
+        data_key = self._current_data_key()
+        own = [preset for preset in self.axis_preset_store.list_all(data_key)
+               if preset.name not in names] if data_key is not None else []
+        return shared + own
+
+    def _axis_preset_scope(self, name: str) -> tuple[bool, str | None]:
+        """(found, namespace) of a saved preset: None is this computer, a data key is one file (older versions)."""
+        if self.axis_preset_store.contains(name, None):
+            return True, None
+        data_key = self._current_data_key()
+        if data_key is not None and self.axis_preset_store.contains(name, data_key):
+            return True, data_key
+        return False, None
+
     def _selected_custom_axis_preset(self) -> AxisPreset | None:
         preset = self.axis_preset_combo.currentData()
-        data_key = self._current_data_key()
-        if (data_key is None or not isinstance(preset, AxisPreset)
+        if (self.experiment is None or not isinstance(preset, AxisPreset)
                 or preset.name == "IQ Transform"):
             return None
-        return self.axis_preset_store.get(preset.name, data_key)
+        found, scope = self._axis_preset_scope(preset.name)
+        return self.axis_preset_store.get(preset.name, scope) if found else None
 
     def _update_axis_preset_controls(self, *_args) -> None:
         enabled = self._selected_custom_axis_preset() is not None
@@ -8226,9 +8246,9 @@ class MainWindow(QMainWindow):
     def _update_axis_preset(self) -> None:
         preset = self._selected_custom_axis_preset()
         x_cand, y_cand = self.x_combo.currentData(), self.y_combo.currentData()
-        data_key = self._current_data_key()
-        if preset is None or data_key is None or x_cand is None or y_cand is None:
+        if preset is None or x_cand is None or y_cand is None:
             return
+        data_key = self._axis_preset_scope(preset.name)[1]
         updated = self._axis_preset_from_current(preset.name, x_cand, y_cand)
         try:
             saved = self.axis_preset_store.update(preset.name, updated, data_key)
@@ -8242,15 +8262,18 @@ class MainWindow(QMainWindow):
 
     def _rename_axis_preset(self) -> None:
         preset = self._selected_custom_axis_preset()
-        data_key = self._current_data_key()
-        if preset is None or data_key is None:
+        if preset is None:
             return
+        data_key = self._axis_preset_scope(preset.name)[1]
         new_name, accepted = QInputDialog.getText(
             self, "Rename Axis Preset", "New name:",
             QLineEdit.EchoMode.Normal, preset.name,
         )
         new_name = new_name.strip()
         if not accepted or not new_name:
+            return
+        if new_name != preset.name and self._axis_preset_scope(new_name)[0]:
+            QMessageBox.warning(self, "Preset name in use", "Choose a different Axis Preset name.")
             return
         if new_name == "IQ Transform":
             QMessageBox.warning(
@@ -8269,9 +8292,9 @@ class MainWindow(QMainWindow):
 
     def _delete_axis_preset(self) -> None:
         preset = self._selected_custom_axis_preset()
-        data_key = self._current_data_key()
-        if preset is None or data_key is None:
+        if preset is None:
             return
+        data_key = self._axis_preset_scope(preset.name)[1]
         answer = QMessageBox.question(
             self, "Delete Axis Preset", f"Delete '{preset.name}'?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -8297,6 +8320,50 @@ class MainWindow(QMainWindow):
             and candidate.base_channel == reference.base_channel
             and candidate.transform_key == reference.transform_key
         )
+
+    _TRACE_SOURCES = ("derived", "vector_channel", "trace_axis", "point_index")
+
+    def _axis_preset_channel_map(self, preset: AxisPreset) -> dict[str, str]:
+        """A preset saved on another file names its trace channel (e.g. VNA - S21). When this file does not have
+        it, the preset is used on this file's trace channel instead: the one now on Y, else the first one."""
+        present = [candidate.base_channel for candidate in self._axis_candidates
+                   if candidate.source == "vector_channel"]
+        if not present:
+            return {}
+        current = self.y_combo.currentData()
+        order = ([current.base_channel] if current is not None and current.base_channel in present else []) \
+            + [name for name in present if current is None or name != current.base_channel]
+        mapping: dict[str, str] = {}
+        for reference in (preset.x_axis, preset.y_axis):
+            channel = reference.base_channel
+            if reference.source not in self._TRACE_SOURCES or channel in present or channel in mapping:
+                continue
+            if reference.source in ("trace_axis", "point_index") and any(
+                    self._find_axis_ref_index(combo, reference) >= 0 for combo in (self.x_combo, self.y_combo)):
+                continue
+            unused = [name for name in order if name not in mapping.values()]
+            mapping[channel] = (unused or order)[0]
+        return mapping
+
+    def _resolve_axis_ref_index(self, combo: QComboBox, reference: AxisRef,
+                                channel_map: dict[str, str]) -> int:
+        index = self._find_axis_ref_index(combo, reference)
+        if index >= 0 or reference.source not in self._TRACE_SOURCES:
+            return index
+        channel = channel_map.get(reference.base_channel, reference.base_channel)
+        fallback = -1
+        for index in range(combo.count()):
+            candidate = combo.itemData(index)
+            if candidate is None or candidate.source != reference.source:
+                continue
+            if reference.source in ("derived", "vector_channel"):
+                if candidate.base_channel == channel and candidate.transform_key == reference.transform_key:
+                    return index
+            elif self.mgr.shares_axis(candidate.base_channel, channel):
+                return index
+            elif reference.source == "point_index" and fallback < 0:
+                fallback = index
+        return fallback
 
     def _find_axis_ref_index(self, combo: QComboBox, reference: AxisRef) -> int:
         for index in range(combo.count()):
@@ -8328,8 +8395,9 @@ class MainWindow(QMainWindow):
                 "db": self.db_checkbox.isChecked(),
                 "unwrap": self.unwrap_checkbox.isChecked(),
             }
-        x_index = self._find_axis_ref_index(self.x_combo, preset.x_axis)
-        y_index = self._find_axis_ref_index(self.y_combo, preset.y_axis)
+        channel_map = self._axis_preset_channel_map(preset)
+        x_index = self._resolve_axis_ref_index(self.x_combo, preset.x_axis, channel_map)
+        y_index = self._resolve_axis_ref_index(self.y_combo, preset.y_axis, channel_map)
         if x_index < 0 or y_index < 0:
             QMessageBox.warning(
                 self, "Axis preset unavailable",
@@ -8343,7 +8411,8 @@ class MainWindow(QMainWindow):
         self.x_combo.blockSignals(False)
         self.y_combo.blockSignals(False)
         self._on_axis_changed()
-        if preset.transform_name:
+        polar = self._is_iq_axis_pair(self.x_combo.currentData(), self.y_combo.currentData())
+        if preset.transform_name and not polar:          # presets saved before 1.1.0 kept "Magnitude" here
             transform_index = self.transform_combo.findText(preset.transform_name)
             if transform_index >= 0:
                 self.transform_combo.setCurrentIndex(transform_index)
@@ -8353,6 +8422,9 @@ class MainWindow(QMainWindow):
         self._show_preset_in_transform_list(preset.name)
         self._update_axis_preset_controls()
         self.update_plot()
+        if channel_map:
+            self.statusBar().showMessage(
+                f"Axis Preset '{preset.name}' applied to {', '.join(sorted(set(channel_map.values())))}.", 5000)
 
     def _restore_normal_transform_state(self) -> None:
         state = self._normal_transform_state

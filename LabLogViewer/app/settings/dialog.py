@@ -1249,7 +1249,7 @@ class SettingsDialog(QDialog):
         apply_app_icon(store)
         from app.gui import windows_shortcuts
 
-        if windows_shortcuts.is_supported():
+        if windows_shortcuts.can_sync():                 # installed or from source: shortcuts and taskbar pins
             import threading
 
             threading.Thread(target=windows_shortcuts.update_shortcut_icons, args=(number,),
