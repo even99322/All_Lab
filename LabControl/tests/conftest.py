@@ -21,7 +21,7 @@ os.environ.pop("QEL_GATEWAY", None)
 os.environ.pop("QEL_TOKEN", None)
 os.environ.pop("QEL_OPEN", None)
 with open(os.path.join(_LAB, "settings.yaml"), "w", encoding="utf-8") as _f:
-    _f.write("labber: {python38: ''}\ndata: {root: '" + os.path.join(_LAB, "data").replace("\\", "/") + "'}\n"
+    _f.write("labber: {python38: ''}\ndata: {root: '" + os.path.join(_LAB, "data").replace("\\", "/") + "', save_when_simulated: true}\n"
              "lablogviewer: {open_after_measure: false}\n"
              # 1.0.36：測試不連實驗室真正的 Hub（預設是內網 192.168.50.2 與 VPN 位址；開著 VPN 時真的會連上）。
              # 改指到本機不存在的服務：馬上連不到，跟沒有 Hub 時一樣。要 Hub 的測試會自己開一個本機 Hub。

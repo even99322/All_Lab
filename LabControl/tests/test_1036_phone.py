@@ -52,7 +52,7 @@ def test_qr_shapes_and_limits():
         qr.encode("x" * 400)
 
 
-def test_token_and_phone_cannot_switch_output(st):
+def test_token_and_phone_sees_desktop_power_off(st):
     from labcontrol.apps.web.server import PanelServer
 
     srv = PanelServer(st, host="127.0.0.1", port=0, token="tok123").start()
@@ -62,10 +62,10 @@ def test_token_and_phone_cannot_switch_output(st):
         assert _req(base + "/")[0] == 403 and _req(base + "/api/get_currents")[0] == 403
         code, html, cookie = _req(base + "/?k=tok123")
         assert code == 200 and "pwr_DC1" in html and cookie and "lc_k=tok123" in cookie
-        assert "powerClick" not in html and "<button" not in html.split('id="pwr_DC1"')[0][-200:]
         ck = "lc_k=tok123"
-        # 使用者 2026-12-07：手機上不能開 / 關輸出（容易按錯）——沒有這個網址
-        assert _req(base + "/api/power", {"dc_id": "DC1", "on": False}, ck)[0] == 404
+        # 1.0.41（使用者 2026-12-13）：手機上可以 ON / OFF，但要先確認——見 tests/test_1041_features.py
+        assert "powerModal" in html and "pwroff_DC1" in html
+        assert _req(base + "/api/power", {"dc_id": "DC1", "action": "off"})[0] == 403    # 沒有隨機碼
         assert st.instruments["DC1"].transport.s["out"]
         j = GroupRamp.jobs[sr.power_off(st, ["DC1.ch1.level"])]              # 電腦上關閉 → 手機看得到
         for _ in range(300):

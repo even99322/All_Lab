@@ -48,6 +48,7 @@ from ...core.errors import ConfigError, InstrumentError, InstrumentTimeout
 from ...core.instrument import Instrument
 from ...core.registry import register_driver
 from ...core import sparams as sp
+from ...core import timing
 
 
 @register_driver("rs.zna")
@@ -271,6 +272,35 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
                 out.append(f"{self.VERIFY_LABEL.get(k, k)} {_fmt_setting(k, old)} → {_fmt_setting(k, now)}")
         return out
 
+    def troubleshoot_info(self) -> Dict[str, Any]:
+        """1.0.41 排錯模式（開始量測時一次）：儀器回報的掃描時間、這個 channel 上所有 trace（含隱藏的）。
+        {"sweep_time": 秒或 None, "catalog": {"S21": ["Trc1"], "S42": ["Trc3"], ...}}"""
+        out: Dict[str, Any] = {"sweep_time": None, "catalog": {}}
+        with self.transport.lock:
+            try:
+                out["sweep_time"] = float(self._q(":SENS{ch}:SWE:TIME?"))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                out["catalog"] = self.trace_catalog()
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+
+    def settings_not_given(self, before: Dict[str, Any], given: Dict[str, Any]) -> List[str]:
+        """1.0.41：流程圖沒指定的項目（不會改，沿用儀器目前的值）→ ['平均 關', '功率 -10 dBm', ...]。
+        before = 開始量測時讀回的值。中心 / 寬度 與 起始 / 終止 是同一件事：給了其中一組，頻率就算有指定。"""
+        if not before:
+            return []
+        keys = set(given or {})
+        if keys & {"center_freq", "span"}:
+            keys |= {"start_freq", "stop_freq"}
+        out = []
+        for k in [k for k, _q, _t in self.VERIFY] + ["averages"]:
+            if k not in keys and before.get(k) is not None:
+                out.append(f"{self.VERIFY_LABEL.get(k, k)} {_fmt_setting(k, before[k])}")
+        return out
+
     # ---- TraceAcquirer -------------------------------------------------------------
     def trace_catalog(self) -> Dict[str, List[str]]:
         """量測參數 → trace 名稱（CALC<Ch>:PAR:CAT? → 'Trc1,S21,Trc2,S11'）。"""
@@ -400,10 +430,14 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
 
     def acquire(self, name: Optional[str] = None) -> np.ndarray:
         name = name or self.trace_list()[0]
+        t_wait = time.perf_counter()
         with self.transport.lock:   # 整個量測序列不可被其他執行緒插入指令
+            timing.add("等通訊（VNA 被其他視窗使用中）", time.perf_counter() - t_wait)   # 1.0.41 排錯模式才會累計
             trace = self._trace_name(name)
-            self._sweep_once()
-            z = self._read_sdata(trace)
+            with timing.span("VNA 掃描（等儀器掃完）"):
+                self._sweep_once()
+            with timing.span("VNA 讀數據"):
+                z = self._read_sdata(trace)
             if self.restore_continuous:
                 self._w("INIT{ch}:CONT ON")
         return z

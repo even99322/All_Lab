@@ -127,8 +127,17 @@ class Experiment:
         return plan
 
     # ---- 執行 -------------------------------------------------------------------
+    def saves_data(self) -> bool:
+        """1.0.41：模擬模式量到的是假數據，預設不存檔（settings data.save_when_simulated: true 才存）。"""
+        return not getattr(self.station, "simulate", False) or bool(setting("data.save_when_simulated", False))
+
+    def _log_no_save(self) -> None:
+        self.station.bus.log("🧪 模擬模式：數據不存檔（假數據，不寫進資料夾）", "info")
+
     def create_runner(self, output: Optional[OutputPlan] = None, **option_overrides: Any) -> Runner:
         opts = dataclasses.replace(self.options, **option_overrides)
+        if output is not None and not self.saves_data():
+            output = None                      # 模擬模式：不逐點備份、不分段存檔
         writers = [HDF5Writer(output.raw_path)] if (output and output.raw_path) else []
         meta = {"experiment": {k: v for k, v in self.config.items() if not k.startswith("_")}}
         if output:
@@ -174,6 +183,9 @@ class Experiment:
     def export(self, dataset: Dataset, output: OutputPlan, notebook: bool = True) -> List[Path]:
         """依 output.export 設定匯出（同名檔在此時才決定遞增編號，與舊版相同）。
         notebook：存完後在 Hub 的實驗記錄自動新增一筆（1.0.31；背景量測不另外記）。"""
+        if not self.saves_data():
+            self._log_no_save()
+            return []
         if not len(dataset):
             self.station.bus.log("⚠️ 無有效量測數據，取消存檔", "warning")
             return []
@@ -212,6 +224,9 @@ class Experiment:
         from .combinations import apply_row, combination_info, full_row
 
         rows = list(getattr(plan, "rows", None) or [])
+        if not self.saves_data():
+            self._log_no_save()
+            return []
         if not rows:
             return self.export(dataset, output, notebook=notebook)
         if not len(dataset):
@@ -348,6 +363,7 @@ class Experiment:
         for k, cfg in enumerate(post):
             self.station.bus.log(f"▶ 背景量測{'' if len(post) == 1 else f' {k + 1}'}：{cfg.get('name', '')}")
             exp = Experiment(self.station, cfg)
+            exp.procedure.verify_setup = False            # 1.0.41：只在按「開始量測」時比對一次；背景量測照樣套用設定
             out = exp.plan_output(root=str(output.folder))
             out.folder = output.folder                     # 背景存在主數據旁邊
             runner = exp.create_runner(out)

@@ -27,8 +27,9 @@ Lab Control 是 CCU QEL 實驗室的量測程式：調整電磁鐵電流（一�
 
 ## 沒有接儀器也想試
 
-- `settings.yaml` 設 `app.simulate: true`，或命令列 `python main.py --sim`。工具列會顯示橘色「模擬模式」。
-- 模擬儀器會產生假的共振曲線，所有視窗、流程、存檔都可以完整操作，不會碰到任何實機。
+- 「**設定 ▾ → 🧪 模擬模式**」打勾（1.0.41；重新開啟 Lab Control 後生效，會問要不要現在重開）。也可以 `settings.yaml` 設 `app.simulate: true`，或命令列 `python main.py --sim`。工具列會顯示橘色「模擬模式」。
+- 模擬儀器會產生假的共振曲線，所有視窗、流程都可以完整操作，不會碰到任何實機。
+- **模擬模式量完不存檔**（1.0.41）：假數據不會寫進資料夾，量測監控會寫「🧪 模擬模式：數據不存檔」。要存的話 `settings.yaml` 設 `data.save_when_simulated: true`。
 
 ## 設定資料夾 LAB
 

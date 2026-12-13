@@ -15,6 +15,7 @@ from PyQt6 import QtCore, QtWidgets
 from ...core import fieldcal, labfile
 from ...core.capabilities import Source
 from ...settings import setting
+from . import theme
 
 
 def magnets(station) -> List[str]:
@@ -169,6 +170,7 @@ class FieldCalDialog(QtWidgets.QDialog):
         self.p_fit.addItem(self.sc_fit)
         self.curve = pg.PlotCurveItem(pen=pg.mkPen("#1971c2", width=2))
         self.p_fit.addItem(self.curve)
+        theme.follow_plots(plots, ((self.fit_map, "#ffd43b"), (self.curve, "#1971c2")))   # 1.0.41：跟著背景
         self._show_current_cal()
         if path:
             self.load_file(path)

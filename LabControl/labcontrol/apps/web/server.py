@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -175,7 +176,7 @@ def create_app(station: Station, panel: Optional[PanelState] = None, token: str 
     def api_get_currents():
         return jsonify({lid: panel.values.get(lid, 0.0) for lid, _, _ in panel.channels()})
 
-    # ---- 1.0.36：輸出狀態、上次關閉前的值（只讀）——開 / 關輸出只能在電腦上的電源卡片按，手機上不提供，避免誤觸 ----
+    # ---- 1.0.36：輸出狀態、上次關閉前的值；1.0.41：busy（量測使用中）、rate_a_s（確認視窗算秒數用） ----
 
     @app.route("/api/power_state")
     def api_power_state():
@@ -198,7 +199,43 @@ def create_app(station: Station, panel: Optional[PanelState] = None, token: str 
             for r in j.get("refs") or []:
                 if r in refs and j.get("then"):
                     jobs[refs[r]] = j["then"]
-        return jsonify({"outputs": out, "remembered": mem, "jobs": jobs})
+        busy = {}
+        for lid, name, _src in panel.channels():
+            try:
+                busy[lid] = bool(station.lease_holder(name))
+            except Exception:  # noqa: BLE001
+                busy[lid] = False
+        return jsonify({"outputs": out, "remembered": mem, "jobs": jobs, "busy": busy,
+                        "rate_a_s": source_resume.default_rate()})
+
+    # ---- 1.0.41：手機上 ON / OFF（網頁先跳確認才送）；跟電腦上的 ⏻ 同一套：source_resume.power_on / power_off ----
+    @app.route("/api/power", methods=["POST"])
+    def api_power():
+        from ...core import source_resume
+
+        body = request.json or {}
+        lid, action = body.get("dc_id"), body.get("action")
+        hit = next(((n, s) for i, n, s in panel.channels() if i == lid), None)
+        if hit is None:
+            return jsonify({"status": "error", "message": f"找不到 {lid}"}), 404
+        name, src = hit
+        if action not in ("on", "off"):
+            return jsonify({"status": "error", "message": "action 只能是 on / off"}), 400
+        if station.lease_holder(name):
+            return jsonify({"status": "busy", "message": f"{lid} 量測使用中，不能開關"}), 409
+        ref = src.parameters["level"].full_name  # type: ignore[attr-defined]
+        try:
+            if action == "off":
+                jid = source_resume.power_off(station, [ref])
+            else:
+                jid = source_resume.power_on(station, [ref])
+        except InstrumentBusy as e:
+            return jsonify({"status": "busy", "message": str(e)}), 409
+        except LabControlError as e:
+            return jsonify({"status": "error", "message": str(e)}), 400
+        panel.last_set[lid] = time.time()
+        station.bus.log(f"📱 手機控制：{lid} {'關閉輸出（記住目前值、降到 0）' if action == 'off' else '開啟輸出、升回上次的值'}")
+        return jsonify({"status": "ok", "job": jid})
 
     # ---- 新 REST API（給新網頁 / 其他程式 / logview 使用）----------------------------
     @app.route("/api/v1/instruments")
@@ -292,6 +329,79 @@ def lan_ips() -> List[str]:
         if a.is_private and not a.is_loopback and not a.is_link_local and ip not in out \
                 and a not in ipaddress.ip_network("100.64.0.0/10"):
             out.append(ip)
+    return out
+
+
+def default_route_ip() -> str:
+    """系統對外連線會用的那個 IP（手機通常也在這個網路上）；找不到 → ""。"""
+    import socket
+
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)       # 不會真的送封包：只是讓系統選路由
+        s.connect(("192.168.0.1", 9))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except OSError:
+        return ""
+
+
+def _interface_names() -> Dict[str, str]:
+    """{IP: 網路介面名稱}（例如 Wi-Fi、乙太網路、en0）。查不到 → 空 dict（QR code 只顯示 IP）。"""
+    import json
+    import platform
+    import re
+    import subprocess
+
+    out: Dict[str, str] = {}
+    try:
+        if os.name == "nt":
+            ps = ("Get-NetIPAddress -AddressFamily IPv4 | Select-Object IPAddress,InterfaceAlias "
+                  "| ConvertTo-Json -Compress")
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                               capture_output=True, text=True, timeout=6,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            data = json.loads(r.stdout or "[]")
+            for d in data if isinstance(data, list) else [data]:
+                if d.get("IPAddress"):
+                    out[str(d["IPAddress"])] = str(d.get("InterfaceAlias") or "")
+        elif platform.system() == "Darwin":
+            hw: Dict[str, str] = {}
+            r = subprocess.run(["networksetup", "-listallhardwareports"], capture_output=True, text=True, timeout=5)
+            port = ""
+            for line in r.stdout.splitlines():
+                if line.startswith("Hardware Port:"):
+                    port = line.split(":", 1)[1].strip()
+                elif line.startswith("Device:") and port:
+                    hw[line.split(":", 1)[1].strip()] = port
+            r = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5)
+            dev = ""
+            for line in r.stdout.splitlines():
+                m = re.match(r"^(\S+?):", line)
+                if m:
+                    dev = m.group(1)
+                m = re.search(r"\binet (\d+\.\d+\.\d+\.\d+)", line)
+                if m and dev:
+                    out[m.group(1)] = hw.get(dev, dev)
+        else:
+            r = subprocess.run(["ip", "-o", "-4", "addr", "show"], capture_output=True, text=True, timeout=5)
+            for line in r.stdout.splitlines():
+                m = re.match(r"^\d+:\s+(\S+)\s+inet (\d+\.\d+\.\d+\.\d+)", line)
+                if m:
+                    out[m.group(2)] = m.group(1)
+    except Exception:  # noqa: BLE001 - 查不到名稱不影響 QR code
+        return {}
+    return out
+
+
+def lan_interfaces() -> List[Dict[str, Any]]:
+    """1.0.41：每個內網 IP 屬於哪個網路介面、哪個是建議掃的（系統對外連線用的那個）。
+    [{"ip", "name"（介面名稱，可能是空字串）, "recommended"}]，建議的排第一個。"""
+    ips = lan_ips()
+    names = _interface_names() if ips else {}
+    best = default_route_ip()
+    out = [{"ip": ip, "name": names.get(ip, ""), "recommended": ip == best and len(ips) > 1} for ip in ips]
+    out.sort(key=lambda d: not d["recommended"])
     return out
 
 

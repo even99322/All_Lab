@@ -74,6 +74,22 @@ def my_names() -> Set[str]:
     return names
 
 
+def display_name() -> str:
+    """1.0.41：這台電腦的量測節點名稱（原本的大小寫，例如 LAB-2），給畫面標示用；沒設定 → ""。
+    順序：環境變數、「量測電腦對應」選的「這台電腦是」、settings 的節點名稱、工具列記住的名稱。"""
+    try:
+        from ..settings import setting
+
+        cands = [os.environ.get("LAB_CONTROL_NODE_NAME"), setting("lab_node_self", "") or "",
+                 setting("remote.node.name", "") or "", _node_state().get("name")]
+    except Exception:  # noqa: BLE001
+        cands = [os.environ.get("LAB_CONTROL_NODE_NAME"), _node_state().get("name")]
+    for v in cands:
+        if v and str(v).strip() and str(v).strip() != "-":          # "-" = 「這台是客戶端」
+            return str(v).strip()
+    return ""
+
+
 def is_measure_pc() -> bool:
     """這台是量測電腦：App 量測電腦模式（LAB_CONTROL_NODE_NAME）、量測節點正在執行，或工具列「🛰 量測節點」設為自動上線。"""
     if os.environ.get("LAB_CONTROL_NODE_NAME") or _running:

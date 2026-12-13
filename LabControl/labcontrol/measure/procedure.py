@@ -38,6 +38,9 @@ class RunContext:
 class Procedure:
     """子類別用 @register_procedure("名稱") 註冊，實驗 YAML 以 procedure.type 指定。"""
 
+    #: 1.0.41：開始量測時回讀比對（只在使用者按「開始量測」的那次；主量測後自動接著量的背景量測設為 False）
+    verify_setup: bool = True
+
     def __init__(self, station: "Station", config: Dict[str, Any], setup: Optional[Dict[str, Any]] = None) -> None:
         self.station = station
         self.config = dict(config or {})
@@ -54,8 +57,11 @@ class Procedure:
 
         1.0.36：開始量測時（流程圖或量測監控按「開始量測」）先讀一次 VNA 目前的設定，套用流程圖的設定後
         跟它比；不一樣（例如之前在前面板 go to local 改過點數 / 平均）就記一行提示。只在開始時做一次——
-        量測途中不再回讀（以前每一筆都問 7 個查詢，量測時間會變成約兩倍）。"""
-        verify = setting("measure.verify_instrument_settings", True)
+        量測途中不再回讀（以前每一筆都問 7 個查詢，量測時間會變成約兩倍）。
+
+        1.0.41：每次按「開始量測」都一定比對並寫一行結果（一樣 / 不同 / 流程圖沒指定的項目沿用儀器目前的值），
+        不跳視窗；主量測後自動接著量的背景量測不再比對（verify_setup = False，設定照樣套用）。"""
+        verify = setting("measure.verify_instrument_settings", True) and self.verify_setup
         for ref, value in self.setup_block.items():
             obj = self.station.get(ref)
             if isinstance(obj, Parameter):
@@ -63,10 +69,19 @@ class Procedure:
             elif isinstance(value, dict) and hasattr(obj, "configure"):
                 before = obj.settings_readback() if verify and hasattr(obj, "settings_readback") else None
                 obj.configure(**to_si_dict(value))
+                if before is None:
+                    continue
+                # 1.0.41：以流程圖為主——直接套用，不跳視窗；結果只寫在訊息裡（使用者 2026-12-13）
                 diff = obj.settings_changed_from(before) if before else []
+                kept = obj.settings_not_given(before, value) if hasattr(obj, "settings_not_given") else []
                 if diff:
                     ctx.log(f"⚠️ {ref} 的設定跟流程圖不同（{'、'.join(diff)}），開始量測時已改成流程圖的設定",
                             "warning")
+                else:
+                    ctx.log(f"✔ {ref}：開始量測時檢查過，儀器設定跟流程圖一樣")
+                if kept:
+                    ctx.log(f"ℹ {ref}：流程圖沒指定的項目沿用儀器目前的值（{'、'.join(kept)}）；"
+                            f"要固定的話，在量測方塊的儀器設定裡填上")
             else:
                 raise ConfigError(f"setup 無法套用到 {ref}")
 

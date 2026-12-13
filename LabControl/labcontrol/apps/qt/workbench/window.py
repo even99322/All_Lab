@@ -367,6 +367,23 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         m.addAction("編輯 instruments.yaml", lambda: open_folder(lab_path("instruments.yaml")))
         m.addSeparator()
         m.addAction("重新載入設定", self.reload_lab)
+        # 1.0.41：模擬模式、排錯模式的開關放在設定裡（使用者 2026-12-13）
+        from ....settings import setting
+
+        self.act_sim = m.addAction("🧪 模擬模式（沒接儀器也能操作；重新開啟後生效）")
+        self.act_sim.setObjectName("actSimulate")
+        self.act_sim.setCheckable(True)
+        self.act_sim.setChecked(bool(self.station.simulate))             # 打勾 = 目前是模擬模式
+        self.act_sim.toggled.connect(self._set_simulate)
+        self.act_ts = m.addAction("🩺 排錯模式（量測異常偵測；平常不用開）")
+        self.act_ts.setObjectName("actTroubleshoot")
+        self.act_ts.setCheckable(True)
+        self.act_ts.setChecked(bool(setting("measure.troubleshoot", False)))
+        self.act_ts.setToolTip("打開後每次量測：記錄每點時間分解、檢查 VNA 多開的非量測 port、"
+                               "提示特別慢的點與數據異常（只寫訊息，不改儀器設定）")
+        self.act_ts.toggled.connect(self._set_troubleshoot)
+        self.act_sounds = m.addAction("🔔 提示音…（匯入自己的音檔）", self.open_sounds)    # 1.0.41
+        self.act_sounds.setObjectName("actSounds")
         m.addAction("磁場校正（YIG 共振）…", self.open_field_calibration)
         m.addMenu(theme.make_menu(m))
         m.addSeparator()
@@ -581,6 +598,78 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.channels.rebuild()
         QtWidgets.QMessageBox.information(self, "已重新載入", "settings.yaml 已重新載入。\n"
                                           "instruments.yaml 的變更請重新開啟 Lab Control 生效。")
+
+    def _save_setting(self, key: str, value) -> bool:
+        from ....settings import settings
+
+        st = settings()
+        st.set(key, value)
+        try:
+            st.save()
+            return True
+        except Exception as e:  # noqa: BLE001
+            QtWidgets.QMessageBox.warning(self, "設定", f"無法寫入 settings.yaml：{e}")
+            return False
+
+    def _set_simulate(self, on: bool) -> None:
+        """1.0.41：模擬模式切換——存進 settings.yaml app.simulate，重新開啟 Lab Control 後生效。"""
+        if self.monitor.busy:
+            QtWidgets.QMessageBox.information(self, "模擬模式", "量測進行中，結束後再切換。")
+            self.act_sim.blockSignals(True)
+            self.act_sim.setChecked(not on)
+            self.act_sim.blockSignals(False)
+            return
+        if not self._save_setting("app.simulate", bool(on)):
+            return
+        note = ""
+        try:
+            import yaml
+
+            from ....settings import setting
+
+            raw = yaml.safe_load(lab_path(setting("app.instruments_file", "instruments.yaml"))
+                                 .read_text(encoding="utf-8")) or {}
+            if "simulate" in raw:
+                note = (f"\n\n⚠️ instruments.yaml 裡也寫了 simulate: {raw['simulate']}，它優先；"
+                        "要用這裡的開關，請刪掉 instruments.yaml 的那一行。")
+        except Exception:  # noqa: BLE001
+            pass
+        if bool(on) == bool(self.station.simulate) and not note:
+            self.statusBar().showMessage("✔ 已存好；目前就是" + ("模擬模式" if on else "實機模式"), 8000)
+            return
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("模擬模式")
+        box.setText(("下次開啟 Lab Control 時使用模擬儀器（不連任何實機）。" if on else
+                     "下次開啟 Lab Control 時連接實際儀器。") + "\n要現在重新開啟嗎？" + note)
+        b_now = box.addButton("現在重新開啟", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("稍後", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_now:
+            self.restart_app()
+
+    def restart_app(self) -> None:
+        """關閉（照常會問未存的方案 / 量測中）→ 關成功才再開一個 Lab Control。"""
+        import sys
+
+        self.close()
+        if self.isVisible():                      # 使用者取消關閉
+            return
+        args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+        QtCore.QProcess.startDetached(sys.executable, list(args))
+        QtWidgets.QApplication.instance().quit()
+
+    def open_sounds(self) -> None:
+        from ..sound_dialog import SoundManager
+
+        dlg = SoundManager(self)
+        dlg.exec()
+
+    def _set_troubleshoot(self, on: bool) -> None:
+        """1.0.41：排錯模式——下一次開始量測起生效（量測中切換不影響這次）。"""
+        self._save_setting("measure.troubleshoot", bool(on))
+        self.statusBar().showMessage(
+            "🩺 排錯模式已打開：下次開始量測起，訊息裡會有每點時間、多開的 port 與數據異常提示" if on
+            else "排錯模式已關閉", 10000)
 
     def _set_autostart(self, on: bool) -> None:
         from .... import autostart
