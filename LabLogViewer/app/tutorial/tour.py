@@ -9,6 +9,7 @@ The card texts live here for now; once the document tool is in, Help and these c
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -101,6 +102,27 @@ def _scroll_into_view(target: QWidget) -> None:
         if isinstance(parent, QScrollArea):
             parent.ensureWidgetVisible(target, 20, 30)
         parent = parent.parentWidget()
+
+
+def _card_follows(card: QWidget, window: QWidget) -> None:
+    """1.1.2 Windows: the card is a small window owned by the home window, and on Windows raising an owned window
+    brings its owner up with it. Raising the card put the home window over the Viewer the steps were about (the
+    Viewer and its light hidden behind it). On Windows the card is owned by the window the light is on instead."""
+    if sys.platform != "win32":
+        return
+    try:
+        card.winId()
+        own, owner = card.windowHandle(), window.window().windowHandle()
+        if own is None or owner is None or own.transientParent() is owner:
+            return
+        shown = card.isVisible()
+        if shown:
+            card.hide()
+        own.setTransientParent(owner)
+        if shown:
+            card.show()
+    except RuntimeError:
+        pass
 
 
 class Card(QFrame):
@@ -321,6 +343,7 @@ class Tour(QObject):
             self.light = LightWave(window)
             self.light.companions = [self.card]
             self.card.anchor = window                    # the card is owned by the home window: survives dialogs
+            _card_follows(self.card, window)
             self.card.show()
         if not window.isActiveWindow():
             window.raise_()
@@ -477,6 +500,7 @@ def start(browser, lang: str | None = None, parts=PART_ORDER) -> Tour | None:
     parts = [p for p in PART_ORDER if p in parts] or ["home"]
     previous = getattr(browser, "scanner_root", None)
     lang = lang if lang in ("zh", "en") else language()
+    _stop_reading(browser)                               # the open database lets go of the HDF5 lock first
     root = data.make_database(lang)
     browser.begin_tutorial(str(root))
     ctx = Context(browser, lang, root)
@@ -500,6 +524,19 @@ def start(browser, lang: str | None = None, parts=PART_ORDER) -> Tour | None:
     else:
         _running.start()
     return _running
+
+
+def _stop_reading(browser) -> None:
+    """1.1.2 Windows: stop reading the database that is open (its scan and its metadata reading). While a large
+    database was still being read, every HDF5 call of the window waited for that reading: making the teaching
+    data and reading it froze the window and the tutorial stayed on its first page, its light still."""
+    for name in ("_scan_worker", "_enrichment_worker"):
+        worker = getattr(browser, name, None)
+        try:
+            if worker is not None and worker.isRunning():
+                worker.cancel()
+        except RuntimeError:
+            pass
 
 
 def _prepare(ctx, tour) -> None:

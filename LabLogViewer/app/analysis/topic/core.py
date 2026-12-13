@@ -227,12 +227,47 @@ def track_branch(f_hz: np.ndarray, values: np.ndarray, is_complex: bool, mask: n
     return out
 
 
+def environment_normalise(f_hz: np.ndarray, values: np.ndarray, is_complex: bool) -> np.ndarray:
+    """1.1.2: divide every trace by one environment term, not by a fitted wing polynomial.
+
+    Complex data: S / (a·e^{iα}·e^{−2πi(f − f_c)τ}), with τ from the slope of the unwrapped phase over the whole span
+    (weighted by |S|, so the dips count little) and a·e^{iα} the median of the delay-corrected trace — the
+    environment of Probst et al. (2015). Power data: divided by the trace's median. The resonance shapes are left
+    alone; the notch fit still fits its own a and residual τ."""
+    out = np.array(values, copy=True)
+    f = np.asarray(f_hz, float)
+    fc = float(np.mean(f)) if f.size else 0.0
+    for j in range(out.shape[1]):
+        col = out[:, j]
+        ok = np.isfinite(col)
+        if ok.sum() < 3:
+            continue
+        if is_complex:
+            mag = np.abs(col[ok])
+            phase = np.unwrap(np.angle(col[ok]))
+            try:
+                slope = np.polyfit((f[ok] - fc) / 1e9, phase, 1, w=np.sqrt(np.maximum(mag, 1e-12)))[0]
+            except (np.linalg.LinAlgError, ValueError):
+                slope = 0.0
+            tau = -slope / (2 * np.pi) * 1e-9
+            corrected = col * np.exp(2j * np.pi * (f - fc) * tau)
+            ref = np.nanmedian(corrected.real[ok]) + 1j * np.nanmedian(corrected.imag[ok])
+            if abs(ref) < 1e-15:
+                ref = complex(np.nanmedian(np.abs(corrected[ok])))
+            out[:, j] = corrected / ref if abs(ref) > 0 else corrected
+        else:
+            ref = float(np.nanmedian(np.abs(col[ok])))
+            if ref > 0:
+                out[:, j] = col / ref
+    return out
+
+
 def calibrate(ds, mode: str, reference=None, remove_delay: bool = False, exclude: set[int] = frozenset(),
               window_hz: float | None = None, cancel: Event | None = None) -> Calibrated:
     """EP pre-processing (S / S_ref, wings, already de-backgrounded) + mask + branch tracking."""
     from app.analysis.yig_fitting.cpaep.preprocess import normalise
 
-    norm = normalise(ds, "already" if mode == "median" else mode, reference, remove_delay=remove_delay)
+    norm = normalise(ds, "already" if mode in ("median", "environment") else mode, reference, remove_delay=remove_delay)
     values = np.asarray(norm.dataset.values)
     m = values.shape[1]
     mask = np.array([np.all(np.isfinite(values[:, j])) for j in range(m)], dtype=bool)
@@ -241,7 +276,14 @@ def calibrate(ds, mode: str, reference=None, remove_delay: bool = False, exclude
         if 0 <= j < m:
             mask[j] = False
     notes = [n if not n.startswith("線路延遲：不從側翼斜率扣除") else "沒有扣除線路延遲（需要時勾選「扣除殘餘線路延遲」）。"
-             for n in norm.notes if not (mode == "median" and n.startswith("資料標示為已去背景"))]
+             for n in norm.notes if not (mode in ("median", "environment") and n.startswith("資料標示為已去背景"))]
+    if mode == "environment":
+        values = environment_normalise(np.asarray(ds.frequency_hz, float), values, bool(ds.is_complex))
+        notes.insert(0, "沒有參考線：每條 trace 只除以整體的背景振幅、相位與線路延遲 a·e^{iα}·e^{−2πifτ}（Probst et al., "
+                        "Rev. Sci. Instrum. 86, 024706 (2015) 的環境模型），不做兩翼多項式；剩下的背景由共振擬合中的 a、τ 處理。")
+    elif mode == "wings":
+        notes.insert(0, "注意：兩側翼基線是 EP 分析用的做法（共振在頻段中央、兩翼離共振夠遠）。BIC、GSE、Band Gap 的共振會移動、"
+                        "阻帶可能延伸到兩翼，建議改用參考線或「背景振幅、相位與線路延遲」。")
     if mode == "median":
         use = mask if mask.sum() >= 3 else np.ones(m, bool)
         cols = values[:, use]
@@ -252,7 +294,7 @@ def calibrate(ds, mode: str, reference=None, remove_delay: bool = False, exclude
         values = values / ref[:, None]
         notes.insert(0, f"沒有參考線：用 {int(use.sum())} 條 trace 逐頻點的中位數當參考線（背景不隨掃描變、共振隨掃描移動時適用；"
                         "共振在某頻率停留超過一半的 trace 時，該處會被當成背景）。")
-    if mode in ("wings", "median"):
+    if mode in ("wings", "median", "environment"):
         with np.errstate(divide="ignore", invalid="ignore"):
             level = float(np.nanmedian(20 * np.log10(np.abs(values[:, mask]))) if np.iscomplexobj(values)
                           else np.nanmedian(10 * np.log10(np.abs(values[:, mask]))))
@@ -829,8 +871,9 @@ def analyze_gap(cal: Calibrated, entry: int | None, threshold_db: float, min_wid
         notes.append(f"使用 {used.size} 條 trace 的功率平均。")
     else:
         t = tdb[:, entry]
-    if cal.mode != "reference":
-        notes.append("沒有用參考線校正：阻帶深度相對於基線估計，建議配對無週期參考件。")
+    if cal.mode not in ("reference", "already"):
+        notes.append("沒有用參考線校正：阻帶深度是相對於這份資料自己的背景估計，阻帶本身可能拉低估計的背景；"
+                     "要報告絕對衰減請配對參考線（沒有週期結構的同一條傳輸線，或磁場飽和／失諧時的量測）。")
     bands = stopbands(cal.f_hz, t, threshold_db, min_width_hz)
     for band in bands:
         if band["open_lo"] or band["open_hi"]:

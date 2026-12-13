@@ -575,3 +575,27 @@ def zh_to_en(text: str, pieces: bool = True) -> str:
     if "<br>" in text:                                            # rich text: one message per line too
         return "<br>".join(zh_to_en(line, pieces) for line in text.split("<br>"))
     return _pieces(text) if pieces else text
+# 1.1.2 (2026-12-13): Topic calibration — environment term by default, the wings only for EP
+ZH_EN.update({
+    "沒有參考線：背景振幅、相位與線路延遲（建議）": "No reference: background amplitude, phase and line delay (recommended)",
+    "沒有參考線：用兩側翼基線（EP 用，這裡不建議）": "No reference: baseline from both wings (for EP; not recommended here)",
+    "背景振幅、相位與線路延遲": "background amplitude, phase and line delay",
+    "每條 trace 除以整體的 a·e^{iα}·e^{−2πifτ}（Probst et al. 2015 的環境模型），不做兩翼多項式；共振擬合會再擬合剩下的 a 與 τ。共振移動或阻帶很寬時也適用。":
+        "Each trace is divided by one overall a·e^{iα}·e^{−2πifτ} (the environment model of Probst et al. 2015), "
+        "with no wing polynomial; the resonance fit then fits the remaining a and τ. Also suitable when the "
+        "resonance moves or the stop band is wide.",
+    "沒有參考線：每條 trace 只除以整體的背景振幅、相位與線路延遲 a·e^{iα}·e^{−2πifτ}（Probst et al., Rev. Sci. Instrum. 86, 024706 (2015) 的環境模型），不做兩翼多項式；剩下的背景由共振擬合中的 a、τ 處理。":
+        "No reference: each trace is divided only by its overall background amplitude, phase and line delay "
+        "a·e^{iα}·e^{−2πifτ} (the environment model of Probst et al., Rev. Sci. Instrum. 86, 024706 (2015)), with no "
+        "wing polynomial; the remaining background is handled by a and τ in the resonance fit.",
+    "注意：兩側翼基線是 EP 分析用的做法（共振在頻段中央、兩翼離共振夠遠）。BIC、GSE、Band Gap 的共振會移動、阻帶可能延伸到兩翼，建議改用參考線或「背景振幅、相位與線路延遲」。":
+        "Note: the wing baseline is the EP method (resonance in the middle, wings far from it). In BIC, GSE and Band "
+        "Gap the resonance moves and a stop band may reach the wings; use a reference or \"background amplitude, "
+        "phase and line delay\" instead.",
+    "沒有用參考線校正：阻帶深度是相對於這份資料自己的背景估計，阻帶本身可能拉低估計的背景；要報告絕對衰減請配對參考線（沒有週期結構的同一條傳輸線，或磁場飽和／失諧時的量測）。":
+        "Not calibrated with a reference: the stop-band depth is relative to this data's own background estimate, "
+        "which the stop band itself can pull down; for an absolute attenuation pair it with a reference (the same "
+        "line without the periodic structure, or a measurement with the field saturated / detuned).",
+})
+
+ZH_PATTERNS.append(("配置：{}", "Geometry: {}"))                      # 1.1.2: EP summary line

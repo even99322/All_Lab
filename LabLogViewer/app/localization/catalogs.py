@@ -301,6 +301,14 @@ EN = {
     "browser.tags_written": "Tags / stars saved into {n} data file(s).",
     "browser.pending_count": "{n} change(s) waiting to be saved into data files",
     "browser.tags_not_written_title": "Tags / stars not saved in the file",
+    "browser.rules_existing_title": "Apply the Tag rules?",
+    "browser.rules_existing_text": "{n} files already in this folder match your automatic Tag rules but do not have those "
+                                   "Tags yet (for example files from before the rule, or files whose Tags were edited "
+                                   "by hand).\n\nApply the rules to all of them now? New files get the rules "
+                                   "automatically; this is asked again only when the rules change.",
+    "browser.rules_existing_done": "Tag rules applied to {n} files.",
+    "browser.rules_existing_apply": "Apply to All",
+    "browser.rules_existing_skip": "Not Now",
     "browser.tags_not_written": "The Tags or stars of {n} data file(s) could not be saved inside the HDF5 file, so they are kept only on this computer for now and will be tried again later. The files were not changed.\n\n{reason}",
     "whatsnew.title": "What's New in LabLogViewer {version}", "whatsnew.open": "What's New...",
     "whatsnew.heading": "LabLogViewer {version}", "whatsnew.updated": "Updated from {old} to {new}",
@@ -985,6 +993,13 @@ ZH_TW = {
     "browser.tags_written": "已把標籤／星號存進 {n} 個資料檔。",
     "browser.pending_count": "{n} 項變更等待寫入資料檔",
     "browser.tags_not_written_title": "標籤／星號沒有存進檔案",
+    "browser.rules_existing_title": "套用標籤規則？",
+    "browser.rules_existing_text": "這個資料夾裡已有 {n} 個檔案符合自動標籤規則，但還沒有那些標籤（例如規則建立前的檔案，"
+                                   "或手動改過標籤的檔案）。\n\n要現在全部套用嗎？之後新進來的檔案會自動套用；"
+                                   "只有規則改變時才會再問。",
+    "browser.rules_existing_done": "已對 {n} 個檔案套用標籤規則。",
+    "browser.rules_existing_apply": "全部套用",
+    "browser.rules_existing_skip": "先不要",
     "browser.tags_not_written": "有 {n} 個資料檔的標籤或星號無法存進 HDF5 檔案，目前只保留在這台電腦，稍後會再試一次。檔案沒有被更動。\n\n{reason}",
     "whatsnew.title": "LabLogViewer {version} 新功能", "whatsnew.open": "新功能⋯",
     "whatsnew.heading": "LabLogViewer {version}", "whatsnew.updated": "已從 {old} 更新到 {new}",

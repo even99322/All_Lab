@@ -32,17 +32,40 @@ def _settings() -> QSettings:
 
 
 PICK_FOLDER_KEY = "convert/pick_folder"
+PICK_TIME_KEY = "convert/pick_folder_time"
+REMEMBER_DAYS = 31          # 1.1.2 (user): "conversions do not change place within a month"
+
+
+def remembered_pick_folder() -> str:
+    """Where files to convert were last chosen, if that was within REMEMBER_DAYS and the folder still exists."""
+    import time
+
+    s = _settings()
+    folder = str(s.value(PICK_FOLDER_KEY, "") or "")
+    try:
+        when = float(s.value(PICK_TIME_KEY, 0) or 0)
+    except (TypeError, ValueError):
+        when = 0.0
+    if not folder or not Path(folder).is_dir():
+        return ""
+    if when and time.time() - when > REMEMBER_DAYS * 86400:
+        return ""
+    return folder
 
 
 def pick_files(parent, to: str, folder: str = "") -> list[str]:
-    """Choose files to convert. The dialog opens in ``folder`` (the Browser's current folder) or else where
-    files were last chosen (remembered until files are chosen somewhere else, v1.0.11)."""
-    start = folder or str(_settings().value(PICK_FOLDER_KEY, "") or "")
+    """Choose files to convert. 1.1.2: the dialog opens where files were last chosen (for a month), and only
+    otherwise in ``folder`` (the Browser's current folder) — before, the Browser's folder always won, so the
+    remembered place was never used from the Browser."""
+    import time
+
+    start = remembered_pick_folder() or folder
     if start and not Path(start).is_dir():
         start = ""
     files, _ = QFileDialog.getOpenFileNames(parent, "Choose Files to Convert", start, PICK[to])
     if files:
         _settings().setValue(PICK_FOLDER_KEY, str(Path(files[0]).parent))
+        _settings().setValue(PICK_TIME_KEY, time.time())
     return files
 
 
@@ -215,6 +238,9 @@ class ConvertDialog(QDialog):
         if folder:
             self.folder_edit.setText(folder)
             self.other_folder.setChecked(True)
+            s = _settings()                      # 1.1.2: remembered at once, not only after a conversion
+            s.setValue("convert/folder_mode", "other")
+            s.setValue("convert/folder", folder)
 
     def _browse_python(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Labber Python", self.python_edit.text(),

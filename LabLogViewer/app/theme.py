@@ -885,6 +885,9 @@ def _solara_stylesheet(colors: ThemeColors) -> str:
     tabs, toolbar buttons) keep every size but get transparent fills and borders, so the
     layout is exactly the original one."""
     clear = "transparent"
+    from app.solara.light import on_accent
+
+    on_primary = on_accent(colors.accent, colors.window, colors.text)   # 1.1.2: label on the accent button
     buttons = f"""
         QPushButton, QToolButton {{ color: {colors.text}; background-color: {clear};
             border: 1px solid {clear}; border-radius: 10px; padding: 3px 12px; min-height: 18px; }}
@@ -896,6 +899,7 @@ def _solara_stylesheet(colors: ThemeColors) -> str:
         QToolButton {{ padding: 2px 6px; min-height: 16px; }}
         QPushButton:focus, QToolButton:focus {{ outline: none; }}
         QPushButton:default {{ border-color: {clear}; }}
+        QPushButton:default:enabled, QPushButton[primary="true"]:enabled {{ color: {on_primary}; }}
     """
     arrow = ARROW["dark" if QColor(colors.window).lightness() < 128 else "light"]
     up, down = _glyph_url("spin_up", arrow), _glyph_url("spin_down", arrow)

@@ -509,6 +509,9 @@ class BrowserWindow(QMainWindow):
         from app.core.update_feed import feed_source, is_feed_url, check_configured
         from app.gui.hub_updates import start as start_hub_watch
 
+        from app.core import notifications
+
+        notifications.drop_outdated_updates(__version__)   # 1.1.2: no "new version" for the version running now
         start_hub_watch(__version__)                  # v2.1.2: push from the lab hub (bell + pet)
 
         source = feed_source()
@@ -1647,7 +1650,16 @@ class BrowserWindow(QMainWindow):
 
     def _start_metadata_enrichment(self, root_path: str) -> None:
         """Parse only uncached entries after the Browser is already usable."""
-        if self._enrichment_worker is not None and self._enrichment_worker.isRunning():
+        old = self._enrichment_worker
+        if old is not None and old.isRunning():
+            if str(old.root_path) == str(root_path):
+                return
+            # 1.1.2 Windows: the folder opened before is still being read (a large database). It is stopped and
+            # this one starts as soon as it has let go; before, this folder was never read until that one ended,
+            # and its file reads held the HDF5 lock the whole time (the tutorial stuck on its first page).
+            old.cancel()
+            old.finished.connect(lambda r=root_path: self._start_metadata_enrichment(r)
+                                 if self.scanner_root == r else None)
             return
         worker = DatabaseScanWorker(root_path, self.database_index_store, priority=self._metadata_priority,
                                     parent=self)
@@ -1960,6 +1972,7 @@ class BrowserWindow(QMainWindow):
         else:
             self._open_pending_generated_if_ready(result)
             self._reveal_pending(result)
+        QTimer.singleShot(0, self._offer_rules_for_existing)      # 1.1.2: older data and the Tag rules
         self._schedule_session_save()
 
     def _on_scan_failed(self, message: str) -> None:
@@ -3265,6 +3278,41 @@ class BrowserWindow(QMainWindow):
         except Exception as error:  # noqa: BLE001 - the rules are saved; the next scan applies them
             logger.warning("Automatic Tag rules not applied: %s", error)
         # the rows are refreshed by _refresh_tag_views right after
+        QTimer.singleShot(0, self._offer_rules_for_existing)      # 1.1.2: changed rules: ask about older data
+
+    def _offer_rules_for_existing(self) -> None:
+        """1.1.2 (user, 2026-12-13): when a folder is opened (or the rules change), ask once whether the Tag rules
+        should be applied to the data already there — files tagged by hand before, deeper folders, files from
+        before the rule existed. New data afterwards gets the rules automatically, without asking."""
+        import os
+
+        result = self.scan_result
+        if result is None or self.tag_store.rules_asked(result.database_id):
+            return
+        if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("LABLOGVIEWER_RULES_PROMPT") != "1":
+            return                                   # tests ask for it explicitly (no modal box left open)
+        try:
+            pending = self.tag_store.pending_rule_tags(result.database_id, result.entries)
+        except Exception as error:  # noqa: BLE001
+            logger.warning("Tag rules could not be checked: %s", error)
+            return
+        if not pending:
+            self.tag_store.mark_rules_asked(result.database_id)
+            return
+        box = QMessageBox(QMessageBox.Icon.Question, self.localizer.text("browser.rules_existing_title"),
+                          self.localizer.text("browser.rules_existing_text").format(n=len(pending)), parent=self)
+        box.setObjectName("tagRulesExistingBox")
+        apply = box.addButton(self.localizer.text("browser.rules_existing_apply"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(self.localizer.text("browser.rules_existing_skip"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(apply)
+        box.exec()
+        self.tag_store.mark_rules_asked(result.database_id)
+        if box.clickedButton() is not apply:
+            return
+        changed = self.tag_store.apply_rules_to_all(result.database_id, result.entries)
+        self._write_native_tags(result.database_id)
+        self._refresh_tag_views()
+        self.statusBar().showMessage(self.localizer.text("browser.rules_existing_done").format(n=changed), 6000)
 
     def _open_tag_manager(self) -> None:
         manager = TagManagementDialog(self.tag_store, self)

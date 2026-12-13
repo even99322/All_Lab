@@ -10,7 +10,7 @@
 
 ## What each analysis does
 - **§4 quartic fit**: the line R = |S|² is fitted with R(f) = F + B₀(1 + b₁δ)·[δ²/|P(δ)|]^(n/2), with n fixed to 2, fixed to 4 and free; the interval of n is a χ² profile, cross-checked by a bootstrap, plus a complex test of whether the second zero sits on the first.
-- **§5 global 2D fit**: the complex S (magnitude and phase) over frequency and the sweep axis together, comparing LR, LA and no coupling, finding Δ* where the zeros come closest, its sweep value and the EP conditions.
+- **§5 global 2D fit**: the complex S (magnitude and phase) over frequency and the sweep axis together, comparing LR, LA and no coupling, finding Δ* where the zeros come closest, its sweep value and the EP conditions. The model comparison's ΔAIC is divided by the best model's χ²_red first (no over-confidence when the model still misses the data); the **Geometry reading** row uses where the φ-free fit puts YIG 2: LA winning only narrowly with YIG 2 near a node reads as "LR (CPAEP) with YIG 2 off its node"; YIGs clearly off the ideal places read as "neither ideal CPAEP nor ideal RSMEP", with the closer one named. The report's geometry is written plainly as LR or LA only when the comparison passed.
 - **§6 W-shape merging**: the two dips of every sweep and whether their spacing follows a square root of the detuning (α ≈ 0.5).
 - **Single-trace refinement (EP Scaling)**: quadratic, quartic, free-exponent and quadratic-plus-quartic models on one trace; it can be added to that trace's report.
 

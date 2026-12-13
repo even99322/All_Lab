@@ -265,8 +265,10 @@ def _summary(pages, bundle, explicit):
                       f"{_ci_text(profile.ci, profile.open_low, profile.open_high)}{T('；', '; ')}"
                       f"ΔAIC(2−4) = {_number(q.reference.fits['n2'].aic - q.reference.fits['n4'].aic)}{T('。', '.')}")
         elif key == "map":
-            detail = T(f"配置 {m.geometry}；Δ* = {_number(m.delta_ep)} MHz；預測掃描值 {_number(m.current_ep)} {ds.sweep_unit}。",
-                       f"geometry {m.geometry}; Δ* = {_number(m.delta_ep)} MHz; predicted sweep value {_number(m.current_ep)} {ds.sweep_unit}.")
+            from .fit_map import geometry_reading
+
+            detail = T(f"配置 {geometry_reading(m)}；Δ* = {_number(m.delta_ep)} MHz；預測掃描值 {_number(m.current_ep)} {ds.sweep_unit}。",
+                       f"geometry {geometry_reading(m)}; Δ* = {_number(m.delta_ep)} MHz; predicted sweep value {_number(m.current_ep)} {ds.sweep_unit}.")
         else:
             detail = mg.check.value if mg.check else T("可用雙凹陷掃描不足以判斷。", "Too few two-dip sweeps to judge.")
         verdict = (mg.check.verdict if mg.check else "INCONCLUSIVE") if key == "merging" else result.overall
@@ -402,13 +404,19 @@ def _data_and_quartic(pages, bundle):
                  T("約化 χ² (n=4)", "Reduced χ² (n=4)")), windows, (1, 1, 1.6, 1.15, 1.4))
 
 
+def _geometry_reading(m):
+    from .fit_map import geometry_reading
+
+    return geometry_reading(m)
+
+
 def _map(pages, bundle):
     m, unit = bundle.map, bundle.dataset.sweep_unit
     pages.page(wide=True)
     pages.paragraph(SECTIONS["map"], "section")
     cal = m.calibration
     pages.table((T("項目", "Item"), T("結果", "Result")), [
-        (T("配置與判定", "Geometry and verdict"), f"{m.geometry} · {m.overall}"),
+        (T("配置與判定", "Geometry and verdict"), f"{_geometry_reading(m)} · {m.overall}"),
         (T("掃描軸換算", "Sweep conversion"), f"{cal.source}{T('；', '; ')}c = {_number(cal.c)}{T('，', ', ')}f_off = {_number(cal.f_off)} MHz"
                        + (T(f"，二次項 c2 = {_number(cal.c2)}", f", quadratic c2 = {_number(cal.c2)}") if cal.order == 2 else "")),
         (T("預測 EP 位置", "Predicted EP position"), T(f"Δ* = {_number(m.delta_ep)} MHz；掃描值 {_number(m.current_ep)} {unit}",

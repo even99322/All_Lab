@@ -438,7 +438,8 @@ class TopicContext(QObject):
 
     def provenance(self) -> list[str]:
         s = self._settings
-        modes = {"reference": "參考線 S / S_ref", "wings": "兩側翼基線", "median": "掃描中位數參考線",
+        modes = {"reference": "參考線 S / S_ref", "environment": "背景振幅、相位與線路延遲", "wings": "兩側翼基線",
+                 "median": "掃描中位數參考線",
                  "already": "資料已去背景"}
         return [f"來源：{getattr(self.experiment, 'source_path', '')}",
                 f"通道：{s.get('channel', '')}　實體埠：{s.get('port', '')}　環行器：{s.get('circulator', '')}",
@@ -473,22 +474,27 @@ class CalibPanel(_Panel):
         fl.addRow("掃描", self.sweep_label)
 
         self.bg_reference = QRadioButton("參考線檔案 S / S_ref")
-        self.bg_wings = QRadioButton("沒有參考線：用兩側翼基線")
+        # 1.1.2 (user, 2026-12-13): only EP uses the wings; the default here is the environment term (Probst 2015)
+        self.bg_environment = QRadioButton("沒有參考線：背景振幅、相位與線路延遲（建議）")
+        self.bg_environment.setToolTip("每條 trace 除以整體的 a·e^{iα}·e^{−2πifτ}（Probst et al. 2015 的環境模型），"
+                                       "不做兩翼多項式；共振擬合會再擬合剩下的 a 與 τ。共振移動或阻帶很寬時也適用。")
+        self.bg_wings = QRadioButton("沒有參考線：用兩側翼基線（EP 用，這裡不建議）")
         self.bg_median = QRadioButton("沒有參考線：用掃描的中位數 trace")
         self.bg_median.setToolTip("每個頻點取所有 trace 的中位數當參考線：背景固定、共振隨掃描移動（例如磁通掃描）時最好用；"
                                   "共振一直停在同一頻率時不適用")
         self.bg_already = QRadioButton("資料已去背景（_debg）")
         self.bg_group = QButtonGroup(self)
-        for button in (self.bg_reference, self.bg_wings, self.bg_median, self.bg_already):
+        for button in (self.bg_reference, self.bg_environment, self.bg_wings, self.bg_median, self.bg_already):
             self.bg_group.addButton(button)
         source = str(getattr(ctx.experiment, "source_path", "")).casefold()
-        (self.bg_already if "debg" in source else self.bg_wings).setChecked(True)
+        (self.bg_already if "debg" in source else self.bg_environment).setChecked(True)
         self.choose_reference = QPushButton("選擇參考線檔…")
         self.reference_label = QLabel("（未選擇）")
         self.remove_delay = QCheckBox("扣除殘餘線路延遲（側翼相位斜率）")
         bg = QGroupBox("背景歸一化")
         bl = QVBoxLayout(bg)
-        for wdg in (self.bg_reference, self.choose_reference, self.reference_label, self.bg_wings, self.bg_median,
+        for wdg in (self.bg_reference, self.choose_reference, self.reference_label, self.bg_environment, self.bg_wings,
+                    self.bg_median,
                     self.bg_already,
                     self.remove_delay):
             bl.addWidget(wdg)
@@ -552,6 +558,8 @@ class CalibPanel(_Panel):
             return "reference"
         if self.bg_median.isChecked():
             return "median"
+        if self.bg_environment.isChecked():
+            return "environment"
         return "already" if self.bg_already.isChecked() else "wings"
 
     def _choose_reference(self):

@@ -165,6 +165,31 @@ def remove(notice_id: int) -> None:
         _tell("changed")
 
 
+def drop_outdated_updates(current_version: str) -> int:
+    """1.1.2: remove "update" notices for a version this program already is (or is newer than).
+
+    A notice added while an older version ran ("1.1.1 is available") stayed in the bell after updating
+    to 1.1.1, so the newest version still looked out of date. Returns how many were removed."""
+    from app.core.app_update import version_key
+
+    state = load()
+    current = version_key(current_version)
+
+    def outdated(item: dict) -> bool:
+        if item.get("kind") != "update":
+            return False
+        version = str((item.get("details") or {}).get("version") or (item.get("params") or {}).get("version") or "")
+        return not version or version_key(version) <= current
+
+    kept = [item for item in state["items"] if not outdated(item)]
+    removed = len(state["items"]) - len(kept)
+    if removed:
+        state["items"] = kept
+        _save(state)
+        _tell("changed")
+    return removed
+
+
 def clear() -> None:
     state = load()
     if state["items"]:

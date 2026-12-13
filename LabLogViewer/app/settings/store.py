@@ -230,7 +230,8 @@ class SettingsStore:
 
     # -- v1.0.11: glass background picture -------------------------------------------------------
     def backdrop(self) -> dict:
-        """{"file", "crop", "portrait_crop", "opacity", "plots", "animate"}; crops are [x, y, w, h] in 0..1."""
+        """{"file", "crop", "portrait_crop", "opacity", "plots", "animate", "rotation"}; crops are [x, y, w, h] in
+        0..1 of the picture turned by "rotation" (0 / 90 / 180 / 270 degrees clockwise, 1.1.2)."""
         raw = self._payload["general"].get("backdrop")
         raw = raw if isinstance(raw, dict) else {}
 
@@ -247,9 +248,13 @@ class SettingsStore:
         opacity = min(high, max(low, float(opacity))) if isinstance(opacity, (int, float)) \
             and not isinstance(opacity, bool) else BACKDROP_OPACITY
         file = raw.get("file")
+        rotation = raw.get("rotation", 0)
+        rotation = int(rotation) % 360 if isinstance(rotation, int) and not isinstance(rotation, bool) else 0
+        rotation = rotation if rotation in (0, 90, 180, 270) else 0
         return {"file": file if isinstance(file, str) else "", "crop": crop(raw.get("crop")),
                 "portrait_crop": crop(raw.get("portrait_crop")), "opacity": opacity,
-                "plots": bool(raw.get("plots", False)), "animate": bool(raw.get("animate", True))}
+                "plots": bool(raw.get("plots", False)), "animate": bool(raw.get("animate", True)),
+                "rotation": rotation}
 
     def set_backdrop(self, **changes) -> dict:
         value = self.backdrop()

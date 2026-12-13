@@ -2695,3 +2695,54 @@ Date: 2026-12-11 (version number set to 1.1.1 at the user's request; not release
     before letters, case ignored); used by the Browser folder list (name sort and the name tie-break of time
     sort), Tag search results, the Data picker and master-folder search. What's New 1.1.1 "Browser".
     Test: tests/test_v1_1_1_natural_sort_1211.py. Backup: ../備份/main-20261211-pre-natural-sort.
+
+v1.1.2 - TEST BUILD (version 1.1.2 set 2026-12-13 for the Windows test; not released, not pushed)
+Date started: 2026-12-11. Kept out of 待推送 and out of the 1.1.1 test packages (user: "這是1.1.2的更新內容之一").
+  - Solara: the label of a default / primary button reads on the accent. app/solara/light.py on_accent()
+    (white when its contrast >= 3, else the palette's background / ink, else black); app/theme.py
+    _solara_stylesheet adds QPushButton:default:enabled / [primary="true"]:enabled { color }. Moonlight
+    (#9DB8FF) and dusk (#F09A6A) get dark labels; every other keyframe stays white. Liquid glass unchanged
+    (its default button is only rimmed with the accent). Same fix as the standalone lab all/Solara package.
+    What's New: help/whats_new/1.1.2.<en|zh>.md (shown once the version is 1.1.2).
+    Test: tests/test_v1_1_2_accent_text_1211.py. Backup: ../備份/main-20261211-pre-accent-text.
+  - 2026-12-13 (user's 1.1.2 list; the two new pets moved to 1.1.3):
+    * Update notice for the version already running: notifications.drop_outdated_updates() at start (the version
+      comparisons were right; an "update 1.1.1" notice added while 1.1.0 ran stayed in the bell after updating).
+    * Figure Builder PowerPoint export: copper layers came out white in PowerPoint (the "metal" preset under the
+      "threePt" light). Now prstMaterial "softmetal" for metal and lightRig "balanced"; checked by rendering the
+      exported slide in PowerPoint (six material/light variants compared).
+    * Crop window: ↺ Rotate Left / ↻ Rotate Right (90°). Background picture stores "rotation" (crops refer to
+      the turned picture; GIF frames turned too). Imported App / 3D icons open the crop window (square) first.
+    * EP §5 (from the standalone EP test build, lab all/EP分析_獨立測試版): ΔAIC ÷ max(1, χ²_red); LR gets as many
+      starts as LA; "Geometry reading" row (off-node LR / off-ideal positions → INCONCLUSIVE); geometry_reading()
+      in the report, PDF and panel; validate.check_map_judgement with off-node synthetic maps.
+    * Topic calibration: new default "environment" (each trace ÷ a·e^{iα}·e^{−2πifτ}, Probst et al., Rev. Sci.
+      Instrum. 86, 024706 (2015)); the wing baseline is labelled "for EP" and warns; Band Gap without a reference
+      says the depth is relative.
+    * 3D view cube: tried in the 3D Surface window (Qt Graphs, five angles) and the Figure Builder (five angles):
+      cube and drawing agree both ways; not reproduced — waiting for the user's steps.
+    * Tests: test_v1_1_2_fixes_1213.py, test_v1_1_2_topic_calibration_1213.py. Help: settings-general,
+      new-windows-icon (new_in 1.1.2), yig-topic, yig-ep. Backup: ../備份/main-20261213-pre-1.1.2.
+  - DXF editor, AutoCAD-style (user, 2026-12-13, all three batches): app/figure_builder/cad_aids.py (object snaps,
+    ortho, polar, grid, typed points, aliases, area, window / crossing); cad_document.py move / rotate / scale /
+    mirror (any axis) / stretch / polar array on several entities; cad_editor.py status-bar toggles (F3 F7 F8 F9
+    F10 F12), command line (Space / Enter repeats, Esc cancels, Delete erases, typing on the drawing goes to the
+    command or coordinate field), multi-selection, base-point edits, distance / area, zoom to selection.
+    Test: tests/test_v1_1_2_cad_aids_1213.py. Help: figure-builder (new_in 1.1.2); What's New 1.1.2.
+  - Tag rules and older data (user, 2026-12-13): tag_store.pending_rule_tags / apply_rules_to_all (every depth,
+    hand-edited files too; Flux / BG and Project / Level stay consistent), rules_signature / rules_asked /
+    mark_rules_asked ("rules_asked" in tags.json); set_auto_rules creates a missing rule Tag (category Other).
+    Browser._offer_rules_for_existing asks once after a scan and after the rules change; new files keep getting
+    the rules through initialize_entries without a question. Found by testing: before, a rule added later never
+    reached files whose Tags had been edited (they were put in suppressed_auto_tags), nor files > 4 folders deep,
+    nor a Tag that did not exist. Test: tests/test_v1_1_2_tag_rules_1213.py. Help: browser-stars-tags.
+  - Remembered places (user, 2026-12-13, an earlier request not met): convert_dialog.pick_files starts at the
+    folder files were last chosen from (31 days, convert/pick_folder_time) before the Browser's current folder
+    (which used to win every time); the Convert "Save to" folder and labberdb/root are saved as soon as chosen
+    (browse / typed / New Database), not only after a run. Test: tests/test_v1_1_2_remember_locations_1213.py.
+  - Merged the Windows test result (windows測試/Lablogviewer_1213_1.1.2_windows測試完.zip, 2026-12-13): tutorial
+    stuck while a database was still being read (tour._stop_reading; Browser stops the previous folder's
+    reading before reading another), Viewer hidden by the home window on Windows (tour._card_follows), fitting
+    window off screen (three_d_process.keep_on_screen); tests/test_v1_1_2_tutorial_busy_database.py. The zip was
+    based on the first 1.1.2 copy: its ui_strings / zh_source / backdrop test were older and were not taken.
+    Backup: ../備份/main-20261213-pre-windows-merge-1.1.2 (with the Windows notes).

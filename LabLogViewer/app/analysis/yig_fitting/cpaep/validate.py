@@ -126,6 +126,43 @@ def check_map(kind="LR") -> dict:
             "dAIC_other_minus_true": fits["LA" if geometry == "LR" else "LR"].aic - best.aic}
 
 
+OFFNODE_CASES = {
+    # name: (parameters, (φ1, φ2), f_off, expected reading). LR with YIG 2 slightly off its node
+    # (φ2 = π + δφ): YIG 2 then radiates a little on its own, which an ideal LR cannot draw.
+    "LR_offnode_0.06pi": (dict(g1=0.5, g2=0.5, k1=0.5, k2=0.125), (np.pi / 2, 1.06 * np.pi), 5010.0, "LR"),
+    "LR_offnode_0.12pi": (dict(g1=0.5, g2=0.5, k1=0.5, k2=0.125), (np.pi / 2, 1.12 * np.pi), 5010.0, "LR"),
+}
+
+
+def check_map_judgement(kind: str, noise=1e-3, seed=5) -> dict:
+    """2026-12-13: the whole §5 judgement on a synthetic map. An LR map (ideal or with YIG 2 slightly off its
+    node) must never come out as a confident RSMEP; an RSMEP map must still pass as LA."""
+    from .config import CPAEPConfig
+    from .fit_map import analyse_map
+    from .preprocess import Noise
+
+    if kind in OFFNODE_CASES:
+        par, (ph1, ph2), f_off, expected = OFFNODE_CASES[kind]
+    else:
+        par, geometry, f_off = MAP_CASES[kind]
+        (ph1, ph2), expected = GEOMETRIES[geometry], geometry
+    f = np.linspace(5010, 5030, 401)
+    current = np.linspace(0.6, 1.4, 61)
+    f2 = 10 * current + f_off
+    s = ratio(f[:, None], 5020.0, f2[None, :], par["g1"], par["g2"], par["k1"], par["k2"], ph1, ph2)
+    rng = np.random.default_rng(seed)
+    s = s + noise * (rng.normal(size=s.shape) + 1j * rng.normal(size=s.shape))
+    ep_entry = int(np.argmin(np.abs(f2 - 5020.0 - (4 * np.sqrt(par["k1"] * par["k2"]) if expected == "LA" else 0.0))))
+    gamma = par["g1"] + 2 * par["k1"]
+    result = analyse_map(f, current, s, Noise(noise, float("nan"), "synthetic"), CPAEPConfig(map_bootstrap=0),
+                         None, ep_entry, 5020.0, gamma)
+    confident_la = result.geometry == "LA" and result.overall == "PASS"
+    ok = (not confident_la) if expected == "LR" else (result.geometry == "LA" and result.overall != "FAIL")
+    return {"kind": kind, "expected": expected, "chosen": result.geometry, "overall": result.overall,
+            "chi2_red": round(float(result.full.chi2_red), 3), "ok": bool(ok),
+            "conclusion": result.conclusion[:160]}
+
+
 def check_closed_form() -> float:
     """§8.5: closed form equals det(f − H_Z)/det(f − H_res) at γ1 = γ2 = κ1 = g."""
     k = 0.7
@@ -159,6 +196,10 @@ def main(argv=None) -> int:
     for kind in MAP_CASES:
         report[f"map_{kind}"] = check_map(kind)
         print(f"  {report[f'map_{kind}']}")
+    print("§8.4b whole §5 judgement: ideal LR, LR with YIG 2 off its node, RSMEP …")
+    report["judgement"] = [check_map_judgement(kind) for kind in ("LR", *OFFNODE_CASES, "RSMEP")]
+    for row in report["judgement"]:
+        print(f"  {row}")
     dr = {row["dynamic_range_db"]: row for row in report["dynamic_range"]}
     passed = {
         "closed_form": report["closed_form_max_error"] < 1e-9,
@@ -173,6 +214,7 @@ def main(argv=None) -> int:
         **{f"map_{k}_recovery": all(abs(report[f"map_{k}"]["fit"][n] - v) < 0.02 for n, v in MAP_CASES[k][0].items())
            for k in MAP_CASES},
         **{f"map_{k}_geometry": report[f"map_{k}"]["dAIC_other_minus_true"] > 10 for k in MAP_CASES},
+        **{f"judgement_{row['kind']}": row["ok"] for row in report["judgement"]},
     }
     passed = {k: bool(v) for k, v in passed.items()}
     report["passed"] = passed
