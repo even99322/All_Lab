@@ -350,6 +350,29 @@ def _crash_log_path() -> Path:
     return folder / "three_d_native_crash.txt"
 
 
+def keep_on_screen(window) -> None:
+    """1.1.2 Windows: an analysis window belongs to a Viewer of this process that is never shown, and Windows
+    placed it centred on that Viewer: left of every monitor (with two screens, x ≈ -1900), so the fitting window
+    and the tutorial's light and card on it were nowhere to be seen. A window that is on no screen is moved to the
+    screen under the mouse (where its button was just clicked), and made to fit it."""
+    from PySide6.QtGui import QCursor, QGuiApplication
+
+    try:
+        frame = window.frameGeometry()
+        screens = QGuiApplication.screens()
+        if not screens or any(s.availableGeometry().intersects(frame) for s in screens):
+            return
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        width = min(window.width(), area.width() - 40)
+        height = min(window.height(), area.height() - 60)
+        if (width, height) != (window.width(), window.height()):
+            window.resize(width, height)
+        window.move(area.center() - window.rect().center())
+    except RuntimeError:
+        pass
+
+
 def run_child(argv: list[str]) -> int:
     """Entry point of the isolated 3D process (``main.py --three-d-window``)."""
     import argparse
@@ -555,6 +578,7 @@ def run_child(argv: list[str]) -> int:
                 window._child_hooked = True
                 window.installEventFilter(close_watcher)
             window.showNormal()
+            keep_on_screen(window)
             window.raise_()
             window.activateWindow()
 
@@ -581,6 +605,8 @@ def run_child(argv: list[str]) -> int:
         if fit_viewer is None:
             return
         window = fit_viewer.show_animation_window(start or {})
+        if window is not None:
+            keep_on_screen(window)
         if window is not None and not getattr(window, "_child_hooked", False):
             window._child_hooked = True
             window.installEventFilter(close_watcher)

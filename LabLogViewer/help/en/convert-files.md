@@ -3,8 +3,8 @@
 
 ## Shortest procedure
 1. **Pick the files.** In the Browser select one or more Data (Ctrl/⌘ or Shift to select several), right-click → **Convert to Labber .hdf5...** or **Convert to Lab Control .nc...**. Or use **File → Convert**; in a Viewer, **File → Convert** starts with the open file.
-   Choosing files from **File → Convert** opens the picker in the Browser's current folder, otherwise in the folder you chose files from last time (remembered until you pick another).
-2. **Choose where to save.** By default next to each original file, or in a folder you choose. The name stays, only the extension changes; when that name is taken _2, _3 … is added — **no file is ever overwritten**.
+   Choosing files from **File → Convert** opens the picker in the folder you chose files from last time (remembered for a month, until you pick another), otherwise in the Browser's current folder.
+2. **Choose where to save.** By default next to each original file, or in a folder you choose (remembered as soon as you choose it). The name stays, only the extension changes; when that name is taken _2, _3 … is added — **no file is ever overwritten**.
 3. **Click Convert.** Each file is listed with ✔ where it was saved, ✘ why it failed, or ⚠ what to keep in mind. Files saved inside the open database appear in the list automatically. **Do not open the files being converted** (originals or outputs) while it runs — a note above the progress bar says so; it protects against two programs writing one file. ![](convert_dialog.png)
 
 ## To Labber .hdf5
@@ -21,7 +21,7 @@
 Lab Control .nc files become Labber logs inside a Labber database, so Labber's own Log Browser opens them.
 1. **Open it.** Browser **File → Import into Labber Database...**, the Browser's context menu on selected .nc files, or the Viewer's **Convert ▸ Import into Labber Database...**.
 2. **Choose the data.** **Data to import:** **Add Files...** / **Add Folder...** add .nc files, folders or ZIPs (or drag them in); **Remove** drops the selected ones.
-3. **Choose the database.** **Labber database folder:** a folder that already has a `Database.hdf5`, or **New Database...** to start one; **Project prefix:** goes in front of the project name.
+3. **Choose the database.** **Labber database folder:** a folder that already has a `Database.hdf5`, or **New Database...** to start one — remembered as soon as you choose it, also if you close the window without importing; **Project prefix:** goes in front of the project name.
 4. **Click Import.** Every measurement becomes a Labber log in the database's year / month / Data_MMDD folder and is registered in `Database.hdf5`. Afterwards use **Open in Browser** or **Show Folder**; when the target is the Browser's open database, its list refreshes by itself.
 
 - **Same name**: you are asked **Replace**, **Skip This File** or **Keep Both** (the new file gets a _1 suffix). **Skip This File** is remembered; with **Skip files I skipped before (no question when the name is taken)** ticked (default) those files are skipped silently next time; **Clear Skip List** empties the list.

@@ -134,6 +134,12 @@ class BackdropLayer(QWidget):
         self.reload()
 
     # -- settings -----------------------------------------------------------------------------
+    def _rotated(self, image: QImage) -> QImage:
+        """1.1.2: the picture turned as chosen in the crop window (the crops refer to the turned picture)."""
+        from app.gui.backdrop_crop import rotated
+
+        return rotated(image, int(self._settings.get("rotation", 0) or 0))
+
     def reload(self, settings: dict | None = None) -> None:
         if settings is None:
             store = _store()
@@ -152,9 +158,9 @@ class BackdropLayer(QWidget):
                 self._movie.frameChanged.connect(self._on_frame)
                 self._clock.start()
                 self._movie.start()
-                self._image = self._movie.currentImage()
+                self._image = self._rotated(self._movie.currentImage())
             else:
-                self._image = first_frame(path)
+                self._image = self._rotated(first_frame(path))
         self._scaled_key = None
         self._mask_key = None
         self._update_visibility()
@@ -192,7 +198,7 @@ class BackdropLayer(QWidget):
         if self._clock.elapsed() < 1000 / MAX_FPS:        # at most 15 frames a second
             return
         self._clock.restart()
-        self._image = self._movie.currentImage()
+        self._image = self._rotated(self._movie.currentImage())
         self._scaled_key = None
         self.update()
         if self._settings.get("plots", False):

@@ -1309,3 +1309,9 @@ PATTERNS.extend([
     ("De-background created {} files; refreshing Database…", "已產生 {0} 個去背景檔；正在更新資料庫⋯"),
     ("Failed: {}", "失敗：{0}"),
 ])
+# 1.1.2: turn pictures in the crop window; crop the imported logo
+UI.update({
+    "Rotate left 90°": "向左轉 90°", "↺ Rotate Left": "↺ 向左轉", "↻ Rotate Right": "↻ 向右轉", "Rotate right 90°": "向右轉 90°", "Crop Logo": "裁切 Logo",
+    "Crop the logo (square). ↺ / ↻ turn it by 90°.": "把 Logo 裁成正方形。↺／↻ 可轉 90°。",
+})
+UI.update({"L PL REC C A TR F M CO RO MI SC S AR DI AA E…": "指令縮寫：L PL REC C A TR F M CO RO MI SC…"})   # 1.1.2

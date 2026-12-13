@@ -127,6 +127,19 @@ def contrast(a: str, b: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def on_accent(accent: str, *candidates: str) -> str:
+    """Text colour for a label on the accent (2026-12-11): white when it has a contrast of 3 or more
+    (WCAG, large / bold text), else the first candidate that reads well (contrast >= 4.5), so the label
+    keeps the palette's own colour (Moonlight's pale accent #9DB8FF gets its navy background, not an
+    unreadable white); failing that, whichever of the candidates or black contrasts most."""
+    if contrast(accent, "#FFFFFF") >= 3.0:
+        return "#FFFFFF"
+    for colour in candidates:
+        if contrast(accent, colour) >= 4.5:
+            return colour
+    return max((*candidates, "#000000"), key=lambda colour: contrast(accent, colour))
+
+
 def is_dark(colors) -> bool:
     """For a ThemeColors or SolaraPalette."""
     window = getattr(colors, "bg", None) or colors.window

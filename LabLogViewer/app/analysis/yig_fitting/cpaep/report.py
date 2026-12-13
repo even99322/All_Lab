@@ -364,7 +364,9 @@ def report_markdown(bundle: Bundle) -> str:
         lines += ["", T("## 2. 分析一（§4）", "## 2. Analysis one (§4)"), "", not_run, ""]
     lines += [T("## 3. 分析二：整張二維圖擬合（§5）", "## 3. Analysis two: fit of the whole 2D map (§5)"), ""]
     if m:
-        kind = T("LR（CPAEP）", "LR (CPAEP)") if m.geometry == "LR" else T("LA（RSMEP）", "LA (RSMEP)")
+        from .fit_map import geometry_reading
+
+        kind = geometry_reading(m)                     # 2026-12-13: says "not decided" when it is not
         params = T("，", ", ").join(f"{k} = {m.full.values[k]:.4g} ± {m.full.error(k):.2g}" for k in ("f1", "g1", "g2", "k1", "k2"))
         lines += [T(f"**總判斷：{m.overall}**（選定配置：{kind}）", f"**Overall: {m.overall}** (geometry chosen: {kind})"), "",
                   T(f"- 換算：{m.calibration.source}，c = {m.calibration.c:.5g}，f_off = {m.calibration.f_off:.6g}",

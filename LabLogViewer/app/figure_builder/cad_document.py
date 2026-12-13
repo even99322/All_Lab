@@ -439,3 +439,157 @@ class CadDocument:
             self.set_node(second, 1-k2, q)
         if not sharp:
             self._add_corner(p, q, bulge, first)
+
+    # -- 1.1.2: AutoCAD-style edits on one or more entities ---------------------------------------------------
+    def _editable_all(self, entities):
+        entities = [e for e in entities if e is not None]
+        if not entities:
+            raise ValueError("Select at least one editable entity.")
+        self.require_editable(*entities)
+        return entities
+
+    def move_entities(self, entities, delta, *, copies=0):
+        """Move (copies = 0) or copy ``copies`` times by multiples of ``delta``; returns the new entities."""
+        entities = self._editable_all(entities)
+        delta = xy(delta)
+        if copies <= 0:
+            for entity in entities:
+                entity.translate(delta.x, delta.y, 0)
+            return entities
+        made = []
+        for k in range(1, copies + 1):
+            for entity in entities:
+                target = entity.copy()
+                self.model.add_entity(target)
+                target.translate(delta.x * k, delta.y * k, 0)
+                made.append(target)
+        return made
+
+    def rotate_entities(self, entities, base, degrees, *, copy=False):
+        entities = self._editable_all(entities)
+        base = xy(base)
+        matrix = Matrix44.chain(Matrix44.translate(-base.x, -base.y, 0), Matrix44.z_rotate(math.radians(degrees)),
+                                Matrix44.translate(base.x, base.y, 0))
+        targets = []
+        for entity in entities:
+            target = entity.copy() if copy else entity
+            if copy:
+                self.model.add_entity(target)
+            target.transform(matrix)
+            targets.append(target)
+        return targets
+
+    def scale_entities(self, entities, base, factor):
+        if not math.isfinite(factor) or factor <= 0:
+            raise ValueError("The scale factor must be a positive number.")
+        entities = self._editable_all(entities)
+        base = xy(base)
+        matrix = Matrix44.chain(Matrix44.translate(-base.x, -base.y, 0), Matrix44.scale(factor, factor, 1),
+                                Matrix44.translate(base.x, base.y, 0))
+        for entity in entities:
+            entity.transform(matrix)
+            if entity.dxftype() == "LWPOLYLINE" and entity.dxf.hasattr("const_width"):
+                entity.dxf.const_width = entity.dxf.const_width * factor
+        return entities
+
+    @staticmethod
+    def _reflect(point, a, b):
+        d = (b - a).normalize()
+        v = point - a
+        return a + d * (2 * v.dot(d)) - v
+
+    def mirror_entities(self, entities, a, b, *, keep_source=True):
+        """Mirror about the line a–b (kept flat in the drawing plane: arcs and bulges change direction)."""
+        a, b = xy(a), xy(b)
+        if a.distance(b) < 1e-12:
+            raise ValueError("Pick two different points for the mirror line.")
+        entities = self._editable_all(entities)
+        axis = math.degrees((b - a).angle)
+        made = []
+        for entity in entities:
+            target = entity.copy() if keep_source else entity
+            if keep_source:
+                self.model.add_entity(target)
+            kind = target.dxftype()
+            if kind == "LINE":
+                target.dxf.start = (*self._reflect(xy(target.dxf.start), a, b), 0)
+                target.dxf.end = (*self._reflect(xy(target.dxf.end), a, b), 0)
+            elif kind == "LWPOLYLINE":
+                rows = [(*self._reflect(Vec2(x, y), a, b), s, e, -bulge)
+                        for x, y, s, e, bulge in target.get_points("xyseb")]
+                self.set_polyline(target, rows)
+            else:
+                target.dxf.center = (*self._reflect(xy(target.dxf.center), a, b), 0)
+                if kind == "ARC":
+                    start, end = target.dxf.start_angle, target.dxf.end_angle
+                    target.dxf.start_angle, target.dxf.end_angle = (2 * axis - end) % 360, (2 * axis - start) % 360
+            made.append(target)
+        return made
+
+    def stretch_entities(self, entities, rect, delta):
+        """AutoCAD STRETCH: nodes inside the crossing window ``rect`` move by ``delta``; an arc or circle moves
+        only when it lies entirely inside. Returns how many entities changed."""
+        from .cad_aids import inside
+
+        delta = xy(delta)
+        changed = 0
+        for entity in self._editable_all(entities):
+            kind = entity.dxftype()
+            if kind == "LINE":
+                ends = [xy(entity.dxf.start), xy(entity.dxf.end)]
+                moved = [p + delta if inside(rect, p) else p for p in ends]
+                if moved != ends:
+                    if moved[0].distance(moved[1]) < 1e-10:
+                        raise ValueError("The stretch would collapse a line.")
+                    entity.dxf.start, entity.dxf.end = (*moved[0], 0), (*moved[1], 0)
+                    changed += 1
+            elif kind == "LWPOLYLINE":
+                rows = list(entity.get_points("xyseb"))
+                new = [((x + delta.x, y + delta.y) if inside(rect, Vec2(x, y)) else (x, y)) + tuple(rest)
+                       for x, y, *rest in rows]
+                if new != rows:
+                    self.set_polyline(entity, new)
+                    changed += 1
+            else:
+                from .cad_aids import segments
+
+                points = [s.center + Vec2.from_angle(a, s.radius) for s in segments(entity)
+                          for a in (0, math.pi / 2, math.pi, 3 * math.pi / 2)]
+                if all(inside(rect, p) for p in points + [xy(entity.dxf.center)]):
+                    entity.translate(delta.x, delta.y, 0)
+                    changed += 1
+        if not changed:
+            raise ValueError("No node lies inside the stretch window.")
+        return changed
+
+    def polar_array(self, entities, center, count, angle=360.0, *, rotate_items=True):
+        """AutoCAD ARRAYPOLAR: ``count`` items (source included) over ``angle`` degrees around ``center``."""
+        if not 2 <= count <= 1000:
+            raise ValueError("Use between 2 and 1000 items, including the source.")
+        if not math.isfinite(angle) or angle == 0:
+            raise ValueError("The fill angle must be a nonzero number.")
+        entities = self._editable_all(entities)
+        center = xy(center)
+        step = angle / count if abs(abs(angle) - 360.0) < 1e-9 else angle / (count - 1)
+        made = []
+        for k in range(1, count):
+            if rotate_items:
+                made += self.rotate_entities(entities, center, step * k, copy=True)
+            else:
+                for entity in entities:
+                    reference = self.nodes(entity)[0]
+                    target = self._polar_position(reference, center, step * k)
+                    copy = entity.copy()
+                    self.model.add_entity(copy)
+                    copy.translate(target.x - reference.x, target.y - reference.y, 0)
+                    made.append(copy)
+        return made
+
+    @staticmethod
+    def _polar_position(point, center, degrees):
+        v = point - center
+        return center + Vec2.from_deg_angle(v.angle_deg + degrees, v.magnitude)
+
+    def delete_entities(self, entities):
+        for entity in [e for e in entities if e is not None]:
+            self.delete_entity(entity)

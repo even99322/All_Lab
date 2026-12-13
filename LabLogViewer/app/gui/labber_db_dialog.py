@@ -190,6 +190,7 @@ class LabberDatabaseDialog(QDialog):
         self.root_edit.setObjectName("labberDbRoot")
         self.root_edit.setPlaceholderText("The folder that holds (or will hold) Database.hdf5")
         self.root_edit.textChanged.connect(lambda _t: self._sync_buttons())
+        self.root_edit.editingFinished.connect(self._remember_root)
         self.browse_button = QPushButton("Browse...")
         self.browse_button.clicked.connect(self._browse_root)
         self.new_db_button = QPushButton("New Database...")
@@ -308,6 +309,13 @@ class LabberDatabaseDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, "Choose the Labber Database Folder", self.root())
         if folder:
             self.root_edit.setText(folder)
+            self._remember_root()
+
+    def _remember_root(self) -> None:
+        """1.1.2 (user): the Labber database location is remembered as soon as it is chosen or typed — before, only
+        after an import or sync ran, so choosing it and closing the window forgot it."""
+        if self.root():
+            _settings().setValue("labberdb/root", self.root())
 
     def _new_database(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose or Create an Empty Folder for the New Database",
@@ -315,6 +323,7 @@ class LabberDatabaseDialog(QDialog):
         if not folder:
             return
         self.root_edit.setText(folder)
+        self._remember_root()
         self._run("init")
 
     def _reveal(self) -> None:

@@ -524,7 +524,7 @@
           "icon": "figure",
           "tint": "#0A84FF",
           "keywords": "figure dxf autocad yig coil sine wave equation microstrip cpw view cube",
-          "new_in": "1.1.0"
+          "new_in": "1.1.2"
         },
         {
           "id": "figure-export",
@@ -628,7 +628,7 @@
           "icon": "gear",
           "tint": "#8E8E93",
           "keywords": "settings language appearance solara glass background picture theme general 3d profile gpu cpu performance",
-          "new_in": "1.1.0"
+          "new_in": "1.1.2"
         },
         {
           "id": "personal-colors",
@@ -729,7 +729,8 @@
           },
           "icon": "sparkles",
           "tint": "#30D158",
-          "keywords": "icon shortcut windows desktop installer"
+          "keywords": "icon shortcut windows desktop installer",
+          "new_in": "1.1.2"
         },
         {
           "id": "notifications",

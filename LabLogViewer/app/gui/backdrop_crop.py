@@ -7,10 +7,20 @@ the scroll wheel. The darkened part is left out. The result is [x, y, w, h] as f
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
+    QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
+
+ROTATIONS = (0, 90, 180, 270)
+
+
+def rotated(image: QImage, rotation: int) -> QImage:
+    """The picture turned clockwise by 0 / 90 / 180 / 270 degrees (1.1.2)."""
+    rotation = int(rotation) % 360
+    if image.isNull() or rotation not in ROTATIONS or rotation == 0:
+        return image
+    return image.transformed(QTransform().rotate(rotation), Qt.TransformationMode.SmoothTransformation)
 
 HANDLE = 12
 MIN_SIZE = 24          # picture pixels
@@ -24,10 +34,26 @@ class CropCanvas(QWidget):
         self.setObjectName("backdropCropCanvas")
         self.setMinimumSize(420, 300)
         self.setMouseTracking(True)
+        self.original = image
+        self.rotation = 0
         self.image = image
         self.aspect = max(0.05, float(aspect))
         self.crop = self._largest()
         self._drag = None
+
+    def set_rotation(self, rotation: int) -> None:
+        """Turn the picture (clockwise degrees, multiple of 90); the frame starts again at the largest crop."""
+        rotation = int(rotation) % 360
+        if rotation not in ROTATIONS:
+            return
+        self.rotation = rotation
+        self.image = rotated(self.original, rotation)
+        self.crop = self._largest()
+        self.update()
+        self.changed.emit()
+
+    def rotate_by(self, degrees: int) -> None:
+        self.set_rotation(self.rotation + degrees)
 
     def _largest(self) -> QRectF:
         w, h = self.image.width(), self.image.height()
@@ -156,10 +182,11 @@ class CropCanvas(QWidget):
 
 
 class CropDialog(QDialog):
-    def __init__(self, image: QImage, aspect: float, heading: str, parent=None, initial=None):
+    def __init__(self, image: QImage, aspect: float, heading: str, parent=None, initial=None, *,
+                 rotation: int = 0, can_rotate: bool = True, title: str = "Crop Background Picture"):
         super().__init__(parent)
         self.setObjectName("backdropCropDialog")
-        self.setWindowTitle("Crop Background Picture")
+        self.setWindowTitle(title)
         self.resize(820, 600)
         layout = QVBoxLayout(self)
         self.heading = QLabel(heading)
@@ -170,9 +197,23 @@ class CropDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.canvas = CropCanvas(image, aspect)
+        if rotation:
+            self.canvas.set_rotation(rotation)
         self.canvas.set_fraction(initial)
         layout.addWidget(self.canvas, 1)
         row = QHBoxLayout()
+        # 1.1.2 (user, 2026-12-13): turn the picture by 90° before cropping
+        self.rotate_left = QPushButton("↺ Rotate Left")
+        self.rotate_left.setObjectName("cropRotateLeft")
+        self.rotate_left.setToolTip("Rotate left 90°")
+        self.rotate_left.clicked.connect(lambda: self.canvas.rotate_by(-90))
+        self.rotate_right = QPushButton("↻ Rotate Right")
+        self.rotate_right.setObjectName("cropRotateRight")
+        self.rotate_right.setToolTip("Rotate right 90°")
+        self.rotate_right.clicked.connect(lambda: self.canvas.rotate_by(90))
+        for button in (self.rotate_left, self.rotate_right):
+            button.setVisible(can_rotate)
+            row.addWidget(button)
         row.addStretch(1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Use This Crop")
@@ -184,7 +225,29 @@ class CropDialog(QDialog):
     def fraction(self) -> list[float]:
         return self.canvas.fraction()
 
+    def rotation(self) -> int:
+        return self.canvas.rotation
+
 
 def crop_picture(image: QImage, aspect: float, heading: str, parent=None, initial=None) -> list[float] | None:
-    dialog = CropDialog(image, aspect, heading, parent, initial)
+    dialog = CropDialog(image, aspect, heading, parent, initial, can_rotate=False)
     return dialog.fraction() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+
+def crop_and_rotate(image: QImage, aspect: float, heading: str, parent=None, initial=None, rotation: int = 0,
+                    title: str = "Crop Background Picture"):
+    """(crop fraction of the rotated picture, rotation) or None when cancelled (1.1.2)."""
+    dialog = CropDialog(image, aspect, heading, parent, initial, rotation=rotation, title=title)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return dialog.fraction(), dialog.rotation()
+
+
+def cropped_image(image: QImage, fraction, rotation: int = 0) -> QImage:
+    """The part of the (rotated) picture the crop fraction names."""
+    picture = rotated(image, rotation)
+    if not fraction:
+        return picture
+    x, y, w, h = fraction
+    W, H = picture.width(), picture.height()
+    return picture.copy(int(round(x * W)), int(round(y * H)), max(1, int(round(w * W))), max(1, int(round(h * H))))

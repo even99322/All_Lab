@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from shiboken6 import isValid
@@ -694,7 +695,7 @@ class SettingsDialog(QDialog):
     def _crop_backdrop(self, new_file: str | None) -> None:
         """Crop for the landscape screen, then (when a portrait screen is connected) once more for it."""
         from app.gui.backdrop import first_frame
-        from app.gui.backdrop_crop import crop_picture
+        from app.gui.backdrop_crop import crop_and_rotate, crop_picture, rotated
 
         store = self._backdrop_store
         if store is None:
@@ -708,10 +709,17 @@ class SettingsDialog(QDialog):
             return
         landscape, portrait = self._screen_shapes()
         keep = new_file is None
-        crop = crop_picture(image, landscape, f"Crop for the landscape screen (width : height = {landscape:.2f})",
-                            self, current.get("crop") if keep else None)
-        if crop is None:
+        # 1.1.2: the first crop window can also turn the picture (↺ / ↻); the portrait crop uses that turn
+        chosen = crop_and_rotate(image, landscape,
+                                 f"Crop for the landscape screen (width : height = {landscape:.2f})",
+                                 self, current.get("crop") if keep else None,
+                                 rotation=int(current.get("rotation", 0) or 0) if keep else 0)
+        if chosen is None:
             return
+        crop, rotation = chosen
+        if keep and rotation != int(current.get("rotation", 0) or 0):
+            keep = False                                  # turned: the old portrait crop no longer fits
+        image = rotated(image, rotation)
         portrait_crop = current.get("portrait_crop") if keep else None
         if portrait is not None:
             answer = QMessageBox.question(
@@ -724,7 +732,7 @@ class SettingsDialog(QDialog):
                 portrait_crop = chosen if chosen is not None else portrait_crop
             else:
                 portrait_crop = None
-        self._set_backdrop(file=file, crop=crop, portrait_crop=portrait_crop)
+        self._set_backdrop(file=file, crop=crop, portrait_crop=portrait_crop, rotation=rotation)
 
     def _remove_backdrop(self) -> None:
         self._set_backdrop(file="", crop=None, portrait_crop=None)
@@ -1158,7 +1166,9 @@ class SettingsDialog(QDialog):
             self, self.localizer.text("settings.app_icon_import_title"), "",
             "Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.ico)")
         if path:
-            self._import_three_d_icon_from(path)
+            cropped = self._crop_logo(path)                # 1.1.2: crop (square) and turn before importing
+            if cropped is not None:
+                self._import_three_d_icon_from(cropped)
 
     def _import_three_d_icon_from(self, path: str) -> bool:
         from PySide6.QtWidgets import QMessageBox
@@ -1198,6 +1208,28 @@ class SettingsDialog(QDialog):
             button.setEnabled(not sync)
         apply_app_icon(store)
 
+    def _crop_logo(self, path: str) -> str | None:
+        """1.1.2 (user, 2026-12-13): an imported logo is cropped to a square and can be turned 90° at a time.
+        Returns the cropped picture (a temporary PNG) or None when cancelled; unreadable files pass through so
+        the import reports them as before."""
+        import tempfile
+
+        from PySide6.QtGui import QImage
+
+        from app.gui.backdrop_crop import crop_and_rotate, cropped_image
+
+        image = QImage(path)
+        if image.isNull():
+            return path
+        chosen = crop_and_rotate(image, 1.0, "Crop the logo (square). ↺ / ↻ turn it by 90°.", self,
+                                 title="Crop Logo")
+        if chosen is None:
+            return None
+        fraction, rotation = chosen
+        result = cropped_image(image, fraction, rotation)
+        target = Path(tempfile.mkdtemp(prefix="llv-logo-")) / "logo.png"
+        return str(target) if result.save(str(target), "PNG") else path
+
     def _import_app_icon(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -1205,7 +1237,9 @@ class SettingsDialog(QDialog):
             self, self.localizer.text("settings.app_icon_import_title"), "",
             "Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.ico)")
         if path:
-            self._import_app_icon_from(path)
+            cropped = self._crop_logo(path)                # 1.1.2: crop (square) and turn before importing
+            if cropped is not None:
+                self._import_app_icon_from(cropped)
 
     def _import_app_icon_from(self, path: str) -> bool:
         from PySide6.QtWidgets import QMessageBox

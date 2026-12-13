@@ -131,6 +131,7 @@ class TagStore:
         self._group_defaults: dict[str, dict[str, list[str]]] = {}
         self._recent_queries: list[dict[str, object]] = []
         self._auto_rules = normalize_rules([])          # v1.0.11: automatic Tag rules
+        self._rules_asked: dict[str, str] = {}          # 1.1.2: database -> rules signature already asked about
         self.migration_report = TagMigrationReport()
         self._pending_taxonomy_migration_schema: int | None = None
         if self.storage_path.exists():
@@ -212,6 +213,8 @@ class TagStore:
             self._group_defaults = {}
             self._recent_queries = []
             self._auto_rules = normalize_rules(raw.get("auto_tag_rules") if isinstance(raw.get("auto_tag_rules"), list) else [])
+            asked = raw.get("rules_asked")
+            self._rules_asked = {str(k): str(v) for k, v in asked.items()} if isinstance(asked, dict) else {}
             if schema >= 2:
                 self._load_states(raw.get("entry_states", {}))
                 self._load_group_defaults(raw.get("group_defaults", {}))
@@ -556,6 +559,7 @@ class TagStore:
             "group_defaults": self._group_defaults,
             "recent_queries": self._recent_queries,
             "auto_tag_rules": [rule.to_dict() for rule in self._auto_rules],
+            "rules_asked": self._rules_asked,
             "migration_report": asdict(self.migration_report),
         }
         atomic_write_json(self.storage_path, payload)
@@ -923,10 +927,114 @@ class TagStore:
 
     def set_auto_rules(self, rules: Iterable[AutoTagRule]) -> None:
         """Replace the rules (the built-in ones are kept: missing ones come back as shipped).
-        Re-apply them with initialize_entries for the open database."""
+        Re-apply them with initialize_entries for the open database.
+
+        1.1.2: a Tag a rule adds that does not exist yet is created (category Other) — such a rule used to be
+        skipped without a word."""
         with self._lock:
             self._auto_rules = normalize_rules([rule.to_dict() for rule in rules])
+            for rule in self._auto_rules:
+                if rule.enabled:
+                    for tag in rule.tags:
+                        if tag not in self._categories:
+                            self._add_available_in_memory(_canonical_tag_name(tag), category="Other")
             self._save()
+
+    # ---- 1.1.2: apply the rules to data that already exists (user, 2026-12-13) ----------------------------
+    def rules_signature(self) -> str:
+        """Changes whenever an enabled rule changes (so a changed rule set is asked about again)."""
+        import hashlib
+        import json as _json
+
+        with self._lock:
+            rules = [rule.to_dict() for rule in self._auto_rules if rule.enabled]
+        for rule in rules:
+            rule.pop("id", None)
+        return hashlib.sha1(_json.dumps(rules, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+    def rules_asked(self, database_id: str) -> bool:
+        with self._lock:
+            return self._rules_asked.get(database_id) == self.rules_signature()
+
+    def mark_rules_asked(self, database_id: str) -> None:
+        signature = self.rules_signature()
+        with self._lock:
+            self._rules_asked[database_id] = signature
+            self._save()
+
+    def _rule_tags_for(self, matcher, entry) -> list[str]:
+        relative_path = str(entry.relative_path)
+        metadata = getattr(entry, "metadata", None)
+        metadata_text = " ".join(str(v) for v in metadata.values()) if isinstance(metadata, dict) else ""
+        text = EntryText(relative_path=relative_path, log_name=getattr(entry, "log_name", None) or "",
+                         file_name=str(getattr(entry, "file_name", "") or ""),
+                         comment=str(getattr(entry, "comment", "") or ""),
+                         sweep_dimension=str(getattr(entry, "sweep_dimension", "") or ""),
+                         metadata_text=metadata_text)
+        tags: list[str] = []
+        for _rule, found in matcher.tags_for(text):
+            tags.extend(tag for tag in found if tag not in tags and tag in self._categories)
+        return tags
+
+    def pending_rule_tags(self, database_id: str, entries: Iterable[object]) -> dict[str, list[str]]:
+        """relative path -> the rule Tags that file does not have yet (every depth). Nothing is changed."""
+        with self._lock:
+            matcher = RuleMatcher(self._auto_rules)
+            states = self._states.get(database_id, {})
+            pending: dict[str, list[str]] = {}
+            for entry in entries:
+                relative_path = str(entry.relative_path)
+                wanted = self._rule_tags_for(matcher, entry)
+                if not wanted:
+                    continue
+                state = states.get(relative_path)
+                have = self._effective(state) if state else set()
+                missing = [tag for tag in wanted if tag not in have]
+                if missing:
+                    pending[relative_path] = missing
+            return pending
+
+    def apply_rules_to_all(self, database_id: str, entries: Iterable[object]) -> int:
+        """Give every file (any depth, also ones whose Tags were edited by hand) the Tags its rules call for.
+        Flux / BG stay exclusive and a rule's Project / Level replaces the file's, as for new files. Returns how
+        many files changed. Afterwards new files get the rules automatically (initialize_entries)."""
+        if not Path(database_id).is_absolute():
+            raise ValueError("Smart defaults require an absolute database id.")
+        entries = list(entries)
+        pending = self.pending_rule_tags(database_id, entries)
+        if not pending:
+            return 0
+        with self._lock:
+            paths = self._states.setdefault(database_id, {})
+            changed = 0
+            for relative_path, tags in pending.items():
+                state = paths.get(relative_path)
+                if state is None:
+                    state = paths[relative_path] = {
+                        "explicit_tags": [], "auto_tags": [], "suppressed_auto_tags": [], "initialized": True,
+                        "group_id": session_group_id(relative_path), "flux_default": "Flux" in tags,
+                        "user_decided": False,
+                    }
+                current = self._effective(state)
+                explicit = set(state["explicit_tags"])
+                auto = set(state["auto_tags"])
+                for tag in tags:
+                    category = self._categories.get(tag)
+                    if tag == "Flux":
+                        current.discard("BG"); explicit.discard("BG"); auto.discard("BG")
+                    elif tag == "BG":
+                        current.discard("Flux"); explicit.discard("Flux"); auto.discard("Flux")
+                    elif category in SINGLE_SELECT_CATEGORIES:
+                        for other in [t for t in current if t != tag and self._categories.get(t) == category]:
+                            explicit.discard(other); auto.discard(other)
+                    auto.add(tag)
+                suppressed = set(state["suppressed_auto_tags"]) - set(tags)
+                state["explicit_tags"] = self._ordered(explicit)
+                state["auto_tags"] = self._ordered(auto)
+                state["suppressed_auto_tags"] = self._ordered(suppressed)
+                changed += 1
+            self._save()
+            return changed
 
     def set_tags(self, database_id: str, relative_path: str,
                  tags: set[str] | list[str] | tuple[str, ...], *,

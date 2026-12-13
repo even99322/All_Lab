@@ -71,7 +71,7 @@ def test_backdrop_settings_are_checked(tmp_path):
 
     store = SettingsStore(tmp_path / "settings.json")
     assert store.backdrop() == {"file": "", "crop": None, "portrait_crop": None, "opacity": 0.15,
-                                "plots": False, "animate": True}
+                                "plots": False, "animate": True, "rotation": 0}      # 1.1.2: rotation
     value = store.set_backdrop(file="/x.png", crop=[0.1, 0.1, 0.5, 0.5], portrait_crop=[0, 0, 2, 1], opacity=1.5)
     assert value["crop"] == [0.1, 0.1, 0.5, 0.5] and value["portrait_crop"] is None and value["opacity"] == 1.0
     assert store.set_backdrop(opacity=0.01)["opacity"] == 0.05

@@ -34,6 +34,11 @@ EMU_PER_PT = 12700
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
 
+# 1.1.2 (user, 2026-12-13): PowerPoint's "metal" preset reflects the top light almost entirely, so copper
+# layers came out white. "softmetal" keeps the layer colour and still looks metallic (checked in PowerPoint).
+POWERPOINT_MATERIAL = {"metal": "softmetal"}
+
+
 def _q(tag: str) -> str:
     return f"{{{A}}}{tag}"
 
@@ -66,9 +71,10 @@ def _insert_3d(shape, *, tilt_deg: float, depth_emu: int = 0, material: str = "p
         # PowerPoint "Y rotation": 360 - tilt lays the shape back like a floor (top edge away from the viewer).
         lat = int(round(((360.0 - tilt_deg) % 360.0) * 60000))
         etree.SubElement(camera, _q("rot"), lat=str(lat), lon="0", rev="0")
-    light = etree.SubElement(scene, _q("lightRig"), rig="threePt", dir="t")
+    # 1.1.2: "balanced" light; the old "threePt" rig from the top blew the metal faces out to white in PowerPoint
+    light = etree.SubElement(scene, _q("lightRig"), rig="balanced", dir="t")
     etree.SubElement(light, _q("rot"), lat="0", lon="0", rev="1200000")
-    sp3d = etree.SubElement(sp_pr, _q("sp3d"), prstMaterial=material)
+    sp3d = etree.SubElement(sp_pr, _q("sp3d"), prstMaterial=POWERPOINT_MATERIAL.get(material, material))
     if depth_emu > 0:
         sp3d.set("extrusionH", str(int(depth_emu)))
     if bevel_emu > 0:

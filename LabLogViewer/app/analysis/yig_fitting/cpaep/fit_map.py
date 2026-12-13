@@ -340,7 +340,10 @@ def ep_starts(geometry, f0, gamma, bg):
     """
     if geometry == "LR":
         k = gamma / 2
-        return [dict(bg, f1=f0, g1=k, g2=k, k1=k, k2=k / 4, delta=0.0)]
+        # 2026-12-13: as many starts as LA (2 × 3). The second is a general (asymmetric) CPA EP that still meets
+        # 2κ1 = γ1 + γ2 and g = 2√(κ1κ2) = γ2: γ1 = 0.5κ1, γ2 = 1.5κ1, κ2 = 0.5625κ1.
+        return [dict(bg, f1=f0, g1=k, g2=k, k1=k, k2=k / 4, delta=0.0),
+                dict(bg, f1=f0, g1=0.5 * k, g2=1.5 * k, k1=k, k2=0.5625 * k, delta=0.0)]
     k = gamma / 4
     return [dict(bg, f1=f0 - sgn * 2 * k, g1=2 * k, g2=2 * k, k1=k, k2=k, delta=sgn * 4 * k) for sgn in (+1, -1)]
 
@@ -529,6 +532,18 @@ def analyse_map(f_mhz, current, s, noise: Noise, cfg: CPAEPConfig, calibration: 
                      float((p["f1"] + delta_ep - p["f_off"]) / p["c"]), boot, warnings, ep_entry_fit)
 
 
+def geometry_reading(m: "MapResult") -> str:
+    """What the report says about the geometry (2026-12-13): the plain name only when the comparison passed,
+    otherwise "closest to …, not decided", or the off-node LR reading."""
+    kind = T("LR（CPAEP）", "LR (CPAEP)") if m.geometry == "LR" else T("LA（RSMEP）", "LA (RSMEP)")
+    row = next((c for c in m.checks if c.item.startswith(("配置判讀", "Geometry reading"))), None)
+    if row is not None and row.verdict != PASS and row.note:
+        return T("無法判定：", "not decided: ") + row.note
+    if m.checks and m.checks[0].verdict != PASS:
+        return T(f"最接近 {kind}，但 LR／LA 無法明確區分", f"closest to {kind}, but LR / LA not clearly told apart")
+    return kind
+
+
 def _bootstrap(data: MapData, fit: MapFit, cfg, progress=None) -> dict:
     rng = np.random.default_rng(cfg.seed + 7)
     model = model_map(fit.values, data.f, data.current, fit.model, data.f_ref)
@@ -555,16 +570,23 @@ def _judge(geometry, full, comparison, gen_ph, delta_ep, i_ep, sq, sq_poles, cfg
     checks: list[Check] = []
     p = full.values
     other = "LA" if geometry == "LR" else "LR"
-    d_other = comparison[other].aic - full.aic
-    d_none = comparison["none"].aic - full.aic
+    raw_other = comparison[other].aic - full.aic
+    raw_none = comparison["none"].aic - full.aic
+    # 2026-12-13: with χ²_red ≫ 1 the raw ΔAIC is inflated by the systematic misfit; compare it after dividing
+    # by χ²_red (a quasi-AIC), so a model that is only "less wrong" in one corner no longer passes.
+    scale = max(1.0, float(full.chi2_red)) if getattr(cfg, "map_aic_scale_by_reduced_chi2", True) else 1.0
+    d_other, d_none = raw_other / scale, raw_none / scale
     ok = d_other >= cfg.map_aic_pass and d_none >= cfg.map_aic_pass
     if cfg.expected_geometry != "auto" and d_other < -cfg.map_aic_pass:
         verdict = FAIL
     else:
         verdict = PASS if ok else INCONCLUSIVE
+    scaled = (T(f"（原始 {raw_other:.1f}、{raw_none:.1f}，已 ÷ χ²_red = {scale:.3g}）",
+                f" (raw {raw_other:.1f}, {raw_none:.1f}, divided by χ²_red = {scale:.3g})") if scale > 1 else "")
     checks.append(Check(T(f"模型比較（選定 {geometry}）", f"Model comparison ({geometry} chosen)"),
                         T(f"ΔAIC({other} − {geometry}) = {d_other:.1f}；ΔAIC(無耦合 − {geometry}) = {d_none:.1f}",
-                          f"ΔAIC({other} − {geometry}) = {d_other:.1f}; ΔAIC(no coupling − {geometry}) = {d_none:.1f}"),
+                          f"ΔAIC({other} − {geometry}) = {d_other:.1f}; ΔAIC(no coupling − {geometry}) = {d_none:.1f}")
+                        + scaled,
                         T(f"兩者都 ≥ {cfg.map_aic_pass:g}", f"both ≥ {cfg.map_aic_pass:g}")
                         + ("" if cfg.expected_geometry == "auto"
                            else T(f"；預期配置 {cfg.expected_geometry}", f"; expected geometry {cfg.expected_geometry}")),
@@ -575,7 +597,22 @@ def _judge(geometry, full, comparison, gen_ph, delta_ep, i_ep, sq, sq_poles, cfg
     dev1, dev2 = _wrap_pi(gen_ph["ph1"] - ref1), _wrap_pi(gen_ph["ph2"] - ref2)
     tol = 0.1 * np.pi
     pos_ok = ((dev1 <= max(tol, 2 * gen_ph["err1"]) and dev2 <= max(tol, 2 * gen_ph["err2"]))
-              or gen_ph["d_aic"] < cfg.map_aic_pass)
+              or gen_ph["d_aic"] / scale < cfg.map_aic_pass)
+    # 2026-12-13: which ideal geometry the data really follow.
+    #  - the φ-free fit says where YIG 2 sits: nearer a node (φ2 ≡ 0 mod π) is the LR side, nearer an antinode
+    #    (π/2) the LA side;
+    #  - when that fit is clearly better than the chosen ideal geometry (ΔAIC ÷ its own χ²_red ≥ 10) and YIG 2 is
+    #    more than 0.1π off the ideal place, neither ideal LR nor ideal LA describes the map;
+    #  - LA chosen while YIG 2 sits on the LR side (narrow win, or ideal LA not adequate) → off-node LR.
+    gen_fit = comparison.get("general")
+    free_scale = max(1.0, float(gen_fit.chi2_red)) if gen_fit is not None else scale
+    d_free = gen_ph["d_aic"] / free_scale
+    node_dist, antinode_dist = _wrap_pi(gen_ph["ph2"]), _wrap_pi(gen_ph["ph2"] - np.pi / 2)
+    lean = "LR" if node_dist < antinode_dist else "LA"
+    off_ideal = d_free >= cfg.map_aic_pass and max(dev1, dev2) > tol
+    reading_on = getattr(cfg, "map_offnode_reading", True)
+    offnode_lr = reading_on and geometry == "LA" and lean == "LR" and (d_other < cfg.map_aic_pass or off_ideal)
+    general_position = reading_on and off_ideal and not offnode_lr
     checks.append(Check(T("YIG 位置相位（φ 自由擬合）", "YIG position phases (φ free fit)"),
                         T(f"φ1 = {gen_ph['ph1'] / np.pi:.3f}π，φ2 = {gen_ph['ph2'] / np.pi:.3f}π（{geometry} 理想值 "
                           f"{ref1 / np.pi:.2f}π、{ref2 / np.pi:.2f}π，以 π 為週期）；ΔAIC({geometry} − 自由) = {gen_ph['d_aic']:.1f}",
@@ -585,6 +622,27 @@ def _judge(geometry, full, comparison, gen_ph, delta_ep, i_ep, sq, sq_poles, cfg
                           f"off by ≤ 0.1π (or 2σ), or ΔAIC between them < {cfg.map_aic_pass:g}"),
                         PASS if pos_ok else WARN, "" if pos_ok else T("位置偏離理想 node/antinode，理想模型只是近似",
                                                                       "positions are off the ideal node / antinode; the ideal model is an approximation")))
+    lean_name = T("LR（CPAEP）", "LR (CPAEP)") if lean == "LR" else T("LA（RSMEP）", "LA (RSMEP)")
+    if offnode_lr:
+        reading_note = T("比較像 YIG 2 偏離 node 的 LR（CPAEP），不能判定為 RSMEP",
+                         "looks like LR (CPAEP) with YIG 2 off its node, not RSMEP")
+    elif general_position:
+        reading_note = T(f"YIG 位置偏離理想 LR／LA 配置，比較接近 {lean_name}；不能判定為理想的 CPAEP 或 RSMEP",
+                         f"the YIG positions are off the ideal LR / LA geometries, closer to {lean_name}; "
+                         "neither ideal CPAEP nor ideal RSMEP can be claimed")
+    else:
+        reading_note = ""
+    checks.append(Check(T("配置判讀：YIG 2 靠近 node 還是 antinode", "Geometry reading: YIG 2 nearer a node or an antinode"),
+                        T(f"φ2 離 node {node_dist / np.pi:.3f}π、離 antinode {antinode_dist / np.pi:.3f}π；"
+                          f"ΔAIC({other} − {geometry}) = {d_other:.1f}；ΔAIC({geometry} − φ自由) = {d_free:.1f}"
+                          f"（÷ χ²_red = {free_scale:.3g}）",
+                          f"φ2 is {node_dist / np.pi:.3f}π from a node, {antinode_dist / np.pi:.3f}π from an antinode; "
+                          f"ΔAIC({other} − {geometry}) = {d_other:.1f}; ΔAIC({geometry} − φ free) = {d_free:.1f} "
+                          f"(÷ χ²_red = {free_scale:.3g})"),
+                        T(f"φ2 在選定配置那一側，且理想配置夠用（ΔAIC(理想 − φ自由) < {cfg.map_aic_pass:g} 或偏離 ≤ 0.1π）",
+                          f"φ2 on the chosen geometry's side and the ideal geometry adequate (ΔAIC(ideal − φ free) "
+                          f"< {cfg.map_aic_pass:g} or off by ≤ 0.1π)"),
+                        WARN if (offnode_lr or general_position) else PASS, reading_note))
 
     z, pol = _zp(p, geometry, [delta_ep])
     z, pol = z[:, 0], pol[:, 0]
@@ -645,9 +703,28 @@ def _judge(geometry, full, comparison, gen_ph, delta_ep, i_ep, sq, sq_poles, cfg
                           f"|difference|/σ < {cfg.condition_sigma:g} (σ is the larger of Jacobian and bootstrap)"), worst,
                         T("Δ21 取最接近 EP 的那條量測掃描", "Δ21 from the measured sweep closest to the EP")))
 
-    overall = max((checks[0].verdict, checks[2].verdict), key=lambda v: _RANK[v])
+    zero_check = next(c for c in checks if c.item.startswith(("零點在實軸合併", "Zeros merge on the real axis")))
+    overall = max((checks[0].verdict, zero_check.verdict), key=lambda v: _RANK[v])
+    if offnode_lr or general_position:
+        overall = max((overall, INCONCLUSIVE), key=lambda v: _RANK[v])
     kind = T("LR（CPAEP）", "LR (CPAEP)") if geometry == "LR" else T("LA（RSMEP）", "LA (RSMEP)")
-    if overall == PASS:
+    if offnode_lr:
+        conclusion = T(f"LA 只勉強勝出（ΔAIC(LR − LA) = {d_other:.1f} < {cfg.map_aic_pass:g}），而位置相位自由的擬合"
+                       f"顯示 YIG 2 靠近 node（離 node {node_dist / np.pi:.2f}π）：比較像 YIG 2 稍微偏離 node 的 "
+                       "LR（CPAEP），不能判定為 RSMEP。下方的零點、EP 條件仍以 LA 模型計算，只供參考。",
+                       f"LA wins only narrowly (ΔAIC(LR − LA) = {d_other:.1f} < {cfg.map_aic_pass:g}) and the φ-free fit "
+                       f"puts YIG 2 near a node ({node_dist / np.pi:.2f}π away): this looks like LR (CPAEP) with YIG 2 "
+                       "slightly off its node, not RSMEP. The zeros and EP conditions below still use the LA model "
+                       "and are for reference only.")
+    elif general_position:
+        conclusion = T(f"位置相位自由的擬合明顯比理想 {geometry} 好（ΔAIC = {d_free:.1f}，已 ÷ χ²_red），YIG 2 離 node "
+                       f"{node_dist / np.pi:.2f}π、離 antinode {antinode_dist / np.pi:.2f}π：兩顆 YIG 不在理想的 node／antinode，"
+                       f"比較接近 {lean_name}，但不能判定為理想的 CPAEP 或 RSMEP。下方的零點與 EP 條件以 {geometry} 計算，只供參考。",
+                       f"The φ-free fit is clearly better than ideal {geometry} (ΔAIC = {d_free:.1f} after ÷ χ²_red); YIG 2 is "
+                       f"{node_dist / np.pi:.2f}π from a node and {antinode_dist / np.pi:.2f}π from an antinode: the YIGs are "
+                       f"not at an ideal node / antinode, closer to {lean_name}, but neither ideal CPAEP nor ideal RSMEP can "
+                       f"be claimed. The zeros and EP conditions below use {geometry} and are for reference only.")
+    elif overall == PASS:
         conclusion = T(f"整張圖最符合 {kind}：ΔAIC({other}) = {d_other:.1f}、ΔAIC(無耦合) = {d_none:.1f}；"
                        f"兩零點在 Δ21 = {delta_ep:.3g} MHz 於實軸合併（EP）。",
                        f"The whole map fits {kind} best: ΔAIC({other}) = {d_other:.1f}, ΔAIC(no coupling) = {d_none:.1f}; "

@@ -670,6 +670,10 @@ class CPAEPPanel(QWidget):
             if result is not None:
                 color = cpaep_report.VERDICT_COLORS[result.overall]
                 parts.append(f"<b>{name}：<span style='color:{color}'>{result.overall}（{VERDICT_TEXT[result.overall]}）</span></b>")
+                if result is bundle.map:                    # 2026-12-13: which geometry, and how sure
+                    from ..cpaep.fit_map import geometry_reading
+
+                    parts.append(escape(f"配置：{geometry_reading(result)}"))
         if bundle.errors:
             parts.extend(escape(reason) for reason in bundle.errors.values())
         if bundle.scaling_report is not None:
