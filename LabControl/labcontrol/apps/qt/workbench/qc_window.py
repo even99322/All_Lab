@@ -13,7 +13,8 @@
 
 進階：多組合匯出（勾「進階：多組合匯出」才出現；一般用法完全不變）
     組合清單在自己的視窗（「組合清單…」），QC 視窗的版面與圖的大小跟原本一樣。
-    同一個點可以勾好幾筆 →「依勾選產生組合」；或在組合清單手動「＋ 新增組合」（複製上一列，改不一樣的格子）。
+    同一個點可以勾好幾筆 →「依勾選產生組合」；1.0.41：或打 ⭐ →「依星號產生組合」（只看目前這個點）；
+    或在組合清單手動「＋ 新增組合」（複製上一列，改不一樣的格子）。
     每一列 = 一個檔，只有保留多筆的點用的筆不同。命名五種（measure/combinations.py）；分檔時依分檔規則接續。
     組合寫到 dataset.qc_combinations（CombinationPlan），由量測監控匯出時使用。
 """
@@ -193,6 +194,10 @@ class QCWindow(QtWidgets.QWidget):
         self.plot_iq.addItem(self.scatter)
         for p in (self.plot_mag, self.plot_phase):
             p.showGrid(True, True, 0.25)
+        theme.follow_plots(self.plot_mag, ((self.curve_mag, "#f2b705"),))      # 1.0.41：跟著背景
+        theme.follow_plots(self.plot_phase, ((self.curve_phase, "#e03131"),))
+        theme.follow_plots(self.plot_iq)
+        theme.on_change(self, lambda w: (w._paint_iq(), w.refresh_traces()), call_now=False)   # 清單文字顏色也重算
         rl.addWidget(self.plot_mag, 1)
         rl.addWidget(self.plot_phase, 1)
         rl.addWidget(self.plot_iq, 1)
@@ -358,7 +363,7 @@ class QCWindow(QtWidgets.QWidget):
         if self.sort_top.isChecked():
             info.sort(key=lambda t: (t[2], bool(t[1] and t[1].all_pass), t[1].n_pass if t[1] else 0, -t[0]),
                       reverse=True)
-        ok = theme.c("ok") if hasattr(theme, "c") else "#2b8a3e"
+        ok = theme.ink(theme.c("ok"))
         checkable = self.adv.isChecked()
         for i, sc, starred in info:
             self.mapping.append(i)
@@ -376,9 +381,9 @@ class QCWindow(QtWidgets.QWidget):
                 f.setBold(True)
                 item.setFont(f)
             elif sc is not None and sc.n_pass:
-                item.setForeground(QtGui.QColor("#1971c2"))
+                item.setForeground(QtGui.QColor(theme.ink("#1971c2")))
             elif sc is not None:
-                item.setForeground(QtGui.QColor("#e03131"))
+                item.setForeground(QtGui.QColor(theme.ink("#e03131")))
             self.traces.addItem(item)
         sel = self.selection[id(rec)]
         row = self.mapping.index(sel) if sel in self.mapping else 0
@@ -420,7 +425,8 @@ class QCWindow(QtWidgets.QWidget):
         if sc is not None:
             self.plot_phase.setTitle(f"Phase — Jump {sc.max_prominence:.1f}°，Slope {sc.max_slope:.1f}°")
         cls = iq_quadrant_classes(z, self.radius.value())["class"]
-        self.scatter.setData(x=z.real, y=z.imag, brush=[pg.mkBrush(*IQ_BRUSH[c]) for c in cls])
+        self._iq = (z, cls)
+        self._paint_iq()
         r = self.radius.value()
         if np.any(cls != "out"):
             self.plot_iq.setXRange(-r, r)
@@ -428,7 +434,23 @@ class QCWindow(QtWidgets.QWidget):
         else:                                  # 整條都在半徑外：看全部
             self.plot_iq.autoRange()
         self.b_star.setText("取消星號" if i in self.stars[id(rec)] else "⭐ 打星號（或雙擊清單）")
+        self._update_star_button(rec)
         self._update_point_text(rec)
+
+    def _paint_iq(self) -> None:
+        """IQ 點的顏色：分類色相不變，在目前背景上太淡就調深 / 調亮（1.0.41：Solara 每個時段都看得清楚）。"""
+        z, cls = getattr(self, "_iq", (None, None))
+        if z is None:
+            return
+        from ..solara.colors import UI_MIN, readable
+
+        bg = theme.c("plot_bg")
+        brush = {}
+        for k, (r, g, b, a) in IQ_BRUSH.items():
+            col = QtGui.QColor(readable(f"#{r:02X}{g:02X}{b:02X}", [bg], UI_MIN if k != "out" else 1.5))
+            col.setAlpha(a)
+            brush[k] = pg.mkBrush(col)
+        self.scatter.setData(x=z.real, y=z.imag, brush=[brush[c] for c in cls], pen=None)
 
     def _draw_display(self, rec, i: int, x: np.ndarray, z: np.ndarray) -> None:
         sc = self._score(rec, i)
@@ -502,6 +524,11 @@ class QCWindow(QtWidgets.QWidget):
         self.b_from_checked = QtWidgets.QPushButton("依勾選產生組合")
         self.b_from_checked.setToolTip("目前這個點勾了幾筆就新增幾個組合；其他點沿用最後一個組合（沒有就用目前的選擇）")
         self.b_from_checked.clicked.connect(self.add_from_checked)
+        self.b_from_stars = QtWidgets.QPushButton("依星號產生組合")          # 1.0.41
+        self.b_from_stars.setObjectName("qcFromStars")
+        self.b_from_stars.setToolTip("目前這個點打了幾個 ⭐ 就新增幾個組合（每個組合用其中一筆）；"
+                                     "其他點沿用最後一個組合（沒有就用目前的選擇）")
+        self.b_from_stars.clicked.connect(self.add_from_stars)
         self.b_add = QtWidgets.QPushButton("＋ 新增組合（複製上一列）")
         self.b_add.clicked.connect(self.add_row)
         self.b_del = QtWidgets.QPushButton("刪除")
@@ -510,7 +537,7 @@ class QCWindow(QtWidgets.QWidget):
         self.b_up.clicked.connect(lambda: self.move_row(-1))
         self.b_down = QtWidgets.QPushButton("↓")
         self.b_down.clicked.connect(lambda: self.move_row(1))
-        for w in (self.b_from_checked, self.b_add, self.b_del, self.b_up, self.b_down):
+        for w in (self.b_from_checked, self.b_from_stars, self.b_add, self.b_del, self.b_up, self.b_down):
             row.addWidget(w)
         row.addStretch()
         lay.addLayout(row)
@@ -588,6 +615,27 @@ class QCWindow(QtWidgets.QWidget):
         if not picks:
             QtWidgets.QMessageBox.information(self, "多組合", "先在中間的清單勾選這個點要用的幾筆。")
             return
+        self._add_picks(rec, picks)
+
+    def add_from_stars(self) -> None:
+        """1.0.41：跟「依勾選產生組合」一樣，只是用這個點打了 ⭐ 的那幾筆（使用者選 A：只看目前這個點）。"""
+        rec = self.current_record()
+        if rec is None:
+            return
+        picks = sorted(self.stars[id(rec)])
+        if not picks:
+            QtWidgets.QMessageBox.information(self, "多組合", "這個點還沒有打 ⭐ 的筆：先在中間的清單打星號（或雙擊）。")
+            return
+        self._add_picks(rec, picks)
+
+    def _update_star_button(self, rec=None) -> None:
+        if not hasattr(self, "b_from_stars"):
+            return
+        rec = rec if rec is not None else self.current_record()
+        n = len(self.stars[id(rec)]) if rec is not None else 0
+        self.b_from_stars.setText(f"依星號產生組合（{n} 筆）" if n else "依星號產生組合")
+
+    def _add_picks(self, rec, picks) -> None:
         base = self._base_row()
         existing = {tuple(sorted(r.items())) for r in self.plan.rows}
         added = 0
@@ -721,7 +769,7 @@ class QCWindow(QtWidgets.QWidget):
             return []
         stems, problems = self.name_planner(plan)
         if problems:
-            self.names_label.setText("<span style='color:#e03131'>⚠ " + "<br>⚠ ".join(problems) + "</span>")
+            self.names_label.setText(f"<span style='color:{theme.ink('#e03131')}'>⚠ " + "<br>⚠ ".join(problems) + "</span>")
             return None
         self.names_label.setText("會存成：" + "、".join(stems))
         return stems

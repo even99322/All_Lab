@@ -334,14 +334,24 @@ class TriggerDialog(QtWidgets.QDialog):
         ar.addSpacing(24)
         self.sound = QtWidgets.QCheckBox("🔔 提示音")
         self.sound_style = QtWidgets.QComboBox()
-        for k, t in SOUNDS.items():
-            self.sound_style.addItem(t, k)
+        self.sound_style.setObjectName("triggerSoundStyle")
+        self._fill_sounds()
+        self.sound_style.currentIndexChanged.connect(lambda _i: self._sync_sound_buttons())
         self.sound_repeat = QtWidgets.QSpinBox()
         self.sound_repeat.setRange(1, 20)
         self.sound_repeat.setSuffix(" 次")
         self.b_try = QtWidgets.QPushButton("▶ 試聽")
         self.b_try.clicked.connect(self._try_sound)
-        for w in (self.sound, self.sound_style, self.sound_repeat, self.b_try):
+        # 1.0.41：匯入自己的音檔（WAV，複製到 LAB/sounds/）；匯入的可以在這裡刪
+        self.b_import = QtWidgets.QPushButton("📂 匯入…")
+        self.b_import.setObjectName("triggerSoundImport")
+        self.b_import.setToolTip("匯入自己的 WAV 音檔當提示音（複製到 LAB/sounds/；改名、刪除也可以在「設定 ▾ → 🔔 提示音…」）")
+        self.b_import.clicked.connect(self._import_sound)
+        self.b_del_sound = QtWidgets.QPushButton("🗑")
+        self.b_del_sound.setObjectName("triggerSoundDelete")
+        self.b_del_sound.setToolTip("刪掉這個匯入的音檔（內建的不能刪）")
+        self.b_del_sound.clicked.connect(self._delete_sound)
+        for w in (self.sound, self.sound_style, self.sound_repeat, self.b_try, self.b_import, self.b_del_sound):
             ar.addWidget(w)
         ar.addStretch()
         l2.addLayout(ar)
@@ -435,7 +445,8 @@ class TriggerDialog(QtWidgets.QDialog):
         self.plot = pg.PlotWidget()
         self.plot.setObjectName("triggerPreviewPlot")
         self.plot.setMinimumHeight(260)
-        theme.on_change(self.plot, lambda p: p.setBackground(theme.c("plot_bg")))
+        theme.follow_plots(self.plot)                     # 1.0.41：底色、座標軸、標題都跟著背景
+        theme.on_change(self, lambda d: d._recompute() if hasattr(d, "b_ok") else None, call_now=False)  # 曲線、門檻線重畫
         l3.addWidget(self.plot, 1)
         self.verdict = QtWidgets.QLabel()
         self.verdict.setWordWrap(True)
@@ -494,7 +505,7 @@ class TriggerDialog(QtWidgets.QDialog):
         self.group.set_config(d)
         self.act.get(str(d.get("action", "manual")), self.act["manual"]).setChecked(True)
         self.sound.setChecked(bool(d.get("sound", True)))
-        self.sound_style.setCurrentIndex(max(0, self.sound_style.findData(d.get("sound_style", "chime"))))
+        self._select_sound(str(d.get("sound_style", "chime") or "chime"))
         self.sound_repeat.setValue(int(d.get("sound_repeat", 3) or 3))
         self.retain.setChecked(bool(d.get("retain", True)))
         end = d.get("auto_end")
@@ -543,8 +554,9 @@ class TriggerDialog(QtWidgets.QDialog):
         self.end_box.setEnabled(manual and self.auto_end.isChecked())
         self.cool_box.setEnabled(manual and self.cooldown.isChecked())
         self.cool_points.setEnabled(manual and self.cooldown.isChecked() and self.cool_count.isChecked())
-        for w in (self.sound_style, self.sound_repeat, self.b_try):
+        for w in (self.sound_style, self.sound_repeat, self.b_try, self.b_import):
             w.setEnabled(self.sound.isChecked())
+        self._sync_sound_buttons()
 
     def _leave_text(self) -> None:
         if self.leave_cfg and self.leave_cfg.get("conditions"):
@@ -560,6 +572,67 @@ class TriggerDialog(QtWidgets.QDialog):
         if dlg.exec():
             self.leave_cfg = dlg.config()
             self._leave_text()
+
+    # ---- 提示音（1.0.41：匯入的音檔） -----------------------------------------------------
+    def _fill_sounds(self, select: Optional[str] = None) -> None:
+        from .sound import all_sounds
+
+        cur = select if select is not None else self.sound_style.currentData()
+        self.sound_style.blockSignals(True)
+        self.sound_style.clear()
+        for k, t in all_sounds():
+            self.sound_style.addItem(t, k)
+        self.sound_style.blockSignals(False)
+        if cur:
+            self._select_sound(cur)
+
+    def _select_sound(self, style: str) -> None:
+        from .sound import user_label
+
+        i = self.sound_style.findData(style)
+        if i < 0 and style.startswith("user:"):           # 匯入的音檔被刪掉 / 改名：保留設定，播放時改用系統提示音
+            self.sound_style.addItem(f"⚠ 找不到：{user_label(style)}（會改用系統提示音）", style)
+            i = self.sound_style.count() - 1
+        self.sound_style.setCurrentIndex(max(0, i))
+        self._sync_sound_buttons()
+
+    def _sync_sound_buttons(self) -> None:
+        from .sound import sound_file
+
+        if not hasattr(self, "b_del_sound"):
+            return
+        st = str(self.sound_style.currentData() or "")
+        self.b_del_sound.setEnabled(self.sound.isChecked() and st.startswith("user:") and sound_file(st) is not None)
+
+    def _import_sound(self) -> None:
+        from .sound import SoundImportError, import_sound
+
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "匯入提示音（WAV）", "", "WAV 音檔 (*.wav *.WAV)")
+        if not path:
+            return
+        try:
+            style = import_sound(path)
+        except (SoundImportError, OSError) as e:
+            QtWidgets.QMessageBox.warning(self, "匯入提示音", str(e))
+            return
+        self._fill_sounds(select=style)
+
+    def _delete_sound(self) -> None:
+        from .sound import SoundImportError, delete_sound, user_label
+
+        st = str(self.sound_style.currentData() or "")
+        if not st.startswith("user:"):
+            return
+        if QtWidgets.QMessageBox.question(
+                self, "刪除提示音", f"刪掉匯入的音檔「{user_label(st)}」？\n（從 LAB/sounds/ 刪除，刪了就沒了；"
+                "用到它的條件會改用系統提示音）") != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        try:
+            delete_sound(st)
+        except (SoundImportError, OSError) as e:
+            QtWidgets.QMessageBox.warning(self, "刪除提示音", str(e))
+            return
+        self._fill_sounds(select="chime")
 
     def _try_sound(self) -> None:
         from .sound import play

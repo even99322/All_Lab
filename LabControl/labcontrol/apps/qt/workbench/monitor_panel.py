@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -62,6 +63,13 @@ class MonitorPanel(QtWidgets.QWidget):
         self._own_run_id: Optional[str] = None
         #: run.started 時找出對應的 runner（本機：Runner 清單；遠端：RemoteRunnerProxy）
         self.runner_resolver = _local_runner
+        # 1.0.41 Windows：量測結果（point.shot）先收著，最多每 ~0.1 秒重畫一次（只畫最新一筆，熱圖每一欄照樣填）。
+        # 以前每一筆都整張重畫：模擬的手動循環量測每秒約 30 筆，重畫跟不上，事件越積越多 → 視窗沒有回應。
+        self._shot_queue: List[Dict[str, Any]] = []
+        self._shot_wait = 100
+        self._shot_timer = QtCore.QTimer(self)
+        self._shot_timer.setSingleShot(True)
+        self._shot_timer.timeout.connect(self._flush_shots)
         self.bridge = QtEventBridge(bus or station.bus, parent=self)
         self.bridge.on("log", lambda p: self._log(p["message"]))
         self.bridge.on("run.state", self._on_state)
@@ -549,6 +557,9 @@ class MonitorPanel(QtWidgets.QWidget):
         self._set_state(p["state"])
 
     def _on_started(self, p: Dict[str, Any]) -> None:
+        self._shot_timer.stop()
+        self._shot_queue = []                  # 上一次量測還沒畫的不帶過來
+        self._shot_wait = 100
         ds = p["dataset"]
         r = self.runner_resolver(p.get("run_id")) if self.runner_resolver else None
         if r is not None:
@@ -636,6 +647,26 @@ class MonitorPanel(QtWidgets.QWidget):
         self.eta.setText(f"斜坡移動 {p['target']}：{v * scale:.4f}{dest} {du}{left}")
 
     def _on_shot(self, p: Dict[str, Any]) -> None:
+        """收下一筆；畫面由計時器合併更新（量得比畫得快時不會越積越多）。"""
+        self._shot_queue.append(p)
+        if not self._shot_timer.isActive():
+            self._shot_timer.start(self._shot_wait)
+
+    def _flush_shots(self) -> None:
+        queue, self._shot_queue = self._shot_queue, []
+        if not queue:
+            return
+        t0 = time.perf_counter()
+        for p in queue[:-1]:                 # 沒畫到的幾筆：熱圖那一欄照樣填，不重畫
+            try:
+                self._draw(p["shot"], p["index"], p.get("setpoints", {}), render=False)
+            except Exception:  # noqa: BLE001
+                pass
+        self._show_shot(queue[-1])
+        cost = time.perf_counter() - t0
+        self._shot_wait = int(min(1000, max(100, 2000 * cost)))   # 重畫越慢，間隔越長（至少一半時間留給操作）
+
+    def _show_shot(self, p: Dict[str, Any]) -> None:
         shot = p["shot"]
         self.last_shot = shot
         from ..trigger_dialog import LATEST
@@ -659,7 +690,7 @@ class MonitorPanel(QtWidgets.QWidget):
                 it.setText(1, f"{complex(arr).real:.6g}" if np.iscomplexobj(arr) else f"{float(arr):.6g}")
         self._draw(shot, p["index"], p.get("setpoints", {}))
 
-    def _draw(self, shot: Dict[str, Any], index: int, setpoints: Dict[str, float]) -> None:
+    def _draw(self, shot: Dict[str, Any], index: int, setpoints: Dict[str, float], render: bool = True) -> None:
         if self.show_ch is None or self.show_ch not in shot or self.x is None:
             return
         ds = getattr(self, "for_ds", None)
@@ -668,12 +699,13 @@ class MonitorPanel(QtWidgets.QWidget):
             self._setup_axes(ds)            # 1.0.38：開始時讀到的頻率軸重新讀過（點數不同）→ 跟著換
         if np.size(shot[self.show_ch]) != len(self.x):
             return                          # 點數跟頻率軸不同的一筆（不會被收進數據）：不畫，免得整排圖停住
-        data = {n: np.asarray(shot[n]) for n in self.vec_names if n in shot}
-        title = "　".join(f"{k} = {v * a.display_scale:.6g} {a.display_unit}"
-                         for a in getattr(self, "axes", []) for k, v in setpoints.items() if k == a.name)
-        self.traces.update_data(title, self.x, data, getattr(self, "x_unit", "Hz"))
-        if self._trig_spec is not None and not self._ovl:
-            self._draw_overlays()
+        if render:
+            data = {n: np.asarray(shot[n]) for n in self.vec_names if n in shot}
+            title = "　".join(f"{k} = {v * a.display_scale:.6g} {a.display_unit}"
+                             for a in getattr(self, "axes", []) for k, v in setpoints.items() if k == a.name)
+            self.traces.update_data(title, self.x, data, getattr(self, "x_unit", "Hz"))
+            if self._trig_spec is not None and not self._ovl:
+                self._draw_overlays()
         y = self._heat_fn()(np.asarray(shot[self.show_ch]))
         if self.heat is None or self.runner is None:
             return
@@ -687,7 +719,8 @@ class MonitorPanel(QtWidgets.QWidget):
             self.heat_plot.setTitle(title)
         if j < self.heat.shape[1] and len(y) == self.heat.shape[0]:
             self.heat[:, j] = y
-            self.heat_plot.show_heat(self.heat, latest=j)
+            if render:
+                self.heat_plot.show_heat(self.heat, latest=j)
 
     def _redraw_last(self) -> None:
         if self.last_shot and self.heat is not None and self.show_ch in self.last_shot:
@@ -801,6 +834,8 @@ class MonitorPanel(QtWidgets.QWidget):
             self._redraw_last()
 
     def _on_rollback(self, p: Dict[str, Any]) -> None:
+        self._shot_timer.stop()
+        self._flush_shots()                    # 退回之前量到的先畫進去，再清掉退回的那幾欄
         if self.heat is not None and self.runner is not None:
             mi = self.runner.plan.multi_index(p["index"])
             if tuple(mi[:-1]) == self.outer_key:
@@ -808,6 +843,8 @@ class MonitorPanel(QtWidgets.QWidget):
                 self.heat_plot.show_heat(self.heat)
 
     def _on_finished(self, p: Dict[str, Any]) -> None:
+        self._shot_timer.stop()
+        self._flush_shots()                    # 最後幾筆照樣畫出來
         if self._manual_by_trigger:            # 1.0.36：條件觸發幫忙勾的「手動步進」不帶到下一次量測
             self._manual_by_trigger = False
             self._show_manual(False)

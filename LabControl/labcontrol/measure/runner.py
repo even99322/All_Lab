@@ -33,6 +33,7 @@ from ..core.capabilities import Source
 from ..core.instrument import Parameter, acting_as
 from ..core.station import Station
 from ..core.units import parse_quantity
+from ..core import timing
 from ..data.dataset import Dataset, PointRecord
 from .conditions import GroupResult, TriggerSpec, channel_x, format_result
 from .hooks import Hook
@@ -257,6 +258,15 @@ class Runner:
         self.dataset = Dataset(self.name, [a.spec() for a in self.plan.axes], channels, meta)
         ctx.dataset = self.dataset
         self._xmap = channel_x(channels)
+        self._ts = None                                   # 1.0.41 排錯模式（平常關著：完全不經過）
+        from . import troubleshoot
+
+        if troubleshoot.enabled():
+            self._ts = troubleshoot.Troubleshooter(self)
+            try:
+                self._ts.start(refs)
+            except Exception as e:  # noqa: BLE001 - 排錯本身出錯不影響量測
+                log.warning("排錯模式開始檢查失敗：%s", e)
         if self.trigger is not None and self.trigger.active:
             self.bus.log(f"🎯 條件觸發：{self.trigger.describe()}")
         for w in self.writers:
@@ -287,15 +297,34 @@ class Runner:
                     continue
 
                 ctx.index, ctx.setpoints = i, self.plan.setpoints(i)
+                ts = self._ts
+                tp = [time.perf_counter()] if ts else None
                 settle = self._apply(i)
+                if ts:
+                    tp.append(time.perf_counter())
                 self._progress(i, n_total, t0)
                 if not self._sleep(settle):
                     continue
+                if ts:
+                    tp.append(time.perf_counter())
+                    was_manual = self.manual
+                    timing.reset()
                 rec = self._acquire_manual(i, ctx) if self.manual else self._acquire_auto(i, ctx)
+                if ts:
+                    parts = timing.take()
+                    tp.append(time.perf_counter())
                 if rec is None:
                     continue
                 self._commit(rec)
+                if ts:
+                    tp.append(time.perf_counter())
                 action = self._run_hooks(ctx, rec)
+                if ts:
+                    tp.append(time.perf_counter())
+                    try:
+                        ts.point(i, tp, parts, was_manual, rec)
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("排錯模式記錄失敗：%s", e)
                 after, self._after = self._after, None
                 if after == "stop" or (after == "pause" and action != "stop"):
                     action = after
@@ -305,6 +334,11 @@ class Runner:
                 elif action == "pause" and self.state == State.RUNNING:
                     self._set_state(State.PAUSED)
             self._progress(i, n_total, t0)
+            if self._ts is not None:
+                try:
+                    self._ts.finish(self.dataset)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("排錯模式結束統計失敗：%s", e)
             status = State.ABORTED if self._stop.is_set() and i < n_total else State.FINISHED
             self.bus.log("✅ 掃描結束" if status == State.FINISHED else "⚠️ 掃描已中斷")
             return status

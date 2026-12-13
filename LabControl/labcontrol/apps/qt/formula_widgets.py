@@ -12,6 +12,8 @@ from typing import Optional, Tuple
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from . import theme
+
 from ...analysis.formula import FormulaError, formula_to_display, formula_to_latex, parse_formula
 
 
@@ -46,7 +48,7 @@ class FormulaPopup(QtWidgets.QLabel):
             tree = parse_formula(text)
         except FormulaError as e:
             self.setPixmap(QtGui.QPixmap())
-            self.setText(f"<span style='color:#e03131'>⚠ {e}</span>")
+            self.setText(f"<span style='color:{theme.ink('#e03131')}'>⚠ {e}</span>")
             self._place(edit)
             return str(e)
         if not text.strip():

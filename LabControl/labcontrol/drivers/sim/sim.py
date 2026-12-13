@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from ...core import timing
 from ...core.capabilities import Source, TraceAcquirer, XAxis
 from ...core.config import source_settings
 from ...core.driverkit import build_memory_parameters
@@ -170,6 +171,17 @@ class SimVNA(Instrument, TraceAcquirer):
 
         return vna_ports.trace_list(self, self.TRACES)
 
+    def troubleshoot_info(self) -> Dict[str, Any]:
+        """1.0.41 排錯模式：模擬的掃描時間與 trace（options 的 extra_traces 可以模擬畫面上多一條 trace，例如 S42）。"""
+        if self.MEASURE_KIND != "vna":
+            return {"sweep_time": None, "catalog": {}}
+        t = self.sweep_time
+        if self._s.get("sweep_time_auto") is False and self._s.get("sweep_time") is not None:
+            t = float(self._s["sweep_time"])
+        # 模擬沒有「畫面上的 trace」：只回報 extra_traces（排錯會再把量測用到的 trace 加進來）
+        names = list(self.options.get("extra_traces") or [])
+        return {"sweep_time": t, "catalog": {str(n).upper(): [f"Trc{i + 9}"] for i, n in enumerate(names)}}
+
     def _band(self) -> tuple:
         s = self._s
         if s.get("center_freq") is not None and s.get("span") is not None and "start_freq" not in self.parameters:
@@ -191,7 +203,8 @@ class SimVNA(Instrument, TraceAcquirer):
         if self._s.get("sweep_time_auto") is False and self._s.get("sweep_time") is not None:
             t = float(self._s["sweep_time"])          # 模擬：固定掃描時間
         if t:
-            time.sleep(t)
+            with timing.span("VNA 掃描（等儀器掃完）"):
+                time.sleep(t)
         f = self.x_axis().values
         I = self._current()
         amp = 10 ** (self.baseline_db / 20)

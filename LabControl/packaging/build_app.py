@@ -122,6 +122,7 @@ def pyinstaller(extra, work: Path) -> None:
         (ROOT / "labcontrol" / "defaults", "labcontrol/defaults"),          # 第一次啟動複製到 LAB 資料夾
         (ROOT / "labcontrol" / "apps" / "web" / "templates", "labcontrol/apps/web/templates"),
         (ROOT / "labcontrol" / "help", "labcontrol/help"),                  # 1.0.36：說明（設定 ▾ → 📖 說明）
+        (ROOT / "labcontrol" / "apps" / "qt" / "sounds", "labcontrol/apps/qt/sounds"),  # 1.0.41：提示音音檔
         (ROOT / "labcontrol" / "data" / "writers" / "labber_export_script.py", "labcontrol/data/writers"),
         (ROOT / "assets", "assets"),
         (ROOT / "labhub" / "static", "labhub/static"),                      # 「在這台電腦執行 Hub」

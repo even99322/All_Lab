@@ -1,4 +1,33 @@
-# 更新紀錄（1.0.36，已改版本號，尚未發佈）
+# 更新紀錄（1.0.41，已改版本號，尚未發佈）
+
+> 基礎版本：GitHub main 的 **1.0.40**（`LabControl/母版`，commit `fb14d8c`）→ 這次的改動標為 **1.0.41**。
+> 2026-12-13 已改 `labcontrol/__init__.py`、`labmonitor/__init__.py`、`pyproject.toml`，並寫好 `CHANGELOG.md` 與 `docs/releases/v1.0.41.md`。**還沒發佈**。
+> 所有驗證都用模擬儀器或假連線，沒有連接任何實機。測試：`tests/test_1041_features.py`。
+
+| # | 項目 | 主要檔案 |
+|---|---|---|
+| 1 | 📱 QR code 標示：標題寫這台是哪台量測電腦（`core/nodes.display_name`）；每個 QR code 標網路（Wi-Fi / 有線），系統對外連線用的那個標「⭐ 建議掃這個」排第一 | `apps/qt/live/phone_dialog.py`、`apps/web/server.py`（`lan_interfaces`） |
+| 2 | ▶ 開始量測時以流程圖為主：一定比對、只寫訊息（一樣 / 不同 / 流程圖沒指定而沿用的項目）；背景量測不再比對 | `measure/procedure.py`、`measure/experiment.py`、`drivers/rohde_schwarz/vna.py`（`settings_not_given`） |
+| 3 | 📱 手機 ⏻ ON / OFF：每次先跳確認；`POST /api/power`（隨機碼、量測中 409）；跟電腦 ⏻ 同一套 `source_resume` | `apps/web/server.py`、`apps/web/templates/yoko_panel.html` |
+| 4 | ⭐ 依星號產生組合（A：只看目前這個點） | `apps/qt/workbench/qc_window.py` |
+| 5 | 🩺 排錯模式（`measure.troubleshoot`，預設關）：每點時間分解、多開非量測 port（打訊號）、量測沒選到的 port 在接收（只告知、不幫使用者關）、特別慢的點、數據異常；metadata `troubleshoot` | `measure/troubleshoot.py`、`measure/runner.py`、`core/timing.py`、VNA / 模擬 VNA 的 `troubleshoot_info` |
+| 6 | 🧪 模擬模式、🩺 排錯模式的開關放在「設定 ▾」 | `apps/qt/workbench/window.py` |
+| 7 | 🔔 提示音加 6 個音檔（使用者提供，`LabControl/音檔/`；台灣警報音依使用者 2026-12-13 決定不放進公開 repo）：Windows `winsound.PlaySound`、macOS `afplay`、Linux `paplay`/`aplay`，背景執行緒播；找不到音檔或播放程式退回系統提示音 | `apps/qt/sound.py`、`apps/qt/sounds/*.wav`、`measure/conditions.py`（`SOUNDS`）、`pyproject.toml`、`packaging/build_app.py` |
+| 8 | 🧪 模擬模式量完不存檔（一般存檔、分段存檔、逐點備份、多組合匯出都不寫；`data.save_when_simulated: true` 才存，測試用這個） | `measure/experiment.py`（`saves_data`）、`defaults/settings.yaml`、`tests/conftest.py` |
+| 9 | ⚡ 量測監控合併重畫（Windows 測試時修正，2026-12-13 合併回來）：模擬手動循環每秒約 30 筆，以前每筆整張重畫 → 視窗沒有回應；改成最多每 0.1 秒畫最新一筆（越慢間隔越長，最長 1 秒），沒畫到的熱圖欄照樣填，開始 / 退回 / 結束時先畫完 | `apps/qt/workbench/monitor_panel.py`、`tests/test_1041_monitor_coalesce.py` |
+| 10 | 🔔 匯入自己的提示音（只收 WAV，複製到 `LAB/sounds/`，樣式 `user:<檔名>`）：「條件…」的「📂 匯入…」/「🗑」，「設定 ▾ → 🔔 提示音…」可試聽、改名、刪除；音檔不見時改用系統提示音 | `apps/qt/sound.py`、`apps/qt/sound_dialog.py`、`apps/qt/trigger_dialog.py`、`apps/qt/workbench/window.py`、`measure/conditions.py` |
+| 11 | 🌗 Solara 每個時段的辨識度：清晨 / 黃昏原本座標軸 2.6 : 1、強調色 1.4 : 1、曲線 2.3 : 1 → 前景色自動推到文字 ≥ 4.5、曲線 / 強調色 ≥ 3（`solara/colors.readable`）；QC、EP、磁場校正的圖改成跟著背景（`theme.follow_plots`），條件試算換色時重畫；QC 清單、EP、公式列的紅 / 橘 / 藍 / 灰狀態文字改用 `theme.ink()`（對比 ≥ 4.5），QC 清單換色時重算。每 15 分鐘一個時段逐一檢查 6 個視窗（共 96 個時段）全部通過 | `apps/qt/solara/colors.py`、`apps/qt/theme.py`、`workbench/qc_window.py`、`live/ep_window.py`、`fieldcal_dialog.py`、`workbench/heat_cuts.py`、`trigger_dialog.py` |
+
+第 3 點推翻 1.0.36（2026-12-07）「手機上不能開關」的決定：使用者 2026-12-13 要求加上，並且降電流前一定要先確認。
+
+### 第 3 點的兩個問題（使用者 2026-12-13 問）
+
+- **會不會把 server 收到的都移過去？** 只在打開「📱 手機控制」那一刻，把這台電腦儀器伺服器裡**已連線**的電源（不含電磁鐵組本身）放上手機；之後才連線的要關掉開關再打開。另一台量測電腦的電源不會出現。
+- **改名有沒有影響？** 改名要先中斷連線，改完以新名字重新載入 → 手機上那台會消失，要重新連線並重開開關、重新掃 QR code（隨機碼會換）。「上次關閉」的值依儀器位址記，改名不會不見；流程圖、範本、群組裡的舊名稱改名時一起改。
+
+---
+
+# 更新紀錄（1.0.36）
 
 > 基礎版本：1.0.35 → **1.0.36**（2026-12-09 已改 `labcontrol/__init__.py`、`labmonitor/__init__.py`、`pyproject.toml`，
 > 並寫好 `CHANGELOG.md` 與 `docs/releases/v1.0.36.md`）。**還沒發佈、還沒上傳 GitHub**。

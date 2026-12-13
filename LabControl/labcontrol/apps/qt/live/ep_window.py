@@ -30,6 +30,8 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
 
+from .. import theme
+
 from ....analysis.ep import MeasurementFrame
 from ....analysis.ep.background import Background, _same_grid, interpolate
 from ....analysis.ep import cpaep_live as cpaep
@@ -279,6 +281,8 @@ class EPWindow(QtWidgets.QMainWindow):
             for ax in ("bottom", "left"):
                 p.getAxis(ax).enableAutoSIPrefix(False)
         self.p_n.addLegend(offset=(10, 10))
+        for p in (self.p_db, self.p_ph, self.p_iq, self.p_reim, self.p_n, self.p_hist):
+            theme.follow_plots(p)                                              # 1.0.41：跟著背景
         gl.addWidget(self.p_db, 0, 0)
         gl.addWidget(self.p_ph, 0, 1)
         gl.addWidget(self.p_iq, 0, 2)
@@ -511,13 +515,13 @@ class EPWindow(QtWidgets.QMainWindow):
             f = self.bg.frequency_Hz
             cur = self.bg_meta.get("currents_A") or {}
             hot = [n for n, v in cur.items() if v is not None and abs(v) > 1e-5]
-            warn = f"　<span style='color:#e8590c'>⚠ 量背景時 {'、'.join(hot)} 不是 0</span>" if hot else ""
+            warn = f"　<span style='color:{theme.ink('#e8590c')}'>⚠ 量背景時 {'、'.join(hot)} 不是 0</span>" if hot else ""
             self.bg_label.setText(f"背景：<b>{self.bg_name}</b>　{f.size} 點　{f[0] / 1e9:.6f}–{f[-1] / 1e9:.6f} GHz"
                                   f"　{self.bg.background_id}{warn}")
         elif self.pre_debg:
             self.bg_label.setText("背景：數據已去背（不再除）")
         else:
-            self.bg_label.setText("<span style='color:#e8590c;font-weight:600'>背景：還沒有（擬合前要去背）</span>"
+            self.bg_label.setText(f"<span style='color:{theme.ink('#e8590c')};font-weight:600'>背景：還沒有（擬合前要去背）</span>"
                                   "　先把電流降到 0，按「📏 量背景」，或從「背景…」選一個")
 
     # ---- 收資料與擬合 -------------------------------------------------------------------------------
@@ -634,15 +638,15 @@ class EPWindow(QtWidgets.QMainWindow):
     def _render_n(self) -> None:
         r = self.current
         if r is None:
-            self.nlabel.setText("<span style='font-size:15px;color:#868e96'>等待資料…</span>　"
+            self.nlabel.setText(f"<span style='font-size:15px;color:{theme.ink('#868e96')}'>等待資料…</span>　"
                                 "先量背景，再在即時數據按「▶ 量測」或勾「循環」")
             return
         if r.get("error"):
-            self.nlabel.setText(f"<span style='font-size:15px;color:#e8590c;font-weight:700'>⚠ {r['error']}</span>")
+            self.nlabel.setText(f"<span style='font-size:15px;color:{theme.ink('#e8590c')};font-weight:700'>⚠ {r['error']}</span>")
             return
         fit = r.get("fit") or {}
         if not fit.get("ok"):
-            self.nlabel.setText(f"<span style='font-size:15px;color:#e8590c;font-weight:700'>擬合不成：{fit.get('reason', '')}</span>")
+            self.nlabel.setText(f"<span style='font-size:15px;color:{theme.ink('#e8590c')};font-weight:700'>擬合不成：{fit.get('reason', '')}</span>")
             return
         sd = f" ± {fit['n_sigma']:.2g}" if fit.get("n_sigma") else ""
         ci = fit.get("n_ci")
@@ -657,7 +661,7 @@ class EPWindow(QtWidgets.QMainWindow):
                       + (f"，誤差約 {ie:.1e}" if ie is not None else "") + "）")
             if ie is not None and ie > 1e-2:
                 warns.append(f"背景插值誤差約 {ie:.0%}：背景點太疏（相位轉太快），背景點數加多或縮小背景範圍")
-        warn = "".join(f"<br><span style='color:#e8590c'>⚠ {x}</span>" for x in warns)
+        warn = "".join(f"<br><span style='color:{theme.ink('#e8590c')}'>⚠ {x}</span>" for x in warns)
         col = "#2b8a3e" if fit["n"] >= 3.5 else ("#f08c00" if fit["n"] >= 2.5 else "#1971c2")
         full = ""
         if fit.get("mode") == "full":
@@ -672,7 +676,7 @@ class EPWindow(QtWidgets.QMainWindow):
             f"f0 = {fit['f0_Hz'] / 1e9:.6f} GHz　Γ = {fit['Gamma_Hz'] / 1e3:.4g} kHz　s = {fit['sr_Hz'] / 1e3:.4g} kHz"
             f" + i·{fit['q']:.2f}Γ　χ²_red {fit['chi2_red']:.2f}　起點一致 {fit.get('starts', '')}"
             f"　窗口 ±{fit['window_Hz'] / 1e3:.4g} kHz（k = {fit['k']:g}，{fit['points']} 點，間隔 {fit['grid_Hz'] / 1e3:.3g} kHz）"
-            f"　谷底 {fit['min_dB']:.1f} dB　去背{interp}　<span style='color:#868e96'>CPA-EP {fit.get('config_version', '')}"
+            f"　谷底 {fit['min_dB']:.1f} dB　去背{interp}　<span style='color:{theme.ink('#868e96')}'>CPA-EP {fit.get('config_version', '')}"
             f"·{cfg_t}　跳過 {self.skipped}</span>{warn}")
 
     def _render(self) -> None:
@@ -921,7 +925,7 @@ class CPAEPConfigDialog(QtWidgets.QDialog):
         scroll.setWidget(body)
         v.addWidget(scroll, 1)
         self.err = QtWidgets.QLabel()
-        self.err.setStyleSheet("color:#e8590c;")
+        self.err.setStyleSheet(f"color:{theme.ink('#e8590c')};")
         v.addWidget(self.err)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
                                         | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -993,7 +997,7 @@ class FullReportDialog(QtWidgets.QDialog):
                      f"<td style='color:{cc}'>{esc(c['verdict'])}</td><td>{esc(c.get('note', ''))}</td></tr>")
         h.append("</table>")
         if res.get("warning"):
-            h.append(f"<p style='color:#e8590c'>⚠ {esc(res['warning'])}</p>")
+            h.append(f"<p style='color:{theme.ink('#e8590c')}'>⚠ {esc(res['warning'])}</p>")
         tb.setHtml("".join(h))
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
         bb.rejected.connect(self.close)

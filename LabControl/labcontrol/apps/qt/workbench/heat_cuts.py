@@ -74,6 +74,13 @@ class HeatView(pg.GraphicsLayoutWidget):
                 a.setPen(fg)
                 a.setTextPen(fg)
         self.xcurve.setPen(pg.mkPen(theme.qc("curve"), width=1.5))
+        from ..solara.colors import UI_MIN, readable            # 1.0.41：紅 / 藍十字線在每個時段都看得清楚
+
+        bg = theme.c("plot_bg")
+        red, blue = readable("#d62728", [bg], UI_MIN), readable("#1f77b4", [bg], UI_MIN)
+        self.ycurve.setPen(pg.mkPen(red, width=1.5))
+        self.vline.setPen(pg.mkPen(red, width=1.5, style=QtCore.Qt.PenStyle.DashLine))
+        self.hline.setPen(pg.mkPen(blue, width=1.5, style=QtCore.Qt.PenStyle.DashLine))
         self.readout.setAttr("color", theme.qc("plot_fg").name())
         self.readout.setText(self.readout.text)       # LabelItem 改了顏色要重新設定文字才會重畫
 

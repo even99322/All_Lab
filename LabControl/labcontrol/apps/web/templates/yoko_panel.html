@@ -13,6 +13,7 @@
         
         #main-groups { min-height: 50vh; padding-bottom: 50px; }
         .power-badge { font-size: 0.85rem; padding: 0.4em 0.7em; }
+        .pwr-btn { font-weight: 600; min-width: 64px; }
         .resume-note { color: #00695c; font-size: 0.9rem; font-weight: 600; }
         
         .dc-group {
@@ -153,6 +154,10 @@
                         </div>
                         <div class="d-flex align-items-center flex-wrap px-2 mb-2 power-row">
                             <span class="badge power-badge me-2" id="pwr_{{ dc.id }}">輸出 —</span>
+                            <button class="btn btn-sm btn-outline-success me-1 pwr-btn" id="pwron_{{ dc.id }}"
+                                    onclick="askPower('{{ dc.id }}', 'on')">⏻ ON</button>
+                            <button class="btn btn-sm btn-outline-danger me-2 pwr-btn" id="pwroff_{{ dc.id }}"
+                                    onclick="askPower('{{ dc.id }}', 'off')">⏻ OFF</button>
                             <span class="resume-note" id="resume_{{ dc.id }}"></span>
                         </div>
                         
@@ -238,6 +243,16 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- 1.0.41：開 / 關輸出前一定先確認（避免誤觸） -->
+    <div id="powerModal" class="modal-mask">
+        <div class="modal-box">
+            <h5 class="fw-bold text-warning mb-3" id="powerTitle">確認</h5>
+            <div id="powerInfo" class="mb-3"></div>
+            <button class="btn btn-danger w-100 fw-bold" id="powerBtnOk">確定</button>
+            <button class="btn btn-outline-light w-100" id="powerBtnCancel">取消</button>
         </div>
     </div>
 
@@ -826,8 +841,8 @@
         }
         pollSync(); 
 
-        // === 9. 1.0.36：輸出狀態、上次關閉前的值（只顯示；開 / 關輸出只能在電腦上按，手機上不能按，避免誤觸）===
-        let powerState = { outputs: {}, remembered: {}, jobs: {} };
+        // === 9. 1.0.36：輸出狀態、上次關閉前的值；1.0.41：手機上也能 ON / OFF，每次都先跳確認 ===
+        let powerState = { outputs: {}, remembered: {}, jobs: {}, busy: {}, rate_a_s: 0.01 };
         function fmtA(v) { return (v >= 0 ? '+' : '') + (v * 1000).toFixed(3) + ' mA'; }
         function renderPower() {
             Object.keys(dcData).forEach(id => {
@@ -840,10 +855,54 @@
                 else if (on) { b.textContent = '輸出 ON'; b.classList.add('bg-success'); }
                 else if (on === false) { b.textContent = '輸出 OFF'; b.classList.add('bg-secondary'); }
                 else { b.textContent = '輸出 —'; b.classList.add('bg-secondary'); }
+                let bOn = document.getElementById('pwron_' + id), bOff = document.getElementById('pwroff_' + id);
+                let busy = powerState.busy && powerState.busy[id];
+                if (bOn) bOn.disabled = !!busy || !!job || on === true;
+                if (bOff) bOff.disabled = !!busy || !!job || on === false;
+                if (busy) { b.textContent += '（量測使用中）'; }
                 let m = powerState.remembered[id];
                 note.textContent = m && m.level !== null && m.level !== undefined
                     ? '上次關閉：' + fmtA(m.level) + (m.t ? '（' + m.t.slice(5, 16) + '）' : '') : '';
             });
+        }
+        function confirmBox(title, html, okText, okClass) {
+            return new Promise(resolve => {
+                let mask = document.getElementById('powerModal');
+                document.getElementById('powerTitle').textContent = title;
+                document.getElementById('powerInfo').innerHTML = html;
+                let ok = document.getElementById('powerBtnOk'), no = document.getElementById('powerBtnCancel');
+                ok.textContent = okText;
+                ok.className = 'btn w-100 fw-bold ' + okClass;
+                mask.style.display = 'flex';
+                const done = (v) => { mask.style.display = 'none'; ok.onclick = null; no.onclick = null; resolve(v); };
+                ok.onclick = () => done(true);
+                no.onclick = () => done(false);
+            });
+        }
+        async function askPower(id, action) {
+            let rate = powerState.rate_a_s || 0.01;
+            let cur = (dcData[id] && dcData[id].value_uA !== undefined) ? dcData[id].value_uA / 1e6 : 0;
+            let html, ok;
+            if (action === 'off') {
+                let secs = Math.ceil(Math.abs(cur) / rate);
+                html = `<div class="row-line"><span>${id}</span><span class="fw-bold" style="color:#00ffcc">${fmtA(cur)}</span></div>
+                        <div class="mt-2">會先記住目前值，以 <b>${(rate * 1000).toFixed(2)} mA/s</b> 降到 0（約 ${secs} 秒），再關閉輸出。</div>`;
+                ok = await confirmBox('⚠️ 確定要關閉 ' + id + ' 的輸出？', html, '確定關閉（降到 0）', 'btn-danger');
+            } else {
+                let m = powerState.remembered[id];
+                let t = (m && m.level !== null && m.level !== undefined) ? m.level : 0;
+                let secs = Math.ceil(Math.abs(t) / rate);
+                html = `<div>開啟 ${id} 的輸出，以 <b>${(rate * 1000).toFixed(2)} mA/s</b> 升到
+                        <b style="color:#00ffcc">${fmtA(t)}</b>（上次關閉前的值，約 ${secs} 秒）。</div>`;
+                ok = await confirmBox('確定要開啟 ' + id + ' 的輸出？', html, '確定開啟', 'btn-success');
+            }
+            if (!ok) return;
+            fetch('/api/power', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ dc_id: id, action: action }) })
+                .then(r => r.json().then(d => ({ ok: r.ok, d: d })))
+                .then(({ ok, d }) => { if (!ok) alert('⚠️ ' + (d.message || '無法執行')); })
+                .catch(e => alert('⚠️ 連線失敗：' + e))
+                .finally(() => fetch('/api/power_state').then(r => r.json()).then(d => { powerState = d; renderPower(); }));
         }
         function pollPower() {
             fetch('/api/power_state').then(r => r.json()).then(d => { powerState = d; renderPower(); })

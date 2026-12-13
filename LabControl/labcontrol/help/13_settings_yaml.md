@@ -6,7 +6,7 @@
 
 | 想改的東西 | 位置 | 預設 |
 |---|---|---|
-| 開啟時用模擬儀器 | `app.simulate` | false |
+| 開啟時用模擬儀器（也可在「設定 ▾ → 🧪 模擬模式」切換） | `app.simulate` | false |
 | 開啟時載入的範本 | `app.default_template` | 02_2d |
 | 資料根目錄 | `data.root` | `~/Desktop/數據集散地` |
 | 資料夾規則 | `data.folder_pattern` | `{project}/{yyyy}/{mm}/Data_{mmdd}` |
@@ -16,6 +16,7 @@
 | 存檔格式 | `data.default_formats`：`netcdf` / `hdf5` | [netcdf] |
 | 量測者、預設標籤 | `labber.user`、`labber.tags`（或 `data.user`、`data.tags`） | QEL、[VNA Sweep] |
 | 量測中逐點備份 `_raw/` | `data.raw_backup` | false |
+| 模擬模式也存檔（1.0.41；預設假數據不存） | `data.save_when_simulated` | false |
 | 移到起點 / 停靠速率 | `run_defaults.approach_rate`、`park_rate` | 10 mA/s |
 | 量完停在哪 | `run_defaults.park`：`start` / `none` / 數值 | start |
 | 失敗重試、重試後的處理 | `run_defaults.retries`、`on_error`（`pause` / `stop`） | 1、pause |
@@ -25,6 +26,7 @@
 | 卡住多久存狀態檔 | `run_defaults.stall_warn_s`（0 = 關） | 120 |
 | 條件觸發預設 | `run_defaults.triggers` | 關 |
 | 開始量測時提示 VNA 設定跟流程圖不同 | `measure.verify_instrument_settings` | true |
+| 排錯模式（也可在「設定 ▾ → 🩺 排錯模式」切換） | `measure.troubleshoot` | false |
 | 新方塊的初始值 | `editor.new_blocks` | DC 100 → 150 mA，步進 0.5 |
 | 單位選單、小數位數、方塊顏色 | `editor.units`、`editor.colors` | |
 | 2D 影像色表、截面 | `monitor.colormap`、`monitor.cuts` | viridis、true |

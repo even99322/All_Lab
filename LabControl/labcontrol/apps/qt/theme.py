@@ -3,7 +3,7 @@
 風格（只能在「設定 → 外觀」換）：
 * 經典（classic）：淺色 / 深色 / 跟隨系統（settings.yaml app.theme）
 * Solara｜日影（solara）：淺色（日光，09:00）/ 深色（月光，22:30）/ 時刻變換（跟著現在的時間）
-  （settings.yaml app.solara）；介面顏色與天空光層跟著光源，**數據圖維持原本的顏色**。
+  （settings.yaml app.solara）；介面顏色、天空光層、數據圖都跟著光源（1.0.41：每個時段都保證文字、曲線看得清楚）。
 工具列按鈕在目前風格的三種模式之間輪流：深色 → 跟隨系統（Solara：時刻變換）→ 淺色 → 深色…
 
 用法
@@ -154,6 +154,7 @@ def on_change(obj: Any, fn: Callable[[Any], None], call_now: bool = True) -> Non
 
 
 def _notify() -> None:
+    _plot_defaults()
     alive = []
     for ref, fn in list(_watchers):
         o = ref()
@@ -196,6 +197,89 @@ def style_plot(pw: Any, *curves: Tuple[Any, str]) -> Any:
 
     on_change(pw, apply)
     return pw
+
+
+def ink(color: str) -> str:
+    """1.0.41：狀態文字的顏色（紅 / 橘 / 藍 / 灰）在目前背景上看得清楚（對比 ≥ 4.5 : 1；色相不變）。"""
+    from .solara.colors import TEXT_MIN, readable
+
+    return readable(color, [c("window"), c("panel"), c("base")], TEXT_MIN)
+
+
+def follow_plots(widget: Any, curves: Tuple[Tuple[Any, str], ...] = ()) -> Any:
+    """1.0.41：圖表跟著背景（Solara 每個時段、經典亮 / 暗）——底色、座標軸、標題、格線都換。
+
+    widget：PlotWidget 或 GraphicsLayoutWidget（裡面每一張圖都套）。
+    curves：(曲線, 固定顏色 "#rrggbb")——顏色保留原本的色相，太淡看不清時自動調深 / 調亮（對比 ≥ 3 : 1）。
+    """
+    import pyqtgraph as pg
+
+    from .solara.colors import UI_MIN, readable
+
+    def items(w: Any):
+        if hasattr(w, "getPlotItem"):
+            yield w.getPlotItem()
+            return
+        ci = getattr(w, "ci", None)
+        for it in (getattr(ci, "items", {}) or {}):
+            if isinstance(it, pg.PlotItem):
+                yield it
+
+    fixed = {id(crv) for crv, _c in curves}
+    last = {"fg": None}
+    defaults = {"#C8C8C8", "#969696"}            # pyqtgraph 沒指定顏色時的預設線色
+
+    def apply(w: Any) -> None:
+        bg, fg = c("plot_bg"), c("plot_fg")
+        old = {d.upper() for d in defaults | ({last["fg"]} if last["fg"] else set())}
+        last["fg"] = QtGui.QColor(fg).name().upper()
+        w.setBackground(bg)
+        for pi in items(w):
+            for it in list(pi.items):                 # 沒指定顏色的線 / 點外框：跟著座標軸顏色
+                if id(it) in fixed or not hasattr(it, "opts"):
+                    continue
+                try:
+                    pen = it.opts.get("pen")
+                    if pen is None or isinstance(pen, (list, tuple)) and not pen:
+                        continue
+                    p = pg.mkPen(pen)
+                    if p.style() != QtCore.Qt.PenStyle.NoPen and p.color().name().upper() in old:
+                        it.setPen(pg.mkPen(fg, width=p.widthF() or 1))
+                except (RuntimeError, AttributeError, TypeError, ValueError):
+                    pass
+            for ax in ("left", "bottom", "right", "top"):
+                a = pi.getAxis(ax)
+                a.setPen(pg.mkPen(fg))
+                a.setTextPen(pg.mkPen(fg))
+            t = pi.titleLabel
+            if t is not None and t.text:
+                t.setText(t.text, color=fg)
+        for crv, color in curves:
+            try:
+                col = readable(color, [bg], UI_MIN)
+                opts = getattr(crv, "opts", {})
+                pen = opts.get("pen")
+                if pen is not None and not (hasattr(pen, "style") and pen.style() == QtCore.Qt.PenStyle.NoPen):
+                    width = pen.widthF() if hasattr(pen, "widthF") else 1.5
+                    crv.setPen(pg.mkPen(col, width=width or 1.5))
+                if opts.get("symbol") is not None:
+                    crv.setSymbolBrush(col)
+                    crv.setSymbolPen(col)
+            except (RuntimeError, AttributeError):
+                pass
+
+    on_change(widget, apply)
+    return widget
+
+
+def _plot_defaults() -> None:
+    """之後才建立的圖表（新視窗、setTitle 不帶顏色）預設就用目前的圖表顏色。"""
+    try:
+        import pyqtgraph as pg
+
+        pg.setConfigOptions(background=c("plot_bg"), foreground=c("plot_fg"))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---- 調色盤 -----------------------------------------------------------------------

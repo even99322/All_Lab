@@ -9,7 +9,7 @@
       confirm: 1              # 連續幾筆都成立才觸發（第 2 筆起在同一點再量，全部保留）
       action: manual          # manual 進入手動步進 | pause | stop
       sound: true             # 觸發時前端播提示音
-      sound_style: chime      # chime 叮咚 | beep 嗶 | system 系統提示音
+      sound_style: chime      # chime 叮咚 | beep 嗶 | system 系統提示音 | double_beep … electronic_alarm（音檔，見 SOUNDS）
       sound_repeat: 3
       retain: true            # 手動步進：保留此點所有暫存（觸發時幫你勾上「保留此點所有暫存」）
       conditions:
@@ -60,7 +60,10 @@ WHERES = {"any": "任一點", "all": "每一點", "at": "指定頻率", "range":
           "min": "最小值", "max": "最大值", "mean": "平均"}
 OPS = {">": ">", "<": "<", ">=": "≥", "<=": "≤", "between": "在範圍內", "outside": "在範圍外", "near": "≈"}
 ACTIONS = {"manual": "進入手動步進", "pause": "暫停", "stop": "停止"}
-SOUNDS = {"chime": "叮咚", "beep": "嗶", "system": "系統提示音"}
+SOUNDS = {"chime": "叮咚", "beep": "嗶", "system": "系統提示音",
+          # 1.0.41：音檔（labcontrol/apps/qt/sounds/）
+          "double_beep": "雙嗶聲", "tech_sweep": "科技掃頻", "triple_urgent": "三連急促嗶",
+          "rising_alert": "上升警示音", "two_tone": "雙音警示", "electronic_alarm": "電子警報（1.8 秒）"}
 
 _PREFIX = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9}
 _NUM = re.compile(r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(\S*)\s*$")
@@ -387,7 +390,7 @@ class TriggerSpec:
             raise ConfigError("自動結束方式只能是 count 或 leave")
         if self.then not in ("auto", "manual"):
             raise ConfigError("自動結束後只能是 auto（回到自動掃描）或 manual（保持手動）")
-        if self.sound_style not in SOUNDS:
+        if self.sound_style not in SOUNDS and not str(self.sound_style).startswith("user:"):   # user: = 匯入的音檔
             raise ConfigError(f"提示音不認得：{self.sound_style}（可用：{', '.join(SOUNDS)}）")
         self.sound_repeat = min(20, max(1, int(self.sound_repeat)))
         self.confirm = max(1, int(self.confirm))
