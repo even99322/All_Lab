@@ -72,6 +72,10 @@ def run() -> int:
         from .scheme.compile import compile_scheme
         from .scheme.catalog import build_catalog
 
+        from .settings import settings
+
+        # 1.0.41 起模擬模式預設不存檔；自我檢查要確認存檔與讀回，所以只在這個暫存資料夾裡打開
+        settings().set("data.save_when_simulated", True)
         st = Station.from_lab(simulate=True)
         st.sim_time_scale = 0.0
         mag = next(n for n, i in st.instruments.items() if i.options.get("sources"))
