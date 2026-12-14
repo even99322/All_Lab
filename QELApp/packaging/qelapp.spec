@@ -8,6 +8,21 @@ from pathlib import Path
 root = Path(SPECPATH).parent
 ver = re.search(r'__version__ = "([^"]+)"', (root / "qelapp" / "__init__.py").read_text(encoding="utf-8")).group(1)
 
+if sys.platform == "darwin":
+    # PyPI 的 PyQt6-WebEngine-Qt6 在 Mac 裝好後，QtWebEngineCore.framework/Versions 底下除了 A 還多一個 Resources，
+    # PyInstaller 的 QtWebEngine hook 會挑到 Resources 當版本 → QtWebEngineProcess 沒收進 App（啟動時
+    # 「could not find Qt WebEngine Process」）。只讓它看到 A（Helpers / Resources 由 hook 改從最上層收）。
+    import os as _os
+
+    _listdir = _os.listdir
+
+    def _only_a(path):
+        names = _listdir(path)
+        if str(path).replace("\\", "/").rstrip("/").endswith("QtWebEngineCore.framework/Versions"):
+            return [n for n in names if n in ("A", "Current")] or names
+        return names
+    _os.listdir = _only_a
+
 a = Analysis([str(root / "packaging" / "qelapp_main.py")], pathex=[str(root)],
              hiddenimports=["PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtNetwork"],
              datas=[(str(root / "qelapp" / "assets"), "qelapp/assets")],

@@ -121,7 +121,11 @@ jobs:
         run: |
           test "$(python -c 'import platform;print(platform.machine())')" = "${{ matrix.arch }}"
           v=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('qelapp/__init__.py').read()).group(1))")
+          fw=$(python -c "import os, PyQt6; print(os.path.join(os.path.dirname(PyQt6.__file__), 'Qt6', 'lib', 'QtWebEngineCore.framework'))")
+          ls -la "$fw" "$fw/Versions"
           pyinstaller --noconfirm --log-level WARN packaging/qelapp.spec
+          ls -la dist/QELApp.app/Contents/Frameworks/PyQt6/Qt6/lib/QtWebEngineCore.framework || true
+          test -e dist/QELApp.app/Contents/Frameworks/PyQt6/Qt6/lib/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess
           codesign --force --deep --sign - dist/QELApp.app
           QELAPP_HOME="$RUNNER_TEMP/qa_home" dist/QELApp.app/Contents/MacOS/QELApp --self-test --out "$RUNNER_TEMP/st.txt" || { cat "$RUNNER_TEMP/st.txt"; exit 1; }
           cat "$RUNNER_TEMP/st.txt"
