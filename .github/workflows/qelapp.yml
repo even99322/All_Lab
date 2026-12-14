@@ -1,0 +1,166 @@
+# 量子工程平台（桌面版，QELApp/）→ QELApp_v<版本>_windows-setup.exe、QELApp_v<版本>_macos-<晶片>.dmg
+# 手動執行（Actions > Build QELApp > Run workflow）會建立 / 更新 GitHub 發佈 qelapp-v<版本>；
+# Hub「發佈程式」登記 qelapp（GitHub 標籤前綴 qelapp-v）後，控制台「從 GitHub 取得新版」就拿得到，不用更新 Hub。
+# 改了 QELApp/ 推到 main 只打包檢查。
+name: Build QELApp
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "建立 GitHub 發佈 qelapp-v<版本>"
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths: ["QELApp/**", ".github/workflows/qelapp.yml"]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: QELApp
+
+env:
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: QELApp
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: python -m pip install --disable-pip-version-check -r requirements.txt pyinstaller==6.22.3 pytest
+      - name: Tests (real Hub from LabControl/labhub + test paper library)
+        run: python -m pytest -q -p no:cacheprovider tests
+      - name: Version
+        id: v
+        run: |
+          $v = (Select-String -Path qelapp/__init__.py -Pattern '__version__ = "([0-9.]+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Build (folder) and installer
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          pyinstaller --noconfirm --log-level WARN packaging/qelapp.spec
+          if (-not (Test-Path "dist/QELApp/QELApp.exe")) { throw "沒有產生 dist/QELApp/QELApp.exe" }
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6" }
+          iscc "/DAppVersion=$v" packaging/installer.iss
+          if (-not (Test-Path "dist/QELApp_v${v}_windows-setup.exe")) { throw "沒有產生安裝程式" }
+          Get-ChildItem dist -File | Format-Table Name, Length
+          (Get-Item "dist/QELApp/QELApp.exe").VersionInfo | Format-List CompanyName, FileDescription, ProductVersion
+      - name: Silent install, self-test, update-style reinstall with relaunch, uninstall
+        timeout-minutes: 10
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          $dir = "$env:RUNNER_TEMP\qelapp"
+          $env:QELAPP_HOME = "$env:RUNNER_TEMP\qelapp_home"
+          $p = Start-Process -FilePath "dist/QELApp_v${v}_windows-setup.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"" -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "安裝 180 秒沒結束" }
+          if ($p.ExitCode -ne 0) { throw "安裝失敗（$($p.ExitCode)）" }
+          foreach ($f in "QELApp.exe", "unins000.exe") { if (-not (Test-Path "$dir\$f")) { throw "安裝後沒有 $f" } }
+          if (Get-Process QELApp -ErrorAction SilentlyContinue) { throw "一般的安靜安裝不應該自己開程式" }
+          $out = "$env:RUNNER_TEMP\qelapp_selftest.txt"
+          $st = Start-Process -FilePath "$dir\QELApp.exe" -ArgumentList '--self-test', '--out', "`"$out`"" -PassThru
+          if (-not $st.WaitForExit(180000)) { throw "self-test 180 秒沒結束" }
+          Get-Content $out -Encoding utf8
+          if ($st.ExitCode -ne 0) { throw "self-test 失敗（$($st.ExitCode)）" }
+          # 程式內更新的方式：/RELAUNCH=1 → 裝完自己重開
+          $p = Start-Process -FilePath "dist/QELApp_v${v}_windows-setup.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RELAUNCH=1', "/DIR=`"$dir`"" -PassThru
+          if (-not $p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw "重新安裝失敗" }
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; if (Get-Process QELApp -ErrorAction SilentlyContinue) { $ok = $true; break } }
+          if (-not $ok) { throw "/RELAUNCH=1 安裝完沒有重開程式" }
+          Start-Sleep -Seconds 5
+          Get-Process QELApp -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          $p = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+          if (-not $p.WaitForExit(120000)) { throw "解除安裝 120 秒沒結束" }
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir\QELApp.exe") { throw "解除安裝後程式還在" }
+          Write-Output "::notice title=end to end::installed silently, self-test passed, update reinstall relaunched the app, uninstalled"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: QELApp-windows
+          path: QELApp/dist/QELApp_v*_windows-setup.exe
+          retention-days: 14
+
+  mac:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: python -m pip install --disable-pip-version-check -r requirements.txt pyinstaller==6.22.3 pytest
+      - name: Tests
+        run: python -m pytest -q -p no:cacheprovider tests
+      - name: Build, self-test, dmg
+        run: |
+          test "$(python -c 'import platform;print(platform.machine())')" = "${{ matrix.arch }}"
+          v=$(python -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('qelapp/__init__.py').read()).group(1))")
+          pyinstaller --noconfirm --log-level WARN packaging/qelapp.spec
+          codesign --force --deep --sign - dist/QELApp.app
+          QELAPP_HOME="$RUNNER_TEMP/qa_home" dist/QELApp.app/Contents/MacOS/QELApp --self-test --out "$RUNNER_TEMP/st.txt" || { cat "$RUNNER_TEMP/st.txt"; exit 1; }
+          cat "$RUNNER_TEMP/st.txt"
+          stage=$(mktemp -d)
+          cp -R dist/QELApp.app "$stage/"
+          ln -s /Applications "$stage/Applications"
+          for i in 1 2 3; do
+            hdiutil create -volname "量子工程平台" -srcfolder "$stage" -ov -format UDZO "dist/QELApp_v${v}_macos-${{ matrix.arch }}.dmg" && break
+            sleep 10
+          done
+          ls -l dist/*.dmg
+      - uses: actions/upload-artifact@v5
+        with:
+          name: QELApp-macos-${{ matrix.arch }}
+          path: QELApp/dist/QELApp_v*_macos-*.dmg
+          retention-days: 14
+
+  release:
+    name: GitHub release
+    needs: [windows, mac]
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: out
+          merge-multiple: true
+      - name: Create / update release qelapp-v${{ needs.windows.outputs.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.windows.outputs.version }}"
+          tag="qelapp-v$v"
+          notes=$(awk -v v="$v" '$0 ~ "^### v"v"$"{f=1;next} /^##/{f=0} f' QELApp/README.md)
+          printf '量子工程平台（桌面版）%s（Windows 安裝程式、macOS .dmg）\n\n%s\n' "$v" "$notes" > notes.md
+          ls -l out
+          if gh release view "$tag" >/dev/null 2>&1; then gh release upload "$tag" out/* --clobber
+          else gh release create "$tag" out/* --title "量子工程平台（桌面版）$v" --notes-file notes.md --target "$GITHUB_SHA"; fi

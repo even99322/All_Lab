@@ -19,6 +19,7 @@
 | `LabLogViewer/` | 讀檔、擬合、畫圖 | Python、PyQt6 |
 | `HFSSTool/` | HFSS 自動化工具 | Python、PyQt6、PyAEDT |
 | `NetMeter/` | 流量監看（背景服務） | Python |
+| `QELApp/` | 量子工程平台桌面版（內嵌 Hub 網頁與論文庫、330 / VPN 兩條通道） | Python、PyQt6、QtWebEngine |
 
 各模組怎麼發佈、版本號和更新說明放哪裡，看 `RELEASING.md`。
 

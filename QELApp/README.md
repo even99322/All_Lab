@@ -1,0 +1,73 @@
+# 量子工程平台（桌面版，QELApp）
+
+在電腦上直接用 Hub 與論文庫，不用開瀏覽器、不用記網址、不用 https。網頁版 Hub 照常保留，這只是另一個用戶端。
+
+- **兩條通道**：330 內網（`http://192.168.50.2:8765`）優先，連不上自動走 VPN（`http://100.114.33.20:8765`，要開 Tailscale）。
+  - 每 10 秒檢查一次；目前的通道連續 2 次連不上就換另一條，網頁自動換到新的通道、登入不會掉。
+  - 在 VPN 上而 330 又連得到時，上方出現「330 內網可用，切換」（不自動切：切換會重新載入網頁，正在寫的實驗記錄會不見）。
+  - 狀態列左下角顯示目前的通道與延遲；點它可以固定只用某一條、重新偵測、改位址。
+- **登入一次**：用論文庫的帳號。程式同時登入 Hub 與論文庫，左邊選單的「論文庫」不用再登入。
+  勾「記住登入」→ 30 天內開程式不用再登入（Windows 用 DPAPI 加密存在這台電腦，只有同一個 Windows 帳號解得開）。
+- **左側選單**：量測（量測查看、電磁鐵、量測設置）、數據與論文（數據查看、實驗記錄、論文庫、論文匯出）、
+  網路與授權（網路用量、HFSS 授權）、平台（模塊下載、版本紀錄、發佈程式；站長另有控制台、帳號與權限）。
+  內容就是 Hub 的網頁（Hub 更新，這裡就跟著更新），Hub 自己的導覽列與「安裝 App」提示在程式裡隱藏。
+  頁面裡的外部連結用系統瀏覽器開；「用讀檔程式開啟」交給讀檔程式；下載會問存到哪裡。
+- **量測結束通知**：系統匣常駐，量測電腦的量測完成 / 停止 / 失敗時跳系統通知（點通知打開量測查看）。
+  關視窗 = 縮到系統匣；右鍵系統匣圖示「結束」才真的關掉。安裝時可以勾「開機後自動在系統匣執行」。
+- **更新**：程式定期問 Hub 有沒有新版（程式代號 `qelapp`）；有新版右下角出現「⬆ 更新到 x.y.z」，
+  Windows 按下去自動下載、安靜安裝、重開；Mac 打開 Hub 下載頁。
+
+## 安裝
+
+- **Windows**：執行 `QELApp_v<版本>_windows-setup.exe`（不需要管理員，裝在 `%LOCALAPPDATA%\Programs\QELApp`）。
+  SmartScreen 提示時按「其他資訊 → 仍要執行」。
+- **macOS**：打開 `QELApp_v<版本>_macos-<晶片>.dmg`，把 App 拖到「應用程式」，第一次用右鍵「打開」。
+  從瀏覽器下載說「已損毀」時：`xattr -dr com.apple.quarantine "/Applications/QELApp.app"`。
+- 網頁黑畫面（舊電腦的顯示卡）：右下角帳號 →「設定…」→ 勾「網頁不用顯示卡加速」→ 重開程式。
+- 設定與登入資料：Windows `%APPDATA%\QELApp`、macOS `~/Library/Application Support/QELApp`。
+
+## 站長：在 Hub 登記（只做一次）
+
+Hub「發佈程式」→「程式」→「＋ 新增程式」：
+
+| 欄位 | 填 |
+| --- | --- |
+| 代號 | `qelapp` |
+| 名稱 | 平台程式 |
+| 程式名稱 | 量子工程平台 |
+| 說明 | 桌面版的 Hub 與論文庫：兩條通道自動切換、量測結束通知 |
+| 安裝說明 | Windows：執行安裝程式，不用管理員；Mac：.dmg 拖到「應用程式」 |
+| 檔名前綴 | `QELApp` |
+| GitHub 標籤前綴 | `qelapp-v` |
+
+之後控制台「從 GitHub 取得新版」就會抓 `qelapp-v<版本>` 的發佈；Hub 不用更新。
+
+## 開發
+
+```
+pip install -r requirements.txt pytest
+python -m qelapp                       # 開視窗
+QELAPP_HUBS=http://127.0.0.1:8765 python -m qelapp   # 只連本機的 Hub（測試）
+python -m qelapp --self-test           # 打包後的自我檢查（不連網路）
+python -m pytest tests                 # 用同一個 repo 的 LabControl/labhub 起一個真的 Hub＋測試用論文庫
+```
+
+| 檔案 | 內容 |
+| --- | --- |
+| `qelapp/channels.py` | 兩條通道的選擇與切換（不用 Qt） |
+| `qelapp/hub.py` | Hub / 論文庫的 HTTP（不經系統 Proxy） |
+| `qelapp/watch.py` | 量測結束偵測（比較 `/api/m` 前後兩次） |
+| `qelapp/update.py` | 從 Hub 更新（`/get/watch?app=qelapp`） |
+| `qelapp/secret.py` | 登入 token 加密保存 |
+| `qelapp/ui/main.py` | 主視窗、狀態列、系統匣 |
+| `qelapp/ui/web.py` | 內嵌網頁（共用 cookie、隱藏 Hub 導覽列、外部連結、下載） |
+
+打包：Actions → **Build QELApp** → Run workflow（勾 release 建立 `qelapp-v<版本>`）。
+本機：`pyinstaller packaging/qelapp.spec`，Windows 再 `iscc /DAppVersion=<版本> packaging/installer.iss`。
+
+## 版本
+
+### v0.1.0
+
+- 第一版：兩條通道（330 內網、VPN）自動選擇與切換、登入一次（Hub＋論文庫）、內嵌 Hub 全部頁面與論文庫、
+  量測結束系統通知、系統匣常駐、從 Hub 更新。
