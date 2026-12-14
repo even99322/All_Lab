@@ -1,0 +1,716 @@
+"""主視窗：左側選單＋內嵌的 Hub / 論文庫網頁＋狀態列（通道、使用者、更新）＋系統匣（量測結束通知）。"""
+from __future__ import annotations
+
+import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from PyQt6.QtCore import QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QActionGroup, QDesktopServices, QFont, QIcon
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                             QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                             QMessageBox, QProgressBar, QPushButton, QStackedWidget, QStatusBar, QSystemTrayIcon,
+                             QToolButton, QVBoxLayout, QWidget)
+
+from .. import APP_NAME, __version__
+from .. import update as upd
+from ..channels import Change, ChannelManager
+from ..config import Settings
+from ..hub import HubClient, HubError
+from ..pages import PAPERLIB, Section, by_key, section_for_path, visible
+from ..secret import LoginStore
+from ..watch import MeasureWatcher
+from .bg import run_bg
+from .login import LoginDialog
+from .web import HUB_COOKIE, PL_COOKIE, View, hook_downloads, host_matcher, make_profile, set_cookie
+
+ASSETS = Path(__file__).resolve().parent.parent / "assets"
+CHECK_MS = 10_000          # 通道檢查
+MEASURE_MS = 8_000         # 量測摘要
+UPDATE_MS = 60 * 60_000    # 更新檢查
+
+SIDEBAR_CSS = """
+QListWidget{background:#16181d;color:#aab1bb;border:none;outline:0;font-size:14px;padding:6px 0}
+QListWidget::item{padding:7px 14px;border-radius:7px;margin:1px 8px}
+QListWidget::item:selected{background:#1971c2;color:#fff}
+QListWidget::item:hover:!selected{background:#262a31;color:#fff}
+"""
+
+
+def app_icon() -> QIcon:
+    ic = QIcon(str(ASSETS / "icon.png"))
+    ic.addFile(str(ASSETS / "icon-32.png"), QSize(32, 32))
+    return ic
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, s: Settings, parent: QWidget = None) -> None:
+        super().__init__(parent)
+        self.s = s
+        self.setWindowTitle("設定")
+        self.setMinimumWidth(440)
+        v = QVBoxLayout(self)
+        f = QFormLayout()
+        self.urls: List[QLineEdit] = []
+        for c in s["channels"]:
+            e = QLineEdit(c["url"])
+            e.setPlaceholderText("http://主機:8765")
+            self.urls.append(e)
+            f.addRow(f"{c['name']} 位址", e)
+        self.prefer = QComboBox()
+        self.prefer.addItem("自動（330 內網優先，連不到走 VPN）", "auto")
+        for c in s["channels"]:
+            self.prefer.addItem(f"只用 {c['name']}", c["key"])
+        self.prefer.setCurrentIndex(max(0, self.prefer.findData(s["prefer"])))
+        f.addRow("通道", self.prefer)
+        v.addLayout(f)
+        self.notify = QCheckBox("量測結束（完成 / 停止 / 失敗）時跳通知")
+        self.notify.setChecked(bool(s["notify_measure"]))
+        self.tray = QCheckBox("關閉視窗時縮到系統匣（繼續收通知）")
+        self.tray.setChecked(bool(s["close_to_tray"]))
+        self.soft = QCheckBox("網頁不用顯示卡加速（舊電腦網頁黑畫面時勾；重開程式後生效）")
+        self.soft.setChecked(bool(s["software_render"]))
+        for w in (self.notify, self.tray, self.soft):
+            v.addWidget(w)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def apply(self) -> None:
+        chs = []
+        for c, e in zip(self.s["channels"], self.urls):
+            url = e.text().strip().rstrip("/") or c["url"]
+            if "://" not in url:
+                url = "http://" + url
+            chs.append(dict(c, url=url))
+        self.s["channels"] = chs
+        self.s["prefer"] = self.prefer.currentData()
+        self.s["notify_measure"] = self.notify.isChecked()
+        self.s["close_to_tray"] = self.tray.isChecked()
+        self.s["software_render"] = self.soft.isChecked()
+        self.s.save()
+
+
+class MainWindow(QMainWindow):
+    progressed = pyqtSignal(int)
+
+    def __init__(self, settings: Settings, store: Optional[LoginStore] = None,
+                 cm: Optional[ChannelManager] = None, profile_dir: Optional[str] = None) -> None:
+        super().__init__()
+        self.s = settings
+        self.store = store or LoginStore()
+        self.cm = cm or ChannelManager(settings["channels"], settings["prefer"], settings["last_channel"])
+        self.client = HubClient()
+        self.login: Dict[str, Any] = {}           # token、user、modules、paperlib_url、paperlib
+        self.paperlib_url = ""
+        self.watcher = MeasureWatcher()
+        self.update_info: Optional[Dict[str, Any]] = None
+        self.views: Dict[str, View] = {}
+        self.current_key = ""
+        self._quitting = False
+        self._tray_told = False
+        self._checking = False
+
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(app_icon())
+        self.resize(1320, 860)
+        self.profile = make_profile(self, profile_dir)
+        hook_downloads(self.profile, self)
+        self.is_ours = host_matcher(self._hosts)
+
+        central = QWidget()
+        lay = QHBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        side = QWidget()
+        side.setStyleSheet("background:#16181d")
+        side.setFixedWidth(184)
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(0, 10, 0, 8)
+        brand = QLabel(f"<img src='{(ASSETS / 'icon-32.png').as_posix()}' width=20 height=20>"
+                       f"&nbsp;<b style='color:#fff;font-size:15px'>{APP_NAME}</b>")
+        brand.setContentsMargins(14, 0, 0, 6)
+        sv.addWidget(brand)
+        self.nav = QListWidget()
+        self.nav.setStyleSheet(SIDEBAR_CSS)
+        self.nav.itemClicked.connect(self._nav_clicked)
+        sv.addWidget(self.nav, 1)
+        lay.addWidget(side)
+
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        rv.setSpacing(0)
+        bar = QWidget()
+        bar.setStyleSheet("background:#f6f7f9;border-bottom:1px solid #e1e4e8")
+        bh = QHBoxLayout(bar)
+        bh.setContentsMargins(8, 4, 8, 4)
+        self.b_back, self.b_fwd, self.b_reload = (QToolButton(), QToolButton(), QToolButton())
+        for b, t, tip in ((self.b_back, "◀", "上一頁"), (self.b_fwd, "▶", "下一頁"), (self.b_reload, "⟳", "重新整理")):
+            b.setText(t)
+            b.setToolTip(tip)
+            b.setAutoRaise(True)
+            bh.addWidget(b)
+        self.b_back.clicked.connect(lambda: self._view() and self._view().back())
+        self.b_fwd.clicked.connect(lambda: self._view() and self._view().forward())
+        self.b_reload.clicked.connect(lambda: self._view() and self._view().reload())
+        self.title = QLabel()
+        f = QFont()
+        f.setBold(True)
+        self.title.setFont(f)
+        bh.addWidget(self.title, 1)
+        self.b_better = QPushButton()
+        self.b_better.setStyleSheet("QPushButton{background:#e7f5ff;border:1px solid #74c0fc;border-radius:6px;padding:3px 10px}")
+        self.b_better.hide()
+        self.b_better.clicked.connect(self._switch_better)
+        bh.addWidget(self.b_better)
+        self.b_ext = QToolButton()
+        self.b_ext.setText("在瀏覽器開啟")
+        self.b_ext.setAutoRaise(True)
+        self.b_ext.clicked.connect(lambda: self._view() and QDesktopServices.openUrl(self._view().url()))
+        bh.addWidget(self.b_ext)
+        rv.addWidget(bar)
+        self.offline = QLabel()
+        self.offline.setWordWrap(True)
+        self.offline.setStyleSheet("background:#fff5f5;color:#c92a2a;padding:8px 14px;border-bottom:1px solid #ffc9c9")
+        self.offline.hide()
+        rv.addWidget(self.offline)
+        self.stack = QStackedWidget()
+        rv.addWidget(self.stack, 1)
+        lay.addWidget(right, 1)
+        self.setCentralWidget(central)
+
+        sb = QStatusBar()
+        self.setStatusBar(sb)
+        self.b_chan = QToolButton()
+        self.b_chan.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.b_chan.setAutoRaise(True)
+        self.chan_menu = QMenu(self)
+        self.b_chan.setMenu(self.chan_menu)
+        sb.addWidget(self.b_chan)
+        self.lbl_hub = QLabel()
+        self.lbl_hub.setStyleSheet("color:#59636e")
+        sb.addWidget(self.lbl_hub)
+        self.progress = QProgressBar()
+        self.progress.setMaximumWidth(160)
+        self.progress.hide()
+        self.progressed.connect(self.progress.setValue)
+        sb.addPermanentWidget(self.progress)
+        self.b_update = QPushButton()
+        self.b_update.setStyleSheet("QPushButton{background:#2b8a3e;color:#fff;border-radius:6px;padding:2px 10px}")
+        self.b_update.hide()
+        self.b_update.clicked.connect(self._update_dialog)
+        sb.addPermanentWidget(self.b_update)
+        self.b_user = QToolButton()
+        self.b_user.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.b_user.setAutoRaise(True)
+        self.user_menu = QMenu(self)
+        self.b_user.setMenu(self.user_menu)
+        sb.addPermanentWidget(self.b_user)
+
+        self.tray: Optional[QSystemTrayIcon] = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(app_icon(), self)
+            self.tray.setToolTip(APP_NAME)
+            tm = QMenu(self)
+            tm.addAction("開啟", self.show_front)
+            self.a_notify = tm.addAction("量測結束通知")
+            self.a_notify.setCheckable(True)
+            self.a_notify.setChecked(bool(self.s["notify_measure"]))
+            self.a_notify.toggled.connect(self._toggle_notify)
+            tm.addSeparator()
+            tm.addAction("結束", self.quit)
+            self.tray.setContextMenu(tm)
+            self.tray.activated.connect(lambda r: self.show_front()
+                                        if r != QSystemTrayIcon.ActivationReason.Context else None)
+            self.tray.messageClicked.connect(self._message_clicked)
+            self.tray.show()
+        self._last_event: Optional[Dict[str, Any]] = None
+
+        self.t_check = QTimer(self)
+        self.t_check.timeout.connect(self._check_channels)
+        self.t_measure = QTimer(self)
+        self.t_measure.timeout.connect(self._poll_measure)
+        self.t_update = QTimer(self)
+        self.t_update.timeout.connect(self.check_update)
+        self._render_status()
+
+    # ---- 啟動 / 登入 ----------------------------------------------------------------------
+    def start(self) -> None:
+        """偵測通道 → 有記住的登入就確認還有效 → 不然跳登入。"""
+        self._render_status("偵測連線中…")
+
+        def done(ch: Change, e) -> None:
+            self._render_status()
+            self.t_check.start(CHECK_MS)
+            saved = self.store.load() if self.s["remember"] else {}
+            if saved.get("token") and self.cm.current:
+                self.client.base, self.client.token = self.cm.base, saved["token"]
+
+                def ok(me, err) -> None:
+                    if err is not None:
+                        if isinstance(err, HubError) and err.code in (401, 403):
+                            self.store.clear()
+                            self.ask_login("登入已過期，請重新登入")
+                        else:
+                            self.apply_login(dict(saved, modules=[], paperlib_url=""), fetch_me=True)
+                        return
+                    self.apply_login(dict(saved, user=me.get("user") or saved.get("user"), modules=me.get("modules") or [],
+                                          paperlib_url=me.get("paperlib_url") or "", hub=me.get("hub", "")))
+                run_bg(self.client.me, ok)
+            else:
+                self.ask_login()
+        run_bg(self.cm.start, done)
+
+    def ask_login(self, message: str = "") -> bool:
+        self.show_front()
+        dlg = LoginDialog(self.cm, self.s["username"], bool(self.s["remember"]), self, message)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.result_data:
+            if not self.login:
+                self._render_status()
+                self._show_offline("沒有登入。按右下角「登入」。")
+            return False
+        r = dlg.result_data
+        self.s["username"] = dlg.user.text().strip()
+        self.s["remember"] = dlg.remember.isChecked()
+        self.s.save()
+        if self.s["remember"]:
+            self.store.save(r["user"], r["token"], r.get("paperlib") or {})
+        else:
+            self.store.clear()
+        self.apply_login(r)
+        if r.get("paperlib_error"):
+            self.statusBar().showMessage(f"論文庫沒有自動登入（{r['paperlib_error']}）：在論文庫分頁再登入一次", 10000)
+        return True
+
+    def apply_login(self, r: Dict[str, Any], fetch_me: bool = False) -> None:
+        self.login = dict(r)
+        self.client.token = r["token"]
+        self.client.base = self.cm.base
+        self.paperlib_url = r.get("paperlib_url") or ""
+        self._set_cookies()
+        self._build_nav()
+        last = self.s["last_section"] or "home"
+        self.open_section(last if self._section_visible(last) else "home")
+        self._render_status()
+        self.t_measure.start(MEASURE_MS)
+        QTimer.singleShot(3000, self.check_update)
+        self.t_update.start(UPDATE_MS)
+        if fetch_me:
+            self._refresh_me()
+
+    def _refresh_me(self) -> None:
+        def ok(me, err) -> None:
+            if err is None and isinstance(me, dict):
+                self.login.update(user=me.get("user") or self.login.get("user"), modules=me.get("modules") or [])
+                pl = me.get("paperlib_url") or ""
+                if pl and pl != self.paperlib_url:
+                    self.paperlib_url = pl
+                    self._set_cookies()
+                    v = self.views.get("papers")
+                    if v is not None:
+                        v.setUrl(QUrl(pl + "/"))
+                self._build_nav()
+                self._render_status()
+        if self.client.base:
+            run_bg(self.client.me, ok)
+
+    def _set_cookies(self) -> None:
+        tok = self.login.get("token") or ""
+        for c in self.cm.channels:
+            set_cookie(self.profile, c.url, HUB_COOKIE, tok)
+        sess = next(iter((self.login.get("paperlib") or {}).values()), "")
+        if sess:
+            for u in set(list((self.login.get("paperlib") or {}).keys()) + ([self.paperlib_url] if self.paperlib_url else [])):
+                set_cookie(self.profile, u, PL_COOKIE, sess, 7)
+
+    def logout(self) -> None:
+        if QMessageBox.question(self, "登出", "登出這台電腦的量子工程平台？") != QMessageBox.StandardButton.Yes:
+            return
+        cl = HubClient(self.client.base, self.client.token)
+        run_bg(cl.logout, lambda *_: None)
+        self.store.clear()
+        self.profile.cookieStore().deleteAllCookies()
+        for v in self.views.values():
+            self.stack.removeWidget(v)
+            v.deleteLater()
+        self.views.clear()
+        self.login = {}
+        self.client.token = ""
+        self.t_measure.stop()
+        self.nav.clear()
+        self._render_status()
+        self.ask_login()
+
+    # ---- 選單與頁面 ----------------------------------------------------------------------
+    def _section_visible(self, key: str) -> bool:
+        return any(s.key == key for _, items in visible(self.login.get("user") or {}) for s in items)
+
+    def _build_nav(self) -> None:
+        self.nav.clear()
+        for group, items in visible(self.login.get("user") or {}):
+            h = QListWidgetItem(group)
+            h.setFlags(Qt.ItemFlag.NoItemFlags)
+            hf = QFont()
+            hf.setPointSizeF(max(8.0, hf.pointSizeF() * 0.85))
+            hf.setBold(True)
+            h.setFont(hf)
+            h.setForeground(Qt.GlobalColor.gray)
+            self.nav.addItem(h)
+            for s in items:
+                it = QListWidgetItem(s.title)
+                it.setData(Qt.ItemDataRole.UserRole, s.key)
+                self.nav.addItem(it)
+        self._select_nav(self.current_key)
+
+    def _select_nav(self, key: str) -> None:
+        for i in range(self.nav.count()):
+            it = self.nav.item(i)
+            if it.data(Qt.ItemDataRole.UserRole) == key:
+                self.nav.setCurrentItem(it)
+                return
+
+    def _nav_clicked(self, it: QListWidgetItem) -> None:
+        key = it.data(Qt.ItemDataRole.UserRole)
+        if key:
+            self.open_section(key)
+
+    def _url_for(self, s: Section) -> Optional[QUrl]:
+        if s.path == PAPERLIB:
+            return QUrl(self.paperlib_url + "/") if self.paperlib_url else None
+        if not self.cm.base:
+            return None
+        return QUrl(self.cm.base + s.path)
+
+    def _view(self) -> Optional[View]:
+        return self.views.get(self.current_key)
+
+    def open_section(self, key: str, url: Optional[QUrl] = None) -> None:
+        s = by_key(key)
+        v = self.views.get(key)
+        if v is None:
+            v = View(self.profile, self.is_ours, self)
+            v.page().open_internal.connect(self.open_url)
+            v.page().section_of = self._section_of_url
+            v.titleChanged.connect(lambda t, k=key: self._title_changed(k))
+            v.urlChanged.connect(lambda u, k=key: self._url_changed(k, u))
+            v.loadFinished.connect(lambda ok, k=key: self._load_finished(k, ok))
+            self.views[key] = v
+            self.stack.addWidget(v)
+            target = url or self._url_for(s)
+            if target is not None:
+                v.setUrl(target)
+            else:
+                v.setHtml("<p style='font:14px sans-serif;color:#868e96;padding:24px'>Hub 沒有提供論文庫的網址。</p>")
+        elif url is not None:
+            v.setUrl(url)
+        self.stack.setCurrentWidget(v)
+        self.current_key = key
+        self._select_nav(key)
+        self._title_changed(key)
+        if self.s["last_section"] != key:
+            self.s["last_section"] = key
+            self.s.save()
+
+    def _section_of_url(self, url: QUrl) -> str:
+        if self.paperlib_url and url.host() == urllib.parse.urlsplit(self.paperlib_url).hostname and \
+                url.port() == (urllib.parse.urlsplit(self.paperlib_url).port or -1):
+            return "papers"
+        return section_for_path(url.path(), url.fragment())
+
+    def open_url(self, url: QUrl) -> None:
+        """頁面裡開的 Hub / 論文庫網址：換到對應的選單項目。"""
+        key = self._section_of_url(url) or self.current_key or "home"
+        if not self._section_visible(key):
+            key = self.current_key or "home"
+        self.open_section(key, url)
+
+    def _title_changed(self, key: str) -> None:
+        if key != self.current_key:
+            return
+        v = self.views.get(key)
+        s = by_key(key)
+        t = (v.title() if v is not None else "") or s.title
+        self.title.setText(s.title if not t or t.startswith("http") else f"{s.title}　·　{t}" if t != s.title else t)
+
+    def _url_changed(self, key: str, url: QUrl) -> None:
+        if url.path() == "/login" and self.is_ours(url) and self.login:
+            # Hub 的登入頁跑出來 = token 失效
+            QTimer.singleShot(0, lambda: self.ask_login("登入已過期，請重新登入"))
+
+    def _load_finished(self, key: str, ok: bool) -> None:
+        if not ok and self.login and not self._checking:
+            self._check_channels()                            # 載入失敗：馬上檢查通道
+
+    def _hosts(self) -> List[str]:
+        out = self.cm.hosts()
+        for u in [self.paperlib_url] + list((self.login.get("paperlib") or {}).keys()):
+            if u:
+                out.append(urllib.parse.urlsplit(u).hostname or "")
+        return out
+
+    # ---- 通道 ------------------------------------------------------------------------------
+    def _check_channels(self) -> None:
+        if self._checking:
+            return
+        self._checking = True
+
+        def done(ch: Optional[Change], e) -> None:
+            self._checking = False
+            if ch is not None and ch.new != ch.old:
+                self._channel_changed(ch)
+            self._render_status()
+        run_bg(self.cm.check, done)
+
+    def _channel_changed(self, ch: Change) -> None:
+        self.s["last_channel"] = ch.new or self.s["last_channel"]
+        self.s.save()
+        if not ch.new:
+            self._show_offline("連不到 Hub：330 內網與 VPN 都連不上。在實驗室外請開 Tailscale；恢復後會自動接上。")
+            return
+        self.offline.hide()
+        old = self.cm.channel(ch.old)
+        old_host = urllib.parse.urlsplit(old.url).hostname if old else None
+        self.client.base = self.cm.base
+        if ch.old and self.login:
+            self.statusBar().showMessage(f"已切換到 {self.cm.name()}", 8000)
+        if not self.login:
+            return
+        new = QUrl(self.cm.base)
+        for key, v in self.views.items():
+            u = v.url()
+            if key == "papers":
+                continue
+            if not u.host() or u.host() == old_host or self.is_ours(u):
+                nu = QUrl(u)
+                nu.setScheme(new.scheme())
+                nu.setHost(new.host())
+                nu.setPort(new.port())
+                v.setUrl(nu if u.host() else self._url_for(by_key(key)))
+        self._refresh_me()                                   # 論文庫網址跟著通道換
+
+    def _switch_better(self) -> None:
+        key = self.cm.better
+        if not key:
+            return
+        try:
+            ch = self.cm.switch(key)
+        except HubError as e:
+            self.statusBar().showMessage(str(e), 8000)
+            return
+        self._channel_changed(ch)
+        self._render_status()
+
+    def _choose_channel(self, prefer: str) -> None:
+        self.cm.set_prefer(prefer)
+        self.s["prefer"] = self.cm.prefer
+        self.s.save()
+        if prefer != "auto" and prefer != self.cm.current:
+            try:
+                ch = self.cm.switch(prefer)
+                self._channel_changed(ch)
+            except HubError as e:
+                QMessageBox.warning(self, "切換通道", str(e))
+        self._render_status()
+
+    def _show_offline(self, text: str) -> None:
+        self.offline.setText(text)
+        self.offline.show()
+
+    def _render_status(self, text: str = "") -> None:
+        cur = self.cm.current
+        color = {"lan": "#2b8a3e", "vpn": "#9c36b5"}.get(cur or "", "#2b8a3e") if cur else "#c92a2a"
+        st = self.cm.status.get(cur) if cur else None
+        ms = f"　{st.ms:.0f} ms" if st and st.ms is not None else ""
+        self.b_chan.setText(text or (f"● {self.cm.name()}{ms}" if cur else "● 離線"))
+        self.b_chan.setStyleSheet(f"QToolButton{{color:{color};font-weight:700}}")
+        self.b_chan.setToolTip(self.cm.describe())
+        m = self.chan_menu
+        m.clear()
+        grp = QActionGroup(m)
+        a = m.addAction("自動（330 內網優先）")
+        a.setCheckable(True)
+        a.setChecked(self.cm.prefer == "auto")
+        a.triggered.connect(lambda: self._choose_channel("auto"))
+        grp.addAction(a)
+        for c in self.cm.channels:
+            stc = self.cm.status[c.key]
+            mark = "✓" if stc.ok else ("✗" if stc.checked else "?")
+            a = m.addAction(f"只用 {c.name}（{c.url}）{mark}")
+            a.setCheckable(True)
+            a.setChecked(self.cm.prefer == c.key)
+            a.triggered.connect(lambda _=False, k=c.key: self._choose_channel(k))
+            grp.addAction(a)
+        m.addSeparator()
+        m.addAction("重新偵測", self._check_channels)
+        m.addAction("設定位址…", self._settings)
+        hub = (st.hub if st else "") or self.login.get("hub", "")
+        self.lbl_hub.setText(f"Hub {hub}" if hub else "")
+        if self.cm.better and self.login:
+            self.b_better.setText(f"{self.cm.name(self.cm.better)}可用，切換")
+            self.b_better.show()
+        else:
+            self.b_better.hide()
+        u = self.login.get("user") or {}
+        name = u.get("display_name") or u.get("username")
+        self.b_user.setText(f"👤 {name}{'（站長）' if u.get('owner') else ''}" if name else "👤 未登入")
+        um = self.user_menu
+        um.clear()
+        if name:
+            um.addAction("登出", self.logout)
+        else:
+            um.addAction("登入…", lambda: self.ask_login())
+        um.addAction("設定…", self._settings)
+        um.addAction(f"關於（{APP_NAME} {__version__}）", self._about)
+        um.addSeparator()
+        um.addAction("結束程式", self.quit)
+        if cur and self.login:
+            self.offline.hide()
+
+    # ---- 量測結束通知 ----------------------------------------------------------------------
+    def _toggle_notify(self, on: bool) -> None:
+        self.s["notify_measure"] = on
+        self.s.save()
+
+    def _poll_measure(self) -> None:
+        if not self.login or not self.client.base:
+            return
+        cl = HubClient(self.client.base, self.client.token)
+
+        def done(r, e) -> None:
+            if e is not None:
+                if isinstance(e, HubError) and e.code == 403:
+                    self.t_measure.stop()                   # 沒有量測權限：不再問
+                return
+            for ev in self.watcher.feed(r):
+                self.notify(ev)
+        run_bg(cl.measurements, done)
+
+    def notify(self, ev: Dict[str, Any]) -> None:
+        if not self.s["notify_measure"]:
+            return
+        self._last_event = ev
+        if self.tray is not None:
+            icon = QSystemTrayIcon.MessageIcon.Critical if ev.get("state") == "failed" else \
+                QSystemTrayIcon.MessageIcon.Information
+            self.tray.showMessage(ev["title"], ev["body"], icon, 10000)
+        else:
+            self.statusBar().showMessage(f"{ev['title']}　{ev['body']}", 15000)
+
+    def _message_clicked(self) -> None:
+        self.show_front()
+        ev = self._last_event
+        if ev and ev.get("station") and self.cm.base:
+            self.open_section("live", QUrl(f"{self.cm.base}/live#{urllib.parse.quote(ev['station'])}"))
+
+    # ---- 更新 ------------------------------------------------------------------------------
+    def check_update(self) -> None:
+        if not self.client.base:
+            return
+        cl = HubClient(self.client.base, self.client.token)
+
+        def done(info, e) -> None:
+            self.update_info = info
+            if info:
+                self.b_update.setText(f"⬆ 更新到 {info['version']}")
+                self.b_update.show()
+                if self.tray is not None:
+                    self.tray.showMessage(f"{APP_NAME} 有新版 {info['version']}", "按視窗右下角「更新」",
+                                          QSystemTrayIcon.MessageIcon.Information, 8000)
+            else:
+                self.b_update.hide()
+        run_bg(lambda: upd.check(cl), done)
+
+    def _update_dialog(self) -> None:
+        info = self.update_info
+        if not info:
+            return
+        notes = info.get("notes") or "（沒有更新說明）"
+        box = QMessageBox(self)
+        box.setWindowTitle("更新")
+        box.setText(f"<b>{APP_NAME} {info['version']}</b>（目前 {__version__}）")
+        box.setInformativeText(notes[:1500])
+        now = box.addButton("立即更新", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("稍後", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not now:
+            return
+        if upd.platform_key() != "windows":
+            QDesktopServices.openUrl(QUrl(self.client.base + "/get"))
+            return
+        self.progress.setValue(0)
+        self.progress.show()
+        base, f = self.client.base, info["file"]
+        sig = self.progressed
+
+        def work():
+            return upd.download(base, f, progress=lambda got, total: sig.emit(int(got * 100 / total)) if total else None)
+
+        def done(path, e) -> None:
+            self.progress.hide()
+            if e is not None:
+                QMessageBox.warning(self, "更新", str(e))
+                return
+            upd.run_installer(path)
+            self.quit()
+        run_bg(work, done)
+
+    # ---- 其他 ------------------------------------------------------------------------------
+    def _settings(self) -> None:
+        dlg = SettingsDialog(self.s, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        old = [c.url for c in self.cm.channels]
+        dlg.apply()
+        if [c["url"] for c in self.s["channels"]] != old:
+            cur = self.cm.current
+            self.cm = ChannelManager(self.s["channels"], self.s["prefer"], cur or "")
+            self._check_channels()
+        else:
+            self.cm.set_prefer(self.s["prefer"])
+        if self.tray is not None:
+            self.a_notify.setChecked(bool(self.s["notify_measure"]))
+        self._render_status()
+
+    def _about(self) -> None:
+        QMessageBox.about(self, "關於", f"<b>{APP_NAME}</b> {__version__}<br>Hub、論文庫的桌面版。<br>"
+                                        f"目前連線：{self.cm.name()}（{self.cm.base or '—'}）<br>{self.cm.describe()}")
+
+    def show_front(self) -> None:
+        self.show()
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def shutdown(self) -> None:
+        """結束前：停計時器、先刪網頁再刪 profile（反過來 QtWebEngine 會警告、有時當掉）。"""
+        self._quitting = True
+        for t in (self.t_check, self.t_measure, self.t_update):
+            t.stop()
+        if self.tray is not None:
+            self.tray.hide()
+        for v in self.views.values():
+            p = v.page()
+            v.setParent(None)
+            if p is not None:
+                p.deleteLater()
+            v.deleteLater()
+        self.views.clear()
+        self.close()
+
+    def quit(self) -> None:
+        self.shutdown()
+        QApplication.quit()
+
+    def closeEvent(self, ev) -> None:  # noqa: N802
+        if not self._quitting and self.s["close_to_tray"] and self.tray is not None:
+            ev.ignore()
+            self.hide()
+            if not self._tray_told:
+                self._tray_told = True
+                self.tray.showMessage(APP_NAME, "程式還在系統匣，量測結束會通知你。右鍵圖示可以結束。",
+                                      QSystemTrayIcon.MessageIcon.Information, 5000)
+            return
+        ev.accept()

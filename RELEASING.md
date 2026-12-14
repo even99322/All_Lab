@@ -20,6 +20,7 @@
 | LabLogViewer（讀檔） | `LabLogViewer/` | `app/__init__.py` | `LabLogViewer/help/whats_new/<版本>.zh.md`、`.en.md` | `LabLogViewer/tests/` | `lablogviewer-v<版本>` | 推標籤 `lablogviewer-v<版本>` → **Build LabLogViewer** → **Publish release** |
 | HFSS 自動化工具 | `HFSSTool/` | `config.py` 的 `APP_VERSION` | `HFSSTool/README.md` 的 `### v<版本>` | `HFSSTool` 的 pytest | `hfss-v<版本>` | Actions → **Build HFSS tool** → Run workflow，勾 release |
 | QEL 流量監看 | `NetMeter/` | `netmeter/__init__.py` | `NetMeter/README.md` 的 `### v<版本>` | `NetMeter/tests/` | `netmeter-v<版本>` | Actions → **Build NetMeter** → Run workflow，勾 release |
+| 量子工程平台（桌面版） | `QELApp/` | `qelapp/__init__.py` | `QELApp/README.md` 的 `### v<版本>` | `QELApp/tests/`（會用到 `LabControl/labhub`） | `qelapp-v<版本>` | Actions → **Build QELApp** → Run workflow，勾 release。Hub 要先在「發佈程式」登記 `qelapp`（GitHub 標籤前綴 `qelapp-v`） |
 | 其他登記的程式 | 自訂 | 自訂 | zip 的 `qel-module.json` 或 Release 說明 | 自訂 | 登記的 GitHub 標籤前綴（例如 `specfit-v`） | Hub「發佈程式」頁上傳，或建 Release。規則見 `LabControl/labhub/static/publishing.md` |
 
 檔名規則一律是 `<程式名>_v<版本>_<windows|macos>[-晶片]….exe/.dmg`，各打包流程已經照這個格式產生。
