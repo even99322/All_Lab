@@ -96,7 +96,8 @@ def test_pages_logged_in_nav_hidden_and_owner_menu(hub, tmp_path, qapp):
         w.open_section("data")
         v = w.views["data"]
         assert loaded(v, "/data")
-        assert until(lambda: js(v, "!!document.querySelector('.qel-nav')", 2000), 10)
+        assert until(lambda: js(v, "!!document.querySelector('.qel-nav') && "
+                                   "getComputedStyle(document.querySelector('.qel-nav')).display", 2000) == "none", 15)
         r = js(v, "[document.title, getComputedStyle(document.querySelector('.qel-nav')).display, navigator.standalone]")
         assert r[0] == "實驗室數據" and r[1] == "none" and r[2] is True       # 登入狀態（不是登入頁）、導覽列隱藏
         keys = [w.nav.item(i).data(256) for i in range(w.nav.count())]

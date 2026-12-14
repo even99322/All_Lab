@@ -30,8 +30,12 @@ try{localStorage.setItem('qel.installed','1');}catch(e){}
 window.qelDesktop={version:'%s'};})();""" % __version__
 
 HIDE_CSS = ".qel-nav,#qel-nm,#appbar,#httpsbar,#nav-install{display:none!important}"
-CSS_JS = """(function(){if(document.getElementById('qelapp-css'))return;var s=document.createElement('style');
-s.id='qelapp-css';s.textContent=%r;(document.head||document.documentElement).appendChild(s);})();""" % HIDE_CSS
+# 頁面一建立就加樣式（不會看到 Hub 導覽列閃一下）：那時還沒有 <html>，等它出現再加；DocumentReady 再補一次。
+CSS_JS = """(function(){function add(){if(document.getElementById('qelapp-css'))return true;
+var r=document.head||document.documentElement;if(!r)return false;var s=document.createElement('style');
+s.id='qelapp-css';s.textContent=%r;r.appendChild(s);return true;}
+if(!add()){new MutationObserver(function(m,o){if(add())o.disconnect();}).observe(document,{childList:true,subtree:true});}
+})();""" % HIDE_CSS
 
 
 def make_profile(parent=None, storage: Optional[str] = None) -> QWebEngineProfile:
@@ -45,7 +49,7 @@ def make_profile(parent=None, storage: Optional[str] = None) -> QWebEngineProfil
     prof.setCachePath(path + "/cache")
     prof.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
     prof.setHttpUserAgent(prof.httpUserAgent() + f" QELApp/{__version__}")
-    for name, src, point in (("qelapp-app", APP_JS, QWebEngineScript.InjectionPoint.DocumentCreation),
+    for name, src, point in (("qelapp-app", APP_JS + CSS_JS, QWebEngineScript.InjectionPoint.DocumentCreation),
                              ("qelapp-css", CSS_JS, QWebEngineScript.InjectionPoint.DocumentReady)):
         sc = QWebEngineScript()
         sc.setName(name)
