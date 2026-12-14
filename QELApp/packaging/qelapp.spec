@@ -49,7 +49,7 @@ else:
     exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="QELApp", console=False, upx=False)
     coll = COLLECT(exe, a.binaries, a.datas, name="QELApp", upx=False)
     app = BUNDLE(coll, name="QELApp.app", bundle_identifier="tw.qel.qelapp", version=ver,
-                 icon=str(root / "qelapp" / "assets" / "icon.png"),
+                 icon=str(root / "packaging" / "qelapp.icns"),
                  info_plist={"CFBundleDisplayName": "量子工程平台", "CFBundleName": "量子工程平台",
                              "CFBundleShortVersionString": ver, "NSHighResolutionCapable": True,
                              "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True,
