@@ -193,3 +193,23 @@ def test_selftest(tmp_path, qapp, capsys):
     out = tmp_path / "st.txt"
     assert run(str(out)) == 0
     assert "通過" in out.read_text(encoding="utf-8")
+
+
+def test_switching_pages_loading_bar_repaint_and_crash_reload(hub, tmp_path, qapp):
+    """0.2.1：換頁時有載入條、換回已開過的頁面會重畫（尺寸回到原樣）、網頁處理程序當掉自動重新載入。"""
+    w, _ = make_window(hub, tmp_path)
+    try:
+        for key in ("publish", "versions", "publish"):
+            w.open_section(key)
+            v = w.views[key]
+            assert loaded(v, "/")
+            assert until(lambda: w.loading.isHidden(), 10)
+        wait(200)
+        assert w.views["publish"].size() == w.stack.size()                 # 重畫的 1 像素已經還原
+        reloaded = []
+        w.views["publish"].loadStarted.connect(lambda: reloaded.append(1))
+        w._render_died("publish", None, 9)
+        assert not w.toast_bar.isHidden() and "重新載入" in w.toast_text.text()
+        assert until(lambda: bool(reloaded), 10)
+    finally:
+        close(w)

@@ -226,6 +226,13 @@ class MainWindow(QMainWindow):
         self.t_toast = QTimer(self)
         self.t_toast.setSingleShot(True)
         self.t_toast.timeout.connect(self.toast_bar.hide)
+        self.loading = QProgressBar()                           # 0.2.1：頁面載入中的細條（不再是一片空白不知道在幹嘛）
+        self.loading.setObjectName("loading")
+        self.loading.setTextVisible(False)
+        self.loading.setFixedHeight(3)
+        self.loading.setRange(0, 100)
+        self.loading.hide()
+        rv.addWidget(self.loading)
         self.stack = QStackedWidget()
         rv.addWidget(self.stack, 1)
         lay.addWidget(right, 1)
@@ -434,6 +441,7 @@ class MainWindow(QMainWindow):
         for b, n in ((self.b_back, "back"), (self.b_fwd, "forward"), (self.b_reload, "reload"), (self.b_ext, "external")):
             b.setIcon(icons.icon(n, t["text"]))
         self.stack.setStyleSheet(f"background:{t['page']}")
+        self.loading.setStyleSheet(theme.loading_css(t))
         for v in self.views.values():
             v.page().setBackgroundColor(QColor(t["page"]))
         if self.login:
@@ -493,6 +501,9 @@ class MainWindow(QMainWindow):
             v.titleChanged.connect(lambda t, k=key: self._title_changed(k))
             v.urlChanged.connect(lambda u, k=key: self._url_changed(k, u))
             v.loadFinished.connect(lambda ok, k=key: self._load_finished(k, ok))
+            v.loadStarted.connect(lambda k=key: self._load_progress(k, 5))
+            v.loadProgress.connect(lambda n, k=key: self._load_progress(k, n))
+            v.page().renderProcessTerminated.connect(lambda st, code, k=key: self._render_died(k, st, code))
             self.views[key] = v
             if self.theme:
                 v.page().setBackgroundColor(QColor(self.theme["page"]))
@@ -506,6 +517,8 @@ class MainWindow(QMainWindow):
             v.setUrl(url)
         self.stack.setCurrentWidget(v)
         self.current_key = key
+        self._load_progress(key, 100 if v.property("qel_loaded") else 5)
+        QTimer.singleShot(0, lambda v=v: self._repaint(v))
         self._select_nav(key)
         self._title_changed(key)
         if self.s["last_section"] != key:
@@ -540,7 +553,38 @@ class MainWindow(QMainWindow):
             # Hub 的登入頁跑出來 = token 失效
             QTimer.singleShot(0, lambda: self.ask_login("登入已過期，請重新登入"))
 
+    def _load_progress(self, key: str, n: int) -> None:
+        if key != self.current_key:
+            return
+        if n >= 100:
+            self.loading.hide()
+        else:
+            self.loading.setValue(max(5, n))
+            self.loading.show()
+
+    def _repaint(self, v: View) -> None:
+        """0.2.1：Windows 上 QtWebEngine 從 QStackedWidget 的隱藏頁換回來，有時只畫出一片空白，要尺寸變一下才會重畫。
+        換頁後讓網頁的高度先少 1 像素再還原，逼它重新合成一張畫面（看不出來）。"""
+        if v is not self.stack.currentWidget():
+            return
+        sz = self.stack.size()
+        v.resize(sz.width(), max(1, sz.height() - 1))
+        QTimer.singleShot(30, lambda: v is self.stack.currentWidget() and v.resize(self.stack.size()))
+
+    def _render_died(self, key: str, status, code: int) -> None:
+        """網頁的處理程序當掉（記憶體不夠、顯示卡驅動）：不要留一片空白，自動重新載入。"""
+        v = self.views.get(key)
+        if v is None or self._quitting:
+            return
+        self.toast(f"「{by_key(key).title}」的網頁停止回應（代碼 {code}），已重新載入。常常這樣：左下角帳號 →「設定…」"
+                   "勾「網頁不用顯示卡加速」。", 12000)
+        QTimer.singleShot(500, v.reload)
+
     def _load_finished(self, key: str, ok: bool) -> None:
+        v = self.views.get(key)
+        if v is not None:
+            v.setProperty("qel_loaded", True)
+        self._load_progress(key, 100)
         if not ok and self.login and not self._checking:
             self._check_channels()                            # 載入失敗：馬上檢查通道
 
