@@ -106,7 +106,7 @@ def test_public_download_page_and_measure_pc_token(hub):
     assert code == 200 and "登入".encode() in page and "不常下載".encode() not in page
     code, info = _call(url + "/get/info")
     apps = {a["id"]: a for a in info["apps"]}
-    assert list(apps) == ["labcontrol", "lablogviewer", "hfss", "netmeter"] and info["downloads"] == []   # 1.0.18：模擬工具
+    assert list(apps) == ["qelapp", "labcontrol", "lablogviewer", "hfss", "netmeter"] and info["downloads"] == []   # 1.0.18 模擬；1.0.54 桌面版
     lc = {f["platform"]: f for f in apps["labcontrol"]["downloads"]}
     assert apps["labcontrol"]["version"] == "0.0.26" and lc["windows"]["notes"] == "新版"
     assert lc["windows"]["url"] == "/get/labcontrol/0.0.26/LabControl_v0.0.26_windows.exe"
@@ -319,8 +319,9 @@ def test_win_one_line_install_script_and_apps_plan(hub):
     p = state.platform
     p.add_release("labcontrol", "1.0.52", "LabControl_v1.0.52_windows-setup.exe", b"MZlc", "boss")
     p.add_release("lablogviewer", "2.1.6", "LabLogViewer_v2.1.6_windows-setup.exe", b"MZllv", "boss")
-    p.register_program("qelapp", {"name": "Bob's 平台", "prefixes": ["QELApp"], "github": "qelapp-v"}, "boss")
-    p.add_release("qelapp", "0.2.0", "QELApp_v0.2.0_windows-setup.exe", b"MZqel", "boss")
+    p.add_release("qelapp", "0.2.0", "QELApp_v0.2.0_windows-setup.exe", b"MZqel", "boss")     # 1.0.54：內建
+    p.register_program("specfit", {"name": "Bob's 工具", "prefixes": ["SpecFit"]}, "boss")
+    p.add_release("specfit", "1.0.0", "SpecFit_v1.0.0_windows-setup.exe", b"MZsf", "boss")
     p.add_release("qelapp", "0.2.0", "QELApp_v0.2.0_macos-arm64.dmg", b"dmg", "boss")
 
     def rows(q):
@@ -331,16 +332,16 @@ def test_win_one_line_install_script_and_apps_plan(hub):
     assert [r[0] for r in rows("")] == ["labcontrol", "lablogviewer"]          # 舊的一鍵安裝看到的不變
     assert [r[0] for r in rows("?apps=qelapp")] == ["qelapp"]
     assert [r[0] for r in rows("?apps=qelapp,labcontrol,nope,hub,setup,QELAPP")] == ["qelapp", "labcontrol"]
+    assert [r[0] for r in rows("?apps=specfit")] == ["specfit"]                    # 登記的程式也可以
     assert [r[2] for r in rows("?platform=macos&arch=arm64&apps=qelapp")] == ["QELApp_v0.2.0_macos-arm64.dmg"]
     assert rows("?apps=..%2F..") == []
 
     code, script = _call(url + "/get/win")
     text = script.decode()
     assert code == 200 and text.lstrip().startswith("#") and f"$base = '{url}'" in text
-    assert "$apps = @('labcontrol', 'lablogviewer', 'qelapp')" in text and "$ask = $true" in text
-    assert "'qelapp' = 'Bob''s 平台'" in text                                   # 單引號跳脫
-    code, info = _call(url + "/get/info")
-    assert info["github"] == "even99322/All_Lab"                                 # 1.0.53：下載頁的「從 GitHub 安裝」
+    assert "$apps = @('qelapp', 'labcontrol', 'lablogviewer', 'specfit')" in text and "$ask = $true" in text
+    assert "'specfit' = 'Bob''s 工具'" in text                                  # 單引號跳脫
+    assert "'qelapp' = '平台（量子工程平台（桌面版））'" in text
     assert "Get-FileHash -Algorithm SHA256" in text and "/SILENT" in text and "Read-Host" in text
     assert "exit" not in text.lower().replace("exitcode", "")                    # iex 裡 exit 會關掉視窗
     assert "__" not in text.replace("__BASE__", "")                              # 範本都換掉了
@@ -356,10 +357,34 @@ def test_win_one_line_install_script_and_apps_plan(hub):
     code, script = _call(url + "/get/mac?apps=qelapp")                          # Mac 腳本也能指定
     assert 'QEL_APPS:-qelapp}' in script.decode() and "&apps=${APPS// /,}" in script.decode()
     code, script = _call(url + "/get/mac")
-    assert 'QEL_APPS:-labcontrol lablogviewer}' in script.decode()
+    assert 'QEL_APPS:-qelapp labcontrol lablogviewer}' in script.decode()
     req = urllib.request.Request(url + "/get/win", headers={"Host": "evil'; Remove-Item x; '"})
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as resp:
         assert b"Remove-Item x" not in resp.read()                              # Host 標頭不會變成程式碼
+
+
+def test_qelapp_is_builtin_and_synced_from_github(hub):
+    """1.0.54：量子工程平台桌面版跟量測、讀檔一樣是內建程式：GitHub 的 qelapp-v<版本> 自動抓到 NAS，下載頁、更新推播都有。"""
+    from labhub import github_sync
+    from labhub.packages import identify_binary
+
+    url, state, owner, alice, ac = hub
+    assert "qelapp-v" in github_sync.PREFIXES
+    for n in ("QELApp_v0.2.0_windows-setup.exe", "QELApp_v0.2.0_macos-arm64.dmg"):
+        r = identify_binary(n)
+        assert (r["target"], r["version"]) == ("qelapp", "0.2.0")
+    g = github_sync.guess("QELApp_v0.2.0_macos-x86_64.dmg")
+    assert g is not None and g["target"] == "qelapp"
+    p = state.platform
+    with pytest.raises(Exception):                                         # 不能再拿來登記
+        p.register_program("qelapp", {"name": "x", "prefixes": ["QELAppX"]}, "boss")
+    p.add_release("qelapp", "0.2.1", "QELApp_v0.2.1_windows-setup.exe", b"MZnew", "boss")
+    code, info = _call(url + "/get/info")
+    assert [a["id"] for a in info["apps"]][0] == "qelapp"
+    code, w = _call(url + "/get/watch?app=qelapp&version=0.2.0&wait=0")
+    assert code == 200 and w["changed"] and w["app"]["version"] == "0.2.1"   # 桌面版的程式內更新
+    code, f = _call(url + "/get/qelapp/0.2.1/QELApp_v0.2.1_windows-setup.exe")
+    assert code == 200 and f == b"MZnew"                                    # 不用登入就能下載
 
 
 def test_llv_pets_zip_is_optional_in_the_plan(hub):

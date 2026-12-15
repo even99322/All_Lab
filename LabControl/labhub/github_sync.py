@@ -25,7 +25,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .packages import PackageError, binary_prefixes, identify_binary
 
-PREFIXES = ("labcontrol-v", "hub-v", "lablogviewer-v", "hfss-v", "netmeter-v")   # 1.0.17 模擬工具；1.0.30 流量監看；1.0.36 Hub 分開發佈
+PREFIXES = ("labcontrol-v", "hub-v", "lablogviewer-v", "hfss-v", "netmeter-v",   # 1.0.17 模擬；1.0.30 流量監看；1.0.36 Hub
+            "qelapp-v")                                                           # 1.0.54：量子工程平台桌面版
 CACHE_S = 60.0
 AUTO_EVERY_S = 30 * 60.0
 RETRY_FAILED_S = 24 * 3600.0          # 1.0.32：自動模式下載 / 暫存失敗的檔，24 小時內不再自動重抓（避免每 30 分鐘重下載同一個大檔）
@@ -107,7 +108,7 @@ class GithubSync:
         if not force and self._cache and time.time() - self._cache[0] < CACHE_S:
             return self._cache[1]
         try:
-            with self._open(f"{self.api}/repos/{self.repo}/releases?per_page=30") as r:
+            with self._open(f"{self.api}/repos/{self.repo}/releases?per_page=100") as r:
                 data = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             raise GithubError(f"GitHub 回應 {e.code}（{e.reason}）") from None

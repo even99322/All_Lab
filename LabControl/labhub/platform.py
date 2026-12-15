@@ -73,12 +73,17 @@ DEFAULT_MODULES: Dict[str, Dict[str, Any]] = {
                  "description": "裝在每台電腦：連到實驗室網段（192.168.50.x）時記錄這台的網路用量，在 Hub「網路用量」頁看",
                  "note": "Windows：下載安裝程式執行（要管理員同意一次，才能分內網 / 外網 / VPN），裝好在背景執行、開機自動啟動；"
                          "macOS：打開 .dmg，把 App 拖到「應用程式」後打開一次。之後程式會自己更新。圖示是紅色眼睛。"},
+    # 1.0.54：量子工程平台桌面版（QELApp_v<版本>_windows-setup.exe / _macos-<晶片>.dmg）：跟量測、讀檔一樣是內建程式，
+    # Hub 從 GitHub（qelapp-v<版本>）自動抓到 NAS，電腦上的程式再從 NAS 更新
+    "qelapp": {"name": "平台", "kind": "app", "app": "量子工程平台（桌面版）", "order": 1,
+               "description": "桌面版的 Hub 與論文庫：實驗室內網 / VPN 自動切換、登入一次、量測結束通知",
+               "note": "Windows：執行安裝程式，不用管理員；Mac：打開 .dmg，把 App 拖到「應用程式」。之後程式會自己更新。"},
 }
 #: 下載頁 /get 列出、不用登入就能下載的獨立程式
-APPS = ("labcontrol", "lablogviewer", "hfss", "netmeter")     # 1.0.18：模擬工具；1.0.30：流量監看
+APPS = ("qelapp", "labcontrol", "lablogviewer", "hfss", "netmeter")   # 1.0.18 模擬；1.0.30 流量監看；1.0.54 桌面版
 #: 1.0.50：內建的可發佈程式（發佈者可以被指定）；不用登入就能下載的內建代號；不能拿來登記的代號
-BUILTIN_PROGRAMS = ("labcontrol", "lablogviewer", "hfss", "netmeter", "setup", "llvpets")
-PUBLIC_BUILTIN = ("labcontrol", "lablogviewer", "setup", "llvpets", "hfss", "netmeter")
+BUILTIN_PROGRAMS = ("qelapp", "labcontrol", "lablogviewer", "hfss", "netmeter", "setup", "llvpets")
+PUBLIC_BUILTIN = ("qelapp", "labcontrol", "lablogviewer", "setup", "llvpets", "hfss", "netmeter")
 PROTECTED_IDS = ("hub", "paperlib", "papers", "monitor", "launcher", "catalog", "nodes", "console", "admin",
                  "get", "api", "info", "watch", "feed", "mac", "publish")
 

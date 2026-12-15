@@ -97,7 +97,7 @@ jobs:
           $v = "${{ steps.v.outputs.version }}"
           $setup = (Resolve-Path "dist/QELApp_v${v}_windows-setup.exe").Path
           $log = "$env:RUNNER_TEMP\hub.log"
-          $hub = Start-Process python -ArgumentList @("../LabControl/tools/serve_test_hub.py", "$env:RUNNER_TEMP\hub", "18765", "--program=qelapp:QELApp:QELApp", "`"$setup`"") -RedirectStandardOutput $log -RedirectStandardError "$env:RUNNER_TEMP\hub.err" -PassThru -WindowStyle Hidden
+          $hub = Start-Process python -ArgumentList @("../LabControl/tools/serve_test_hub.py", "$env:RUNNER_TEMP\hub", "18765", "`"$setup`"") -RedirectStandardOutput $log -RedirectStandardError "$env:RUNNER_TEMP\hub.err" -PassThru -WindowStyle Hidden
           for ($i = 0; $i -lt 90; $i++) { Start-Sleep 1; if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "ready") { break } }
           Get-Content $log
           $base = "http://127.0.0.1:18765"
