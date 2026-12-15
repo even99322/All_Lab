@@ -70,6 +70,11 @@ QProgressBar#prog::chunk{{background:{t['accent']};border-radius:2px}}
 """
 
 
+def loading_css(t: Dict[str, str]) -> str:
+    return (f"QProgressBar#loading{{border:none;background:{t['page']};max-height:3px}}"
+            f"QProgressBar#loading::chunk{{background:{t['accent']}}}")
+
+
 def banner_css(t: Dict[str, str], kind: str) -> str:
     bg, fg = (t["err_bg"], t["err_fg"]) if kind == "error" else (t["info_bg"], t["info_fg"])
     return (f"QFrame#banner{{background:{bg};border:none;border-bottom:1px solid {t['line']}}}"
