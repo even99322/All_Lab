@@ -42,9 +42,6 @@ ol li { margin:2px 0; }
 .cmd.small button { padding:4px 10px; font-size:.85rem; }
 kbd { font:600 .8rem/1 system-ui,sans-serif; border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:2px 6px; background:var(--panel); }
 .howto { font-size:.88rem; color:var(--muted); margin:0; }
-.gh { border-top:1px solid var(--line); padding-top:10px; }
-.gh summary { cursor:pointer; color:var(--accent); font-size:.92rem; }
-.gh p { margin:8px 0; }
 </style>
 </head>
 <body>
@@ -112,26 +109,17 @@ const warn = {
 fetch("/get/info").then(r => r.json()).then(info => {
   const apps = info.apps || [];
   const su = info.setup;
-  const gh = /^[\w.-]+\/[\w.-]+$/.test(info.github || "") ? info.github : "";   // 1.0.53：直接從 GitHub 安裝
-  const raw = gh ? `https://raw.githubusercontent.com/${gh}/main/install` : "";
-  const ghWin = raw ? `powershell -c "[Net.ServicePointManager]::SecurityProtocol='Tls12';irm ${raw}/win.ps1|iex"` : "";
-  const ghMac = raw ? `curl -fsSL ${raw}/mac.sh | bash` : "";
-  const ghNote = (cmd, what) => cmd ? `<details class="gh"><summary>在家或走 VPN？改從 GitHub 下載（不經過 NAS）</summary>
-      <p class="muted">${what}直接從實驗室的 GitHub 發佈下載：不經過 NAS、不用 VPN 的流量，沒有網路連到實驗室也能裝；一樣檢查 sha256、不會被擋。
-      這一行也可以傳給還沒裝的人。之後的更新還是從平台來（實驗室內網或 VPN）。</p>
-      ${cmdBox(cmd)}</details>` : "";
   if (OS === "macos") {                               // Mac：終端機一行安裝（curl 下載不會「已損毀」）
     const box = document.getElementById("setup");
     const cmd = `curl -fsSL ${location.origin}/get/mac | bash`;
-    box.innerHTML = `<div><h2>Mac 一鍵安裝　<span class="ver">量測＋讀檔</span></h2>
+    box.innerHTML = `<div><h2>Mac 一鍵安裝　<span class="ver">平台＋量測＋讀檔</span></h2>
       <p class="muted">打開「終端機」，貼上下面這一行按 Enter：從實驗室的 NAS 下載這台 Mac 晶片的最新版，裝到「應用程式」。</p></div>
       ${cmdBox(cmd)}
-      <ul><li>只裝一個：在指令前面加 <code>QEL_APPS=labcontrol</code> 或 <code>QEL_APPS=lablogviewer</code>（例如 <code>curl -fsSL ${esc(location.origin)}/get/mac | QEL_APPS=labcontrol bash</code>）。</li>
+      <ul><li>只裝一個：在 <code>bash</code> 前面加 <code>QEL_APPS=qelapp</code>、<code>QEL_APPS=labcontrol</code> 或 <code>QEL_APPS=lablogviewer</code>（例如 <code>curl -fsSL ${esc(location.origin)}/get/mac | QEL_APPS=labcontrol bash</code>）。</li>
       <li>讀檔的桌面寵物（約 220 MB）是選擇性的：安裝時會問要不要下載；不想被問就在 <code>bash</code> 前加 <code>QEL_PETS=1</code>（要）或 <code>QEL_PETS=0</code>（不要）。之後也能在讀檔程式的「設定 → 寵物」下載。</li>
       <li>用瀏覽器下載 .dmg 打開時說「已損毀，無法打開」？這是 Mac 對「從網路下載、沒有付費簽章」的程式的阻擋，檔案沒有壞。
       用上面這一行安裝就不會；已經拖進「應用程式」的，在終端機執行：<br><code>xattr -dr com.apple.quarantine "/Applications/Lab Control.app" "/Applications/LabLogViewer.app"</code></li>
-      <li>裝好之後兩個程式都會自己收到更新，不用再回來下載。</li></ul>
-      ${ghNote(ghMac, "打開「終端機」貼上這一行：")}`;
+      <li>裝好之後兩個程式都會自己收到更新，不用再回來下載。</li></ul>`;
     box.hidden = false;
   }
   const winApps = apps.filter(a => (a.downloads || []).some(f => f.platform === "windows" && isSetupExe(f)));
@@ -143,8 +131,7 @@ fetch("/get/info").then(r => r.json()).then(info => {
       <ul><li>PowerShell 直接從實驗室的 NAS 下載、檢查 sha256、裝在你的使用者資料夾（不需要系統管理員）。不經過瀏覽器，所以沒有「不常下載」，也沒有「Windows 已保護您的電腦」。</li>
       <li>只裝一個：用下面那個程式卡片上的指令。裝好之後程式都會自己收到更新，不用再回來下載。</li>
       <li>讀檔的桌面寵物（約 220 MB）是選擇性的：裝讀檔時會問要不要下載，之後也能在讀檔程式的「設定 → 寵物」下載。</li>
-      ${su ? `<li>也可以下載舊的一鍵安裝程式 <a href="${esc(su.url)}">QELSetup ${esc(su.version)}</a>（${mb(su.size)}；用瀏覽器下載會被提醒「不常下載」）。</li>` : ""}</ul>
-      ${ghNote(ghWin, "按 Win＋R 貼上這一行：")}`;
+      ${su ? `<li>也可以下載舊的一鍵安裝程式 <a href="${esc(su.url)}">QELSetup ${esc(su.version)}</a>（${mb(su.size)}；用瀏覽器下載會被提醒「不常下載」）。</li>` : ""}</ul>`;
     box.hidden = false;
   }
   let h = "";

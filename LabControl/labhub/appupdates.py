@@ -227,7 +227,7 @@ def pets_file(plat) -> Optional[Dict[str, Any]]:
 MAC_SCRIPT = r"""#!/bin/bash
 # 量子工程平台 Mac 安裝（從實驗室 NAS）：在「終端機」貼上
 #     curl -fsSL __BASE__/get/mac | bash
-# 下載量測（Lab Control）與讀檔（LabLogViewer）這台 Mac 晶片的最新版、檢查 sha256、裝到「應用程式」。
+# 下載平台桌面版（QELApp）、量測（Lab Control）與讀檔（LabLogViewer）這台 Mac 晶片的最新版、檢查 sha256、裝到「應用程式」。
 # 用 curl 下載不會被標成「從網路下載」，所以不會出現「已損毀，無法打開」。只裝一個：QEL_APPS=labcontrol
 # 其他程式（1.0.52）：網址加 ?apps=，例如 curl -fsSL __BASE__/get/mac?apps=qelapp | bash
 # 讀檔程式的桌面寵物（約 220 MB）會問要不要下載；不問直接決定：QEL_PETS=1（要）或 QEL_PETS=0（不要）
@@ -291,8 +291,11 @@ main "$@"
 """
 
 
+MAC_APPS = ("qelapp", "labcontrol", "lablogviewer")      # 1.0.54：Mac 一行安裝預設也裝平台桌面版
+
+
 def mac_script(base: str, apps: Optional[List[str]] = None) -> str:
-    names = " ".join(apps) if apps else " ".join(SETUP_APPS)
+    names = " ".join(apps) if apps else " ".join(MAC_APPS)
     return MAC_SCRIPT.replace("__BASE__", base.rstrip("/")).replace("__APPS__", names)
 
 

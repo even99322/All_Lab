@@ -25,31 +25,17 @@
   `powershell -c "irm http://192.168.50.2:8765/get/win?apps=qelapp | iex"` 按 Enter（Hub 1.0.52 起；
   拿掉 `?apps=qelapp` 會列出全部程式讓你選）。PowerShell 直接從 NAS 下載、檢查 sha256、安靜安裝，
   不經過瀏覽器，所以沒有「不常下載」也沒有 SmartScreen。裝在 `%LOCALAPPDATA%\Programs\QELApp`，不需要管理員。
-- **不經過 NAS（在家、沒開 VPN）**：直接從 GitHub 發佈下載安裝，一樣不會跳警告——
-  Windows（Win＋R）：`powershell -c "$env:QEL_APPS='qelapp';[Net.ServicePointManager]::SecurityProtocol='Tls12';irm https://raw.githubusercontent.com/even99322/All_Lab/main/install/win.ps1|iex"`；
-  Mac（終端機）：`curl -fsSL https://raw.githubusercontent.com/even99322/All_Lab/main/install/mac.sh | QEL_APPS=qelapp bash`。
-  拿掉 `QEL_APPS` 會列出全部程式（見 repo 的 `install/`）。
 - 也可以直接執行 `QELApp_v<版本>_windows-setup.exe`（用瀏覽器下載會被提醒，SmartScreen 按「其他資訊 → 仍要執行」）。
 - **macOS**：打開 `QELApp_v<版本>_macos-<晶片>.dmg`，把 App 拖到「應用程式」，第一次用右鍵「打開」。
   從瀏覽器下載說「已損毀」時：`xattr -dr com.apple.quarantine "/Applications/QELApp.app"`。
 - 網頁黑畫面（舊電腦的顯示卡）：左下角帳號 →「設定…」→ 勾「網頁不用顯示卡加速」→ 重開程式。
 - 設定與登入資料：Windows `%APPDATA%\QELApp`、macOS `~/Library/Application Support/QELApp`。
 
-## 站長：在 Hub 登記（只做一次）
+## 怎麼到 NAS 上（Hub 1.0.54 起是內建程式）
 
-Hub「發佈程式」→「程式」→「＋ 新增程式」：
-
-| 欄位 | 填 |
-| --- | --- |
-| 代號 | `qelapp` |
-| 名稱 | 平台程式 |
-| 程式名稱 | 量子工程平台 |
-| 說明 | 桌面版的 Hub 與論文庫：兩條通道自動切換、量測結束通知 |
-| 安裝說明 | Windows：執行安裝程式，不用管理員；Mac：.dmg 拖到「應用程式」 |
-| 檔名前綴 | `QELApp` |
-| GitHub 標籤前綴 | `qelapp-v` |
-
-之後控制台「從 GitHub 取得新版」就會抓 `qelapp-v<版本>` 的發佈；Hub 不用更新。
+跟量測、讀檔一樣：GitHub 發佈 `qelapp-v<版本>` 一建立，Hub 控制台「從 GitHub 取得新版」（自動模式每 30 分鐘）就會抓到 NAS；
+電腦上的桌面版收到推播後從 NAS 下載更新，新電腦從 NAS 的下載頁或 Win＋R 一行安裝。不用在「發佈程式」頁登記
+（1.0.54 以前登記過的 `qelapp` 可以留著，不影響）。
 
 ## 開發
 
