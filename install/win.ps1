@@ -32,7 +32,9 @@
     # 每個程式最新的發佈（GitHub 發佈清單，新到舊；找不到就再翻一頁）
     $rows = @(); $pets = $null; $rels = @()
     for ($page = 1; $page -le 3; $page++) {
-      $got = @(Invoke-RestMethod -UseBasicParsing -Headers $hdr -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page")
+      # PowerShell 5.1 的 Invoke-RestMethod 把 JSON 陣列當成「一個」物件輸出：先存起來再用管線攤開
+      $resp = Invoke-RestMethod -UseBasicParsing -Headers $hdr -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page"
+      $got = @($resp | ForEach-Object { $_ })
       $rels += $got
       $missing = @($todo | Where-Object { $t = $_.tag; -not ($rels | Where-Object { $_.tag_name -like "$t*" }) })
       if (-not $missing.Count -or $got.Count -lt 100) { break }
