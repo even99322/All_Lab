@@ -235,6 +235,20 @@ def lan_subnets(data: Path) -> List[str]:
     return nets or ["192.168.50.0/24"]
 
 
+def peer_subnets(data: Path) -> List[str]:
+    """1.0.52：另一間實驗室經校內路由直接連 NAS 的網段（Hub「限流與壓縮設定」的「其他實驗室網段」）：記成區網。"""
+    cfg = (_read_json(data / "traffic.json").get("cfg") or {})
+    nets: List[str] = []
+    for s in cfg.get("peer_subnets") or []:
+        try:
+            n = str(ipaddress.ip_network(str(s), strict=False))
+        except ValueError:
+            continue
+        if n not in nets:
+            nets.append(n)
+    return nets[:20]
+
+
 def hosts(data: Path, lan: Sequence[str]) -> List[str]:
     nets = [ipaddress.ip_network(n) for n in lan]
     out = []
@@ -257,16 +271,18 @@ def write_status(data: Path, st: Dict[str, Any]) -> None:
 
 def once(acc: Accounting, data: Path, mode: str, ifaces_fn=interfaces, default_fn=default_iface) -> Dict[str, Any]:
     lan = lan_subnets(data)
-    ext, tun = pick_ifaces(ifaces_fn(), lan, default_fn())
+    peers = [n for n in peer_subnets(data) if n not in lan]
+    ext, tun = pick_ifaces(ifaces_fn(), lan, default_fn())         # 網卡只看本實驗室的網段
     if not ext:
         raise RuntimeError("找不到 NAS 接實驗室網段的網卡")
-    hs = hosts(data, lan)
+    count = lan + peers                                            # 1.0.52：另一間實驗室直接連過來的也記成區網
+    hs = hosts(data, count)
     st: Dict[str, Any] = {"t": time.time(), "ok": True, "mode": mode, "ifaces": ext, "tun": tun, "lan": lan,
-                          "hosts": hs, "pid": os.getpid()}
+                          "peers": peers, "hosts": hs, "pid": os.getpid()}
     for v in (4, 6):
         if not acc.cmd[v]:
             continue
-        rules = wanted_rules(ext, tun, lan, hs, v == 6)
+        rules = wanted_rules(ext, tun, count, hs, v == 6)
         st[f"rebuilt{v}"] = acc.ensure(v, rules)
         st[f"v{v}"] = acc.read(v, rules)
     return st

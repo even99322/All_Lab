@@ -21,7 +21,7 @@ h2 { font-size:1.15rem; margin:0; }
   font-size:1.05rem; font-weight:700; padding:12px 16px; border-radius:10px; text-align:center; }
 .big small { font-weight:400; opacity:.85; }
 .alt { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:.88rem; }
-.alt a, .links a, .muted a { color:var(--accent); }
+.alt a, .links a, .muted a, .howto a, .setup a { color:var(--accent); }
 .muted { color:var(--muted); font-size:.88rem; margin:0; }
 .ver { color:var(--muted); font-size:.85rem; }
 ol { margin:0; padding-left:1.3em; font-size:.92rem; }
@@ -35,7 +35,12 @@ ol li { margin:2px 0; }
 .setup code { font-size:.85rem; word-break:break-all; }
 .cmd { display:flex; gap:8px; align-items:center; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
 .cmd code { flex:1; font-size:.95rem; }
-.cmd button { border:0; background:var(--accent); color:var(--on); border-radius:8px; padding:6px 12px; font:inherit; cursor:pointer; }
+.cmd button { border:0; background:var(--accent); color:var(--on); border-radius:8px; padding:6px 12px; font:inherit; cursor:pointer; flex:none; }
+.cmd.small { padding:6px 8px 6px 10px; }
+.cmd.small code { font-size:.8rem; }
+.cmd.small button { padding:4px 10px; font-size:.85rem; }
+kbd { font:600 .8rem/1 system-ui,sans-serif; border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:2px 6px; background:var(--panel); }
+.howto { font-size:.88rem; color:var(--muted); margin:0; }
 </style>
 </head>
 <body>
@@ -60,11 +65,31 @@ const ARCH = {universal2: "Apple 晶片與 Intel", arm64: "Apple 晶片（M1–M
 const label = f => f.platform === "windows" ? "Windows" : "Mac" + (f.arch ? "・" + ARCH[f.arch] : "");
 // Mac：universal 最優先，再來 Apple 晶片
 const rank = f => f.platform !== "macos" ? 0 : ({universal2: 0, arm64: 1, x86_64: 2}[f.arch] ?? 3);
+const winCmd = apps => `powershell -c "irm ${location.origin}/get/win${apps ? "?apps=" + apps : ""} | iex"`;
+const isSetupExe = f => /\.exe$/i.test(f.name) && /setup/i.test(f.name);
+// http 的網頁沒有 navigator.clipboard（只有 https / localhost 才有）→ 用選取＋execCommand
+function copyText(t) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+  const ta = document.createElement("textarea");
+  ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  return ok ? Promise.resolve() : Promise.reject(new Error("copy"));
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-copy]");
+  if (!b) return;
+  copyText(b.dataset.copy).then(() => { b.textContent = "已複製"; setTimeout(() => { b.textContent = "複製"; }, 2000); },
+                                () => { b.textContent = "請手動選取"; });
+});
+const cmdBox = (cmd, cls) => `<div class="cmd${cls ? " " + cls : ""}"><code>${esc(cmd)}</code><button type="button" data-copy="${esc(cmd)}">複製</button></div>`;
 const steps = {
   windows: [
-    "按最上面的「Windows 一鍵安裝」（量測＋讀檔一起裝），或下面各自的「下載 Windows 版」。",
-    "下載完打開它，照畫面按「下一步」：一鍵安裝會從實驗室的 NAS 下載兩個程式的最新版並裝好（裝在你的使用者資料夾，不需要系統管理員）。",
-    "如果出現「Windows 已保護您的電腦」：按「其他資訊」→「仍要執行」。",
+    "按鍵盤的 Win＋R，貼上最上面的指令，按 Enter（只裝一個程式：用那個程式卡片上的指令）。",
+    "視窗會列出平台上的程式：直接按 Enter 全部安裝，或輸入編號只裝幾個。程式從實驗室的 NAS 下載、裝在你的使用者資料夾，不需要系統管理員。",
+    "看到「全部裝好了」按 Enter 關閉。從開始功能表或桌面打開程式。",
     "第一次開啟後用論文庫的帳號登入（量測：工具列「平台 ▾ → 登入」）。之後有新版，程式會自己提示並更新。",
   ],
   macos: [
@@ -74,9 +99,9 @@ const steps = {
   ],
 };
 const warn = {
-  windows: `<b>瀏覽器說「不常下載，開啟前請確定您信任…」？</b>這是實驗室自己做的程式、沒有向微軟買程式碼簽章，下載的人少，瀏覽器就會這樣提醒，檔案本身沒有問題。<br>
-    Edge：在下載清單把滑鼠移到這個檔案 →「…」→「保留」→「顯示更多」→「仍要保留」。Chrome：「保留」。<br>
-    只有第一次會遇到：裝好之後的更新由程式自己下載，不會再經過瀏覽器。`,
+  windows: `<b>不會再看到「不常下載」「Windows 已保護您的電腦」</b>：用 Win＋R 指令安裝時，檔案由 PowerShell 直接從 NAS 下載，不經過瀏覽器，Windows 不會把它當成「從網路下載的檔案」。<br>
+    已經用瀏覽器下載了 .exe：Edge 在下載清單「…」→「保留」→「顯示更多」→「仍要保留」；執行時按「其他資訊」→「仍要執行」。這是實驗室自己做、沒有付費簽章的程式，檔案本身沒有問題。<br>
+    裝好之後的更新由程式自己下載，不會再經過瀏覽器。`,
   macos: `<b>Mac 說「已損毀，無法打開」或「無法驗證開發者」？</b>實驗室的程式沒有向 Apple 付費簽章，用瀏覽器下載的就會被擋，檔案沒有壞。
     用最上面的一行指令安裝就不會；已經裝了的，在終端機執行 <code>xattr -dr com.apple.quarantine "/Applications/Lab Control.app"</code>（讀檔改成 LabLogViewer.app）。只有第一次需要，之後的更新由程式自己下載。`,
 };
@@ -88,24 +113,24 @@ fetch("/get/info").then(r => r.json()).then(info => {
     const cmd = `curl -fsSL ${location.origin}/get/mac | bash`;
     box.innerHTML = `<div><h2>Mac 一鍵安裝　<span class="ver">量測＋讀檔</span></h2>
       <p class="muted">打開「終端機」，貼上下面這一行按 Enter：從實驗室的 NAS 下載這台 Mac 晶片的最新版，裝到「應用程式」。</p></div>
-      <div class="cmd"><code id="maccmd">${esc(cmd)}</code><button id="copycmd">複製</button></div>
+      ${cmdBox(cmd)}
       <ul><li>只裝一個：在指令前面加 <code>QEL_APPS=labcontrol</code> 或 <code>QEL_APPS=lablogviewer</code>（例如 <code>curl -fsSL ${esc(location.origin)}/get/mac | QEL_APPS=labcontrol bash</code>）。</li>
       <li>讀檔的桌面寵物（約 220 MB）是選擇性的：安裝時會問要不要下載；不想被問就在 <code>bash</code> 前加 <code>QEL_PETS=1</code>（要）或 <code>QEL_PETS=0</code>（不要）。之後也能在讀檔程式的「設定 → 寵物」下載。</li>
       <li>用瀏覽器下載 .dmg 打開時說「已損毀，無法打開」？這是 Mac 對「從網路下載、沒有付費簽章」的程式的阻擋，檔案沒有壞。
       用上面這一行安裝就不會；已經拖進「應用程式」的，在終端機執行：<br><code>xattr -dr com.apple.quarantine "/Applications/Lab Control.app" "/Applications/LabLogViewer.app"</code></li>
       <li>裝好之後兩個程式都會自己收到更新，不用再回來下載。</li></ul>`;
     box.hidden = false;
-    document.getElementById("copycmd").onclick = () => navigator.clipboard.writeText(cmd).then(() => {
-      document.getElementById("copycmd").textContent = "已複製"; });
   }
-  if (su && OS !== "mobile" && OS !== "macos") {
+  const winApps = apps.filter(a => (a.downloads || []).some(f => f.platform === "windows" && isSetupExe(f)));
+  if (OS !== "mobile" && OS !== "macos" && winApps.length) {   // 1.0.52：Win+R 一行安裝（不經過瀏覽器，沒有「不常下載」）
     const box = document.getElementById("setup");
-    box.innerHTML = `<div><h2>Windows 一鍵安裝　<span class="ver">量測＋讀檔 · ${esc(su.version)}</span></h2>
-      <p class="muted">一個小安裝程式：從實驗室的 NAS 下載量測（Lab Control）與讀檔（LabLogViewer）的最新版並安裝，可以只勾其中一個。</p></div>
-      <a class="big" href="${esc(su.url)}">⬇ 下載 Windows 一鍵安裝 <small>${mb(su.size)}</small></a>
-      <ul><li>裝好之後兩個程式都會自己收到更新推播、在程式裡更新，不用再回來下載。</li>
-      <li>讀檔的桌面寵物（約 220 MB）是選擇性的元件，預設不勾；要的話在「選擇元件」勾「讀檔的桌面寵物圖檔」，之後也能在讀檔程式的「設定 → 寵物」下載。</li>
-      <li>好記的網址：<code>${esc(location.origin)}/get/setup</code></li></ul>`;
+    box.innerHTML = `<div><h2>Windows 一鍵安裝　<span class="ver">不會跳「不常下載」警告</span></h2>
+      <p class="muted">按 <kbd>Win</kbd>＋<kbd>R</kbd>，貼上下面這一行，按 Enter。會列出平台上的程式（${winApps.map(a => esc(a.name)).join("、")}），直接按 Enter 全部安裝，或輸入編號只裝幾個。</p></div>
+      ${cmdBox(winCmd(""))}
+      <ul><li>PowerShell 直接從實驗室的 NAS 下載、檢查 sha256、裝在你的使用者資料夾（不需要系統管理員）。不經過瀏覽器，所以沒有「不常下載」，也沒有「Windows 已保護您的電腦」。</li>
+      <li>只裝一個：用下面那個程式卡片上的指令。裝好之後程式都會自己收到更新，不用再回來下載。</li>
+      <li>讀檔的桌面寵物（約 220 MB）是選擇性的：裝讀檔時會問要不要下載，之後也能在讀檔程式的「設定 → 寵物」下載。</li>
+      ${su ? `<li>也可以下載舊的一鍵安裝程式 <a href="${esc(su.url)}">QELSetup ${esc(su.version)}</a>（${mb(su.size)}；用瀏覽器下載會被提醒「不常下載」）。</li>` : ""}</ul>`;
     box.hidden = false;
   }
   let h = "";
@@ -116,6 +141,11 @@ fetch("/get/info").then(r => r.json()).then(info => {
     h += `<section class="card"><div><h2>${esc(a.name)}　<span class="ver">${esc(a.app)}${a.version ? " · " + esc(a.version) : ""}</span></h2>
       <p class="muted">${esc(a.description)}</p>${a.note ? `<p class="muted" style="font-size:.85rem">${esc(a.note)}</p>` : ""}</div>`;
     if (OS === "mobile") h += `<p class="muted">手機請用<a href="/portal">平台網頁</a>。程式要在 Windows 或 Mac 上下載。</p>`;
+    else if (OS === "windows" && mine.some(isSetupExe)) {          // 1.0.52：Windows 先給指令，瀏覽器下載放後面
+      const f = mine.find(isSetupExe);
+      h += `<p class="howto">按 <kbd>Win</kbd>＋<kbd>R</kbd> 貼上，按 Enter：</p>${cmdBox(winCmd(a.id), "small")}
+        <p class="howto">${esc(f.version)} · ${mb(f.size)}　或<a href="${esc(f.url)}">用瀏覽器下載 .exe</a>（會被提醒「不常下載」）</p>`;
+    }
     else if (mine.length) h += `<a class="big" href="${esc(mine[0].url)}">⬇ 下載 ${esc(label(mine[0]))} 版 <small>${esc(mine[0].version)} · ${mb(mine[0].size)}</small></a>`;
     else if (dl.length && dl.every(f => f.platform === "windows")) h += `<p class="empty">只有 Windows 版。</p>`;
     else if (!dl.length && a.code) h += `<a class="big" href="${esc(a.code.url)}">⬇ 下載 Python 版（zip） <small>${esc(a.code.version)} · ${mb(a.code.size)}</small></a>`;

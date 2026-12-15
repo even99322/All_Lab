@@ -162,3 +162,20 @@ def test_hub_counts_compresses_and_limits(hub):
     tr.save(force=True)
     assert tf.Traffic(state.cfg.data_dir).cfg["limits"]["data"]["rate_kbps"] == 50
     assert tr.view(7)["ports"]
+
+
+def test_peer_subnets_count_as_lan(tmp_path):
+    """1.0.52：另一間實驗室經校內路由直接連過來（不走 VPN）：它的內網、或做 NAT 時它路由器的外網 IP，都算區網。"""
+    tr = tf.Traffic(tmp_path)
+    assert tr.client_class("192.168.10.11")[0] == "local"           # 還沒設定：看起來像轉送
+    assert tr.client_class("11.22.33.153")[0] == "wan"
+    cfg = tr.set_config({"peer_subnets": ["192.168.10.0/24", "11.22.33.153", "bad", "192.168.50.0/24"]})
+    assert cfg["peer_subnets"] == ["192.168.10.0/24", "11.22.33.153/32"]   # 跟區網網段重複的、格式錯的略過
+    assert cfg["lan_subnets"] == ["192.168.50.0/24"]
+    assert tr.client_class("192.168.10.11") == ("lan", "192.168.10.11")
+    assert tr.client_class("11.22.33.153")[0] == "lan"
+    assert tr.client_class("11.22.33.154")[0] == "wan"
+    assert not tr.is_remote(tr.client_class("192.168.10.11")[0])
+    tr2 = tf.Traffic(tmp_path)                                       # 存檔後重新載入還在
+    assert tr2.cfg["peer_subnets"] == ["192.168.10.0/24", "11.22.33.153/32"]
+    assert tr2.client_class("192.168.10.11")[0] == "lan"

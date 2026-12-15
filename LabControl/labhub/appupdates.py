@@ -168,17 +168,41 @@ def _plan_file(plat, mid: str, platform: str, arch: str) -> Optional[Dict[str, A
     return files[0]
 
 
-def setup_plan(plat, platform: str = "windows", arch: str = "x86_64", pets: bool = False) -> str:
+_NOT_APPS = ("setup", "llvpets")
+
+
+def plan_apps(plat, apps: Any = None) -> List[str]:
+    """1.0.52：清單要列哪些程式。沒指定 → 量測、讀檔（舊的一鍵安裝 QELSetup 只認這兩個）；
+    ?apps=qelapp,labcontrol → 只列這幾個（內建或「發佈程式」頁登記的程式，認不得的略過）。"""
+    if apps is None or apps == "":
+        return list(SETUP_APPS)
+    items = apps if isinstance(apps, (list, tuple)) else re.split(r"[\s,]+", str(apps))
+    mods = plat.modules()
+    out: List[str] = []
+    for a in items:
+        a = str(a).strip().lower()
+        if re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,39}", a) and a in mods and a not in _NOT_APPS and a not in out:
+            out.append(a)
+    return out[:12]
+
+
+def win_apps(plat) -> List[str]:
+    """/get/win 沒指定程式時列出來讓人選的：下載頁上有 Windows 安裝程式的全部程式（量測、讀檔、平台…）。"""
+    return [mid for mid in plat.apps() if mid not in _NOT_APPS and _plan_file(plat, mid, "windows", "x86_64")]
+
+
+def setup_plan(plat, platform: str = "windows", arch: str = "x86_64", pets: bool = False, apps: Any = None) -> str:
     """一鍵安裝讀的清單（純文字，一行一個程式）：
         app|版本|檔名|大小|sha256|網址路徑
     Windows：每個程式最新的安裝程式（*setup*.exe，Inno Setup，能用 /SILENT 安裝）；
     macOS（?platform=macos&arch=arm64|x86_64）：最新的 .dmg（同晶片優先），給 /get/mac 安裝腳本。
     pets（?pets=1，0.0.30 的一鍵安裝、Mac 腳本、讀檔程式）：多一行 pets|…，讀檔的寵物圖檔 zip。
-    舊的一鍵安裝（1.0.0）不帶 pets=1，不會看到這行。"""
+    舊的一鍵安裝（1.0.0）不帶 pets=1，不會看到這行。
+    apps（?apps=qelapp,labcontrol，1.0.52）：只列這幾個程式（見 plan_apps）。"""
     platform = "macos" if str(platform).lower().startswith("mac") else "windows"
     arch = "arm64" if str(arch).lower() in ("arm64", "aarch64") else "x86_64"
     lines = [f"# QEL setup plan v1 ({platform} {arch}): app|version|file|size|sha256|path"]
-    for mid in SETUP_APPS:
+    for mid in plan_apps(plat, apps):
         f = _plan_file(plat, mid, platform, arch)
         if f is not None:
             lines.append("|".join([mid, f["version"], f["name"], str(f.get("size", 0)), f.get("sha256", ""),
@@ -205,16 +229,17 @@ MAC_SCRIPT = r"""#!/bin/bash
 #     curl -fsSL __BASE__/get/mac | bash
 # 下載量測（Lab Control）與讀檔（LabLogViewer）這台 Mac 晶片的最新版、檢查 sha256、裝到「應用程式」。
 # 用 curl 下載不會被標成「從網路下載」，所以不會出現「已損毀，無法打開」。只裝一個：QEL_APPS=labcontrol
+# 其他程式（1.0.52）：網址加 ?apps=，例如 curl -fsSL __BASE__/get/mac?apps=qelapp | bash
 # 讀檔程式的桌面寵物（約 220 MB）會問要不要下載；不問直接決定：QEL_PETS=1（要）或 QEL_PETS=0（不要）
 set -euo pipefail
 # 變數一律 ${VAR}：macOS 的 bash 3.2 會把 $VAR 後面緊接的中文位元組當成變數名稱的一部分
 main() {
-  local BASE="__BASE__" APPS="${QEL_APPS:-labcontrol lablogviewer}" ARCH DEST TMP PLAN
+  local BASE="__BASE__" APPS="${QEL_APPS:-__APPS__}" ARCH DEST TMP PLAN
   ARCH=$(uname -m); [ "${ARCH}" = "arm64" ] || ARCH="x86_64"
   DEST="/Applications"; [ -w "${DEST}" ] || DEST="${HOME}/Applications"; mkdir -p "${DEST}"
   TMP=$(mktemp -d); trap "rm -rf '${TMP}'" EXIT
   echo "量子工程平台：${BASE}（${ARCH}）→ ${DEST}"
-  PLAN=$(curl -fsSL "${BASE}/get/setup.txt?platform=macos&arch=${ARCH}&pets=1")
+  PLAN=$(curl -fsSL "${BASE}/get/setup.txt?platform=macos&arch=${ARCH}&pets=1&apps=${APPS// /,}")
   local n=0 app ver name size sha path mnt src dst PETS_LINE="" WANT
   while IFS='|' read -r app ver name size sha path; do
     case "${app}" in ""|\#*) continue ;; esac
@@ -248,7 +273,7 @@ main() {
     y|Y|yes|YES|1) install_pets "${BASE}" "${TMP}" "${PETS_LINE}" ;;
     *) [ -z "${PETS_LINE}" ] || echo "（沒有下載桌面寵物：之後可以在讀檔程式的「設定 → 寵物」下載）" ;;
   esac
-  echo "完成。之後兩個程式都會自己收到更新。"
+  echo "完成。之後程式都會自己收到更新。"
 }
 install_pets() {
   local BASE="${1}" TMP="${2}" ver name size sha path PETS
@@ -266,8 +291,123 @@ main "$@"
 """
 
 
-def mac_script(base: str) -> str:
-    return MAC_SCRIPT.replace("__BASE__", base.rstrip("/"))
+def mac_script(base: str, apps: Optional[List[str]] = None) -> str:
+    names = " ".join(apps) if apps else " ".join(SETUP_APPS)
+    return MAC_SCRIPT.replace("__BASE__", base.rstrip("/")).replace("__APPS__", names)
+
+
+# ---- Windows 一行安裝（1.0.52）-------------------------------------------------------------------------
+# 按 Win+R 貼上 powershell -c "irm http://<NAS>:8765/get/win | iex"。用 PowerShell 下載的檔案沒有
+# 「從網路下載」的標記（Mark of the Web），所以沒有瀏覽器的「不常下載」、也沒有 SmartScreen「已保護您的電腦」。
+# 腳本要能在 Windows 內建的 PowerShell 5.1 跑：不用 emoji（主控台字型沒有）、不用 exit（會關掉視窗）。
+WIN_SCRIPT = r"""# 量子工程平台 Windows 安裝（從實驗室 NAS）：按 Win+R，貼上這一行按 Enter
+#     powershell -c "irm __BASE__/get/win | iex"
+# 列出平台上的程式讓你選（Enter = 全部），下載最新版、檢查 sha256、安裝到你的使用者資料夾（不需要系統管理員）。
+# 只裝某幾個：網址加 ?apps=，例如 __BASE__/get/win?apps=qelapp
+& {
+  $ErrorActionPreference = 'Stop'
+  $ProgressPreference = 'SilentlyContinue'
+  $base = '__BASE__'
+  $ask = __ASK__
+  $apps = @(__APPS__)
+  $names = @{ __NAMES__ }
+  $pause = -not $env:QEL_NOPAUSE
+  $tmp = Join-Path $env:TEMP ('qel-setup-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  try {
+    Write-Host ''
+    Write-Host '  量子工程平台  安裝 / 更新' -ForegroundColor Cyan
+    Write-Host "  來源：$base"
+    Write-Host ''
+    if ($env:QEL_APPS) { $apps = @($env:QEL_APPS -split '[\s,]+' | Where-Object { $_ }); $ask = $false }
+    if (-not $apps.Count) { throw '平台上找不到要裝的程式（站長還沒有上傳 Windows 安裝程式，或 ?apps= 寫錯）。' }
+    $plan = (Invoke-WebRequest -UseBasicParsing -Uri ("$base/get/setup.txt?pets=1&apps=" + ($apps -join ','))).Content
+    $rows = @(); $pets = $null
+    foreach ($ln in ($plan -split "`n")) {
+      $ln = $ln.Trim()
+      if (-not $ln -or $ln.StartsWith('#')) { continue }
+      $c = $ln.Split('|')
+      if ($c.Count -lt 6) { continue }
+      $r = [pscustomobject]@{ app = $c[0]; ver = $c[1]; file = $c[2]; size = [double]$c[3]; sha = $c[4]; path = $c[5]
+                              name = $(if ($names[$c[0]]) { $names[$c[0]] } else { $c[0] }) }
+      if ($r.app -eq 'pets') { $pets = $r } else { $rows += $r }
+    }
+    if (-not $rows.Count) { throw '平台上還沒有這些程式的 Windows 安裝程式。' }
+    $i = 0
+    foreach ($r in $rows) { $i++; Write-Host ('  [{0}] {1}  {2}  ({3:N0} MB)' -f $i, $r.name, $r.ver, ($r.size / 1MB)) }
+    Write-Host ''
+    $sel = $rows
+    if ($ask -and $rows.Count -gt 1) {
+      $a = Read-Host '  要裝哪些？直接按 Enter = 全部；或輸入編號，例如 1,3'
+      if ($a -and $a.Trim()) {
+        $sel = @()
+        foreach ($t in ($a -split '[\s,]+')) {
+          $n = 0
+          if ([int]::TryParse($t, [ref]$n) -and $n -ge 1 -and $n -le $rows.Count -and $sel -notcontains $rows[$n - 1]) { $sel += $rows[$n - 1] }
+        }
+        if (-not $sel.Count) { throw '沒有選到程式。' }
+      }
+    }
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    foreach ($r in $sel) {
+      $f = Join-Path $tmp $r.file
+      Write-Host ('  下載 {0} {1} ...' -f $r.name, $r.ver)
+      Invoke-WebRequest -UseBasicParsing -Uri ($base + $r.path) -OutFile $f
+      $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower()
+      if ($r.sha -and $h -ne $r.sha.ToLower()) { throw ('{0} 的檢查碼不符：下載不完整，請再試一次。' -f $r.file) }
+      Write-Host ('  安裝 {0} ...' -f $r.name)
+      $p = Start-Process -FilePath $f -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/SP-' -Wait -PassThru
+      if ($p.ExitCode -ne 0) { throw ('{0} 安裝失敗（代碼 {1}）。' -f $r.name, $p.ExitCode) }
+      Write-Host ('  完成：{0} {1}' -f $r.name, $r.ver) -ForegroundColor Green
+    }
+    if ($pets -and ($sel | Where-Object { $_.app -eq 'lablogviewer' })) {
+      $want = $env:QEL_PETS
+      if (-not $want -and $ask) { $want = Read-Host ('  要下載讀檔程式的桌面寵物嗎？（約 {0:N0} MB，之後也能在讀檔程式的「設定 → 寵物」下載）[y/N]' -f ($pets.size / 1MB)) }
+      if ($want -match '^(y|yes|1)$') {
+        $z = Join-Path $tmp $pets.file
+        Write-Host '  下載桌面寵物 ...'
+        Invoke-WebRequest -UseBasicParsing -Uri ($base + $pets.path) -OutFile $z
+        if ($pets.sha -and (Get-FileHash -Algorithm SHA256 -LiteralPath $z).Hash.ToLower() -ne $pets.sha.ToLower()) { throw '桌面寵物的檢查碼不符。' }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $d = Join-Path $env:LOCALAPPDATA 'LabLogViewer\pets'; $n = $d + '.new'
+        New-Item -ItemType Directory -Path (Split-Path $d) -Force | Out-Null
+        if (Test-Path -LiteralPath $n) { Remove-Item -LiteralPath $n -Recurse -Force }
+        [IO.Compression.ZipFile]::ExtractToDirectory($z, $n)
+        if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
+        Move-Item -LiteralPath $n -Destination $d
+        Write-Host ('  完成：桌面寵物 {0}' -f $pets.ver) -ForegroundColor Green
+      }
+    }
+    Write-Host ''
+    Write-Host '  全部裝好了：從開始功能表或桌面打開。之後程式會自己收到更新。' -ForegroundColor Green
+  } catch {
+    Write-Host ''
+    Write-Host ('  安裝沒有完成：' + $_.Exception.Message) -ForegroundColor Red
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+  if ($pause) { Write-Host ''; Read-Host '  按 Enter 關閉' | Out-Null }
+}
+"""
+
+
+def _ps(s: str) -> str:
+    """PowerShell 單引號字串（站長填的程式名稱可能有 '）。"""
+    return "'" + re.sub(r"[\x00-\x1f]", " ", str(s)).replace("'", "''") + "'"
+
+
+def win_script(plat, base: str, apps: Any = None) -> str:
+    chosen = plan_apps(plat, apps) if apps else win_apps(plat)
+    mods = plat.modules()
+    def label(mid: str) -> str:
+        m = mods.get(mid) or {}
+        name, app = str(m.get("name") or mid), str(m.get("app") or "")
+        return f"{name}（{app}）" if app and app not in (mid, name) else name
+
+    names = "; ".join(f"{_ps(m)} = {_ps(label(m))}" for m in chosen)
+    return (WIN_SCRIPT.replace("__BASE__", base.rstrip("/").replace("'", ""))
+            .replace("__ASK__", "$false" if apps else "$true")
+            .replace("__APPS__", ", ".join(_ps(m) for m in chosen))
+            .replace("__NAMES__", names))
 
 
 def public_file(name: str) -> bool:

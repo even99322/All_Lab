@@ -181,3 +181,28 @@ def test_agent_netacct_container_spec():
     assert ag.ensure_netacct() == "started"
     cfg.netacct = False
     assert ag.ensure_netacct() == "off"
+
+
+def test_peer_subnets_counted_as_lan_but_not_used_for_ifaces(tmp_path):
+    """1.0.52：其他實驗室網段（traffic.json 的 peer_subnets）記成區網，但不拿來挑網卡、也不寫進 lan（所在實驗室用的）。"""
+    (tmp_path / "traffic.json").write_text(json.dumps({"cfg": {"lan_subnets": ["192.168.50.0/24"],
+                                                              "peer_subnets": ["192.168.10.0/24", "x"]}}))
+    assert na.peer_subnets(tmp_path) == ["192.168.10.0/24"]
+
+    class Acc:
+        cmd = {4: ["iptables"], 6: []}
+        seen = {}
+
+        def ensure(self, v, rules):
+            self.seen[v] = rules
+            return False
+
+        def read(self, v, rules):
+            return {}
+
+    acc = Acc()
+    st = na.once(acc, tmp_path, "test", ifaces_fn=lambda: {"eth0": "192.168.50.2", "eth1": "192.168.10.200"},
+                 default_fn=lambda: "eth0")
+    assert st["lan"] == ["192.168.50.0/24"] and st["peers"] == ["192.168.10.0/24"] and st["ifaces"] == ["eth0"]
+    lan_rules = [a for n, a in acc.seen[4][na.CHAIN_IN] if n == "lan"]
+    assert ["-i", "eth0", "-s", "192.168.10.0/24"] in lan_rules and ["-i", "eth0", "-s", "192.168.50.0/24"] in lan_rules

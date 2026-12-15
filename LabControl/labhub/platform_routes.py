@@ -534,7 +534,7 @@ def _get_setup_plan(h: Handler) -> None:
 
     q = h._query()
     body = setup_plan(_plat(h), q.get("platform", "windows"), q.get("arch", "x86_64"),
-                      pets=q.get("pets", "") in ("1", "true", "yes")).encode("utf-8")
+                      pets=q.get("pets", "") in ("1", "true", "yes"), apps=q.get("apps") or None).encode("utf-8")
     h.send_response(200)
     h.send_header("Content-Type", "text/plain; charset=utf-8")
     h.send_header("Content-Length", str(len(body)))
@@ -543,19 +543,42 @@ def _get_setup_plan(h: Handler) -> None:
     h.wfile.write(body)
 
 
-@route("GET", r"/get/mac(?:\.sh)?", auth=False)
-def _get_mac_script(h: Handler) -> None:
-    """Mac 安裝腳本：curl -fsSL http://<NAS>:8765/get/mac | bash（用 curl 下載，不會「已損毀」）。"""
-    from .appupdates import mac_script
-
+def _script_base(h: Handler) -> str:
     host = h.headers.get("Host") or f"{h.server.server_address[0]}:{h.server.server_address[1]}"
-    body = mac_script(f"{h.scheme}://{host}").encode("utf-8")
+    if not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]{1,200}", host):            # 腳本裡的網址：只收主機名稱與埠
+        host = f"{h.server.server_address[0]}:{h.server.server_address[1]}"
+    return f"{h.scheme}://{host}"
+
+
+def _send_script(h: Handler, body: bytes, ctype: str) -> None:
     h.send_response(200)
-    h.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
+    h.send_header("Content-Type", ctype)
     h.send_header("Content-Length", str(len(body)))
     h.send_header("Cache-Control", "no-store")
     h.end_headers()
     h.wfile.write(body)
+
+
+@route("GET", r"/get/mac(?:\.sh)?", auth=False)
+def _get_mac_script(h: Handler) -> None:
+    """Mac 安裝腳本：curl -fsSL http://<NAS>:8765/get/mac | bash（用 curl 下載，不會「已損毀」）。
+    1.0.52：?apps=qelapp → 預設裝這幾個（還是可以用 QEL_APPS 改）。"""
+    from .appupdates import mac_script, plan_apps
+
+    apps = h._query().get("apps")
+    body = mac_script(_script_base(h), plan_apps(_plat(h), apps) if apps else None).encode("utf-8")
+    _send_script(h, body, "text/x-shellscript; charset=utf-8")
+
+
+@route("GET", r"/get/win(?:\.ps1)?", auth=False)
+def _get_win_script(h: Handler) -> None:
+    """1.0.52：Windows 一行安裝：Win+R 貼上 powershell -c "irm http://<NAS>:8765/get/win | iex"。
+    PowerShell 下載的檔案沒有「從網路下載」的標記，所以沒有瀏覽器的「不常下載」與 SmartScreen 警告。
+    ?apps=qelapp,labcontrol → 只裝這幾個、不問；沒指定 → 列出有 Windows 安裝程式的全部程式讓人選。"""
+    from .appupdates import win_script
+
+    body = win_script(_plat(h), _script_base(h), h._query().get("apps") or None).encode("utf-8")
+    _send_script(h, body, "text/plain; charset=utf-8")
 
 
 @route("GET", r"/get/setup", auth=False)
