@@ -70,7 +70,7 @@ def make_window(hub, tmp_path, user="admin", pw="adminpw", net=None):
     from qelapp.ui.login import do_login
     from qelapp.ui.main import MainWindow
 
-    chans = [{"key": "lan", "name": "330 內網", "url": hub["base"]}, {"key": "vpn", "name": "VPN", "url": hub["base2"]}]
+    chans = [{"key": "lan", "name": "實驗室內網", "url": hub["base"]}, {"key": "vpn", "name": "VPN", "url": hub["base2"]}]
     s = Settings()
     s["channels"] = chans
     up = net if net is not None else {"lan": True, "vpn": True}
@@ -108,7 +108,30 @@ def test_pages_logged_in_nav_hidden_and_owner_menu(hub, tmp_path, qapp):
         st = js(w.views["papers"], "var x=new XMLHttpRequest();x.open('GET','/api/me',false);"
                                    "x.setRequestHeader('X-PL','1');x.send();x.status")
         assert st == 200
-        assert "👤 站長" in w.b_user.text() and "330 內網" in w.b_chan.text()
+        assert "站長" in w.b_user.text() and "實驗室內網" in w.b_chan.text()
+        assert "install" in keys and not w.nav.item(1).icon().isNull()           # 選單有圖示、有「安裝程式」
+        assert w.windowTitle().startswith("論文庫")                                 # 標題放在視窗上，不重複一條
+        w.toast("測試訊息", 200)
+        assert not w.toast_bar.isHidden() and w.toast_text.text() == "測試訊息"
+        assert until(lambda: w.toast_bar.isHidden(), 5)
+    finally:
+        close(w)
+
+
+def test_theme_follows_dark_and_light(hub, tmp_path, qapp, monkeypatch):
+    """0.2.0：側欄、橫幅跟著深色 / 淺色（Hub 網頁也是跟系統），網頁背景同色不會閃白。"""
+    from qelapp.ui import theme
+
+    monkeypatch.setenv("QELAPP_THEME", "dark")
+    w, _ = make_window(hub, tmp_path)
+    try:
+        assert w.theme["name"] == "dark" and theme.DARK["side"] in w.side.styleSheet()
+        v = w.views[w.current_key]
+        assert v.page().backgroundColor().name() == theme.DARK["page"]
+        monkeypatch.setenv("QELAPP_THEME", "light")
+        w._apply_theme()
+        assert w.theme["name"] == "light" and theme.LIGHT["side"] in w.side.styleSheet()
+        assert v.page().backgroundColor().name() == theme.LIGHT["page"]
     finally:
         close(w)
 
@@ -139,7 +162,7 @@ def test_channel_failover_reloads_pages_on_other_host(hub, tmp_path, qapp):
         up["lan"] = True
         assert w.cm.check() is None and w.cm.better == "lan"
         w._render_status()
-        assert not w.b_better.isHidden() and "330 內網" in w.b_better.text()
+        assert not w.b_better.isHidden() and "實驗室內網" in w.b_better.text()
         w._switch_better()
         assert loaded(v, "127.0.0.1") and w.cm.current == "lan" and w.b_better.isHidden()
     finally:

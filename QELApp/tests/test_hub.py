@@ -24,7 +24,7 @@ def test_ping(hub):
 
 
 def test_channels_on_real_hub(hub):
-    cm = ChannelManager([{"key": "lan", "name": "330 內網", "url": "http://127.0.0.1:9"},
+    cm = ChannelManager([{"key": "lan", "name": "實驗室內網", "url": "http://127.0.0.1:9"},
                          {"key": "vpn", "name": "VPN", "url": hub["base"]}])
     assert cm.start().new == "vpn" and cm.status["vpn"].hub
 

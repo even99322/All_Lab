@@ -10,7 +10,7 @@ from qelapp.hub import HubError
 from qelapp.secret import LoginStore, seal, unseal
 from qelapp.watch import MeasureWatcher, fmt_dur
 
-CH = [{"key": "lan", "name": "330 內網", "url": "http://lan"}, {"key": "vpn", "name": "VPN", "url": "http://vpn"}]
+CH = [{"key": "lan", "name": "實驗室內網", "url": "http://lan"}, {"key": "vpn", "name": "VPN", "url": "http://vpn"}]
 
 
 class Net:
@@ -28,13 +28,13 @@ class Net:
 def test_start_prefers_lan_then_vpn():
     net = Net(lan=True, vpn=True)
     cm = ChannelManager(CH, ping=net)
-    assert cm.start().new == "lan" and cm.base == "http://lan" and cm.name() == "330 內網"
+    assert cm.start().new == "lan" and cm.base == "http://lan" and cm.name() == "實驗室內網"
     net2 = Net(lan=False, vpn=True)
     cm2 = ChannelManager(CH, ping=net2)
     assert cm2.start().new == "vpn"
     cm3 = ChannelManager(CH, ping=Net())
     assert cm3.start().new is None and cm3.base == "" and cm3.name() == "離線"
-    assert "330 內網：✗" in cm3.describe()
+    assert "實驗室內網：✗" in cm3.describe()
 
 
 def test_failover_after_limit_and_back_only_on_request():
@@ -141,7 +141,10 @@ def test_login_store_and_settings(tmp_path, monkeypatch):
     s.save()
     s2 = Settings(tmp_path / "s.json")
     assert s2["channels"][0]["url"] == "http://10.0.0.2:8765" and s2["prefer"] == "lan"
+    s2["channels"] = [{"key": "lan", "name": "330 內網", "url": "http://10.0.0.2:8765"}]   # 0.1.0 存的名稱
+    s2.save()
+    assert Settings(tmp_path / "s.json")["channels"][0]["name"] == "實驗室內網"
     monkeypatch.setenv("QELAPP_HUBS", "http://a:1, http://b:2/")
     s3 = Settings(tmp_path / "s.json")
     assert [c["url"] for c in s3["channels"]] == ["http://a:1", "http://b:2"]
-    assert [c["name"] for c in s3["channels"]] == ["330 內網", "VPN"]
+    assert [c["name"] for c in s3["channels"]] == ["實驗室內網", "VPN"]

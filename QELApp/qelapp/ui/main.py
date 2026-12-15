@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QActionGroup, QDesktopServices, QFont, QIcon
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+from PyQt6.QtGui import QActionGroup, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
                              QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                             QMessageBox, QProgressBar, QPushButton, QStackedWidget, QStatusBar, QSystemTrayIcon,
+                             QMessageBox, QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QSystemTrayIcon,
                              QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__
@@ -20,6 +20,7 @@ from ..hub import HubClient, HubError
 from ..pages import PAPERLIB, Section, by_key, section_for_path, visible
 from ..secret import LoginStore
 from ..watch import MeasureWatcher
+from . import icons, theme
 from .bg import run_bg
 from .login import LoginDialog
 from .web import HUB_COOKIE, PL_COOKIE, View, hook_downloads, host_matcher, make_profile, set_cookie
@@ -28,13 +29,6 @@ ASSETS = Path(__file__).resolve().parent.parent / "assets"
 CHECK_MS = 10_000          # 通道檢查
 MEASURE_MS = 8_000         # 量測摘要
 UPDATE_MS = 60 * 60_000    # 更新檢查
-
-SIDEBAR_CSS = """
-QListWidget{background:#16181d;color:#aab1bb;border:none;outline:0;font-size:14px;padding:6px 0}
-QListWidget::item{padding:7px 14px;border-radius:7px;margin:1px 8px}
-QListWidget::item:selected{background:#1971c2;color:#fff}
-QListWidget::item:hover:!selected{background:#262a31;color:#fff}
-"""
 
 
 def app_icon() -> QIcon:
@@ -58,7 +52,7 @@ class SettingsDialog(QDialog):
             self.urls.append(e)
             f.addRow(f"{c['name']} 位址", e)
         self.prefer = QComboBox()
-        self.prefer.addItem("自動（330 內網優先，連不到走 VPN）", "auto")
+        self.prefer.addItem("自動（實驗室內網優先，連不到走 VPN）", "auto")
         for c in s["channels"]:
             self.prefer.addItem(f"只用 {c['name']}", c["key"])
         self.prefer.setCurrentIndex(max(0, self.prefer.findData(s["prefer"])))
@@ -123,91 +117,125 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        side = QWidget()
-        side.setStyleSheet("background:#16181d")
-        side.setFixedWidth(184)
+        # ---- 左側：品牌、上一頁 / 下一頁、選單、底下的連線 / 使用者 ----
+        side = QFrame()
+        side.setObjectName("side")
+        side.setFixedWidth(220)
+        self.side = side
         sv = QVBoxLayout(side)
-        sv.setContentsMargins(0, 10, 0, 8)
-        brand = QLabel(f"<img src='{(ASSETS / 'icon-32.png').as_posix()}' width=20 height=20>"
-                       f"&nbsp;<b style='color:#fff;font-size:15px'>{APP_NAME}</b>")
-        brand.setContentsMargins(14, 0, 0, 6)
-        sv.addWidget(brand)
+        sv.setContentsMargins(0, 14, 0, 8)
+        sv.setSpacing(0)
+        head = QHBoxLayout()
+        head.setContentsMargins(16, 0, 12, 0)
+        head.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(app_icon().pixmap(QSize(30, 30)))
+        head.addWidget(logo)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        b1 = QLabel(APP_NAME)
+        b1.setObjectName("brand")
+        self.brand_sub = QLabel("桌面版 " + __version__)
+        self.brand_sub.setObjectName("brandsub")
+        names.addWidget(b1)
+        names.addWidget(self.brand_sub)
+        head.addLayout(names, 1)
+        sv.addLayout(head)
+        tool = QWidget()
+        tool.setObjectName("tool")
+        th = QHBoxLayout(tool)
+        th.setContentsMargins(12, 10, 12, 6)
+        th.setSpacing(2)
+        self.b_back, self.b_fwd, self.b_reload, self.b_ext = (QToolButton(), QToolButton(), QToolButton(), QToolButton())
+        for b, tip in ((self.b_back, "上一頁（Alt＋←）"), (self.b_fwd, "下一頁（Alt＋→）"),
+                       (self.b_reload, "重新整理（F5）"), (self.b_ext, "用瀏覽器開這一頁")):
+            b.setToolTip(tip)
+            b.setIconSize(QSize(17, 17))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            th.addWidget(b)
+            if b is self.b_reload:
+                th.addStretch(1)
+        self.b_back.clicked.connect(self.go_back)
+        self.b_fwd.clicked.connect(self.go_forward)
+        self.b_reload.clicked.connect(self.reload)
+        self.b_ext.clicked.connect(lambda: self._view() and QDesktopServices.openUrl(self._view().url()))
+        for keys, fn in ((QKeySequence("Alt+Left"), self.go_back), (QKeySequence("Alt+Right"), self.go_forward),
+                         (QKeySequence(Qt.Key.Key_F5), self.reload), (QKeySequence("Ctrl+R"), self.reload)):
+            QShortcut(keys, self, activated=fn)
+        sv.addWidget(tool)
         self.nav = QListWidget()
-        self.nav.setStyleSheet(SIDEBAR_CSS)
+        self.nav.setObjectName("nav")
+        self.nav.setIconSize(QSize(18, 18))
+        self.nav.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav.setCursor(Qt.CursorShape.PointingHandCursor)
         self.nav.itemClicked.connect(self._nav_clicked)
         sv.addWidget(self.nav, 1)
+        foot = QFrame()
+        foot.setObjectName("foot")
+        fv = QVBoxLayout(foot)
+        fv.setContentsMargins(10, 8, 10, 0)
+        fv.setSpacing(2)
+        self.b_update = QPushButton()
+        self.b_update.setObjectName("update")
+        self.b_update.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.b_update.hide()
+        self.b_update.clicked.connect(self._update_dialog)
+        fv.addWidget(self.b_update)
+        self.progress = QProgressBar()
+        self.progress.setObjectName("prog")
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        self.progress.hide()
+        self.progressed.connect(self.progress.setValue)
+        fv.addWidget(self.progress)
+        self.b_chan = QToolButton()
+        self.b_chan.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.b_chan.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.b_chan.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.b_chan.setIconSize(QSize(10, 10))
+        self.chan_menu = QMenu(self)
+        self.b_chan.setMenu(self.chan_menu)
+        fv.addWidget(self.b_chan)
+        self.b_user = QToolButton()
+        self.b_user.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.b_user.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.b_user.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.b_user.setIconSize(QSize(26, 26))
+        self.user_menu = QMenu(self)
+        self.b_user.setMenu(self.user_menu)
+        fv.addWidget(self.b_user)
+        self.lbl_hub = QLabel()
+        self.lbl_hub.setObjectName("hubver")
+        fv.addWidget(self.lbl_hub)
+        sv.addWidget(foot)
         lay.addWidget(side)
 
+        # ---- 右側：橫幅（離線、可以換回內網、訊息）＋網頁 ----
         right = QWidget()
         rv = QVBoxLayout(right)
         rv.setContentsMargins(0, 0, 0, 0)
         rv.setSpacing(0)
-        bar = QWidget()
-        bar.setStyleSheet("background:#f6f7f9;border-bottom:1px solid #e1e4e8")
-        bh = QHBoxLayout(bar)
-        bh.setContentsMargins(8, 4, 8, 4)
-        self.b_back, self.b_fwd, self.b_reload = (QToolButton(), QToolButton(), QToolButton())
-        for b, t, tip in ((self.b_back, "◀", "上一頁"), (self.b_fwd, "▶", "下一頁"), (self.b_reload, "⟳", "重新整理")):
-            b.setText(t)
-            b.setToolTip(tip)
-            b.setAutoRaise(True)
-            bh.addWidget(b)
-        self.b_back.clicked.connect(lambda: self._view() and self._view().back())
-        self.b_fwd.clicked.connect(lambda: self._view() and self._view().forward())
-        self.b_reload.clicked.connect(lambda: self._view() and self._view().reload())
-        self.title = QLabel()
-        f = QFont()
-        f.setBold(True)
-        self.title.setFont(f)
-        bh.addWidget(self.title, 1)
-        self.b_better = QPushButton()
-        self.b_better.setStyleSheet("QPushButton{background:#e7f5ff;border:1px solid #74c0fc;border-radius:6px;padding:3px 10px}")
-        self.b_better.hide()
-        self.b_better.clicked.connect(self._switch_better)
-        bh.addWidget(self.b_better)
-        self.b_ext = QToolButton()
-        self.b_ext.setText("在瀏覽器開啟")
-        self.b_ext.setAutoRaise(True)
-        self.b_ext.clicked.connect(lambda: self._view() and QDesktopServices.openUrl(self._view().url()))
-        bh.addWidget(self.b_ext)
-        rv.addWidget(bar)
-        self.offline = QLabel()
-        self.offline.setWordWrap(True)
-        self.offline.setStyleSheet("background:#fff5f5;color:#c92a2a;padding:8px 14px;border-bottom:1px solid #ffc9c9")
-        self.offline.hide()
+        self.offline, self.offline_text, _ = self._banner("error")
         rv.addWidget(self.offline)
+        self.better_bar, self.better_text, self.b_better = self._banner("info", "切換")
+        self.b_better.clicked.connect(self._switch_better)
+        rv.addWidget(self.better_bar)
+        self.toast_bar, self.toast_text, _ = self._banner("info")
+        rv.addWidget(self.toast_bar)
+        self.t_toast = QTimer(self)
+        self.t_toast.setSingleShot(True)
+        self.t_toast.timeout.connect(self.toast_bar.hide)
         self.stack = QStackedWidget()
         rv.addWidget(self.stack, 1)
         lay.addWidget(right, 1)
         self.setCentralWidget(central)
-
-        sb = QStatusBar()
-        self.setStatusBar(sb)
-        self.b_chan = QToolButton()
-        self.b_chan.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.b_chan.setAutoRaise(True)
-        self.chan_menu = QMenu(self)
-        self.b_chan.setMenu(self.chan_menu)
-        sb.addWidget(self.b_chan)
-        self.lbl_hub = QLabel()
-        self.lbl_hub.setStyleSheet("color:#59636e")
-        sb.addWidget(self.lbl_hub)
-        self.progress = QProgressBar()
-        self.progress.setMaximumWidth(160)
-        self.progress.hide()
-        self.progressed.connect(self.progress.setValue)
-        sb.addPermanentWidget(self.progress)
-        self.b_update = QPushButton()
-        self.b_update.setStyleSheet("QPushButton{background:#2b8a3e;color:#fff;border-radius:6px;padding:2px 10px}")
-        self.b_update.hide()
-        self.b_update.clicked.connect(self._update_dialog)
-        sb.addPermanentWidget(self.b_update)
-        self.b_user = QToolButton()
-        self.b_user.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.b_user.setAutoRaise(True)
-        self.user_menu = QMenu(self)
-        self.b_user.setMenu(self.user_menu)
-        sb.addPermanentWidget(self.b_user)
+        self.theme: Dict[str, str] = {}
+        self._apply_theme()
+        try:
+            QApplication.styleHints().colorSchemeChanged.connect(lambda *_: self._apply_theme())
+        except AttributeError:
+            pass
 
         self.tray: Optional[QSystemTrayIcon] = None
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -281,7 +309,7 @@ class MainWindow(QMainWindow):
             self.store.clear()
         self.apply_login(r)
         if r.get("paperlib_error"):
-            self.statusBar().showMessage(f"論文庫沒有自動登入（{r['paperlib_error']}）：在論文庫分頁再登入一次", 10000)
+            self.toast(f"論文庫沒有自動登入（{r['paperlib_error']}）：在論文庫分頁再登入一次", 10000)
         return True
 
     def apply_login(self, r: Dict[str, Any], fetch_me: bool = False) -> None:
@@ -348,21 +376,90 @@ class MainWindow(QMainWindow):
         return any(s.key == key for _, items in visible(self.login.get("user") or {}) for s in items)
 
     def _build_nav(self) -> None:
+        t = self.theme
         self.nav.clear()
-        for group, items in visible(self.login.get("user") or {}):
+        for gi, (group, items) in enumerate(visible(self.login.get("user") or {})):
             h = QListWidgetItem(group)
             h.setFlags(Qt.ItemFlag.NoItemFlags)
             hf = QFont()
-            hf.setPointSizeF(max(8.0, hf.pointSizeF() * 0.85))
+            hf.setPointSizeF(max(7.5, hf.pointSizeF() * 0.82))
             hf.setBold(True)
             h.setFont(hf)
-            h.setForeground(Qt.GlobalColor.gray)
+            h.setForeground(QColor(t["muted"]))
+            h.setSizeHint(QSize(0, 24 if gi == 0 else 34))
+            h.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
             self.nav.addItem(h)
             for s in items:
-                it = QListWidgetItem(s.title)
+                it = QListWidgetItem(icons.icon(s.key, t["muted"], t["accent"]), "  " + s.title)
                 it.setData(Qt.ItemDataRole.UserRole, s.key)
+                it.setSizeHint(QSize(0, 34))
                 self.nav.addItem(it)
         self._select_nav(self.current_key)
+
+    # ---- 外觀 ------------------------------------------------------------------------------
+    def _banner(self, kind: str, button: str = ""):
+        bar = QFrame()
+        bar.setObjectName("banner")
+        bar.setProperty("kind", kind)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(16, 8, 10, 8)
+        h.setSpacing(10)
+        text = QLabel()
+        text.setWordWrap(True)
+        h.addWidget(text, 1)
+        btn = None
+        if button:
+            btn = QPushButton(button)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            h.addWidget(btn)
+        close = QToolButton()
+        close.setText("✕")
+        close.setToolTip("關閉")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.clicked.connect(bar.hide)
+        h.addWidget(close)
+        bar.hide()
+        return bar, text, btn
+
+    def _apply_theme(self) -> None:
+        t = theme.current()
+        if t == self.theme:
+            return
+        self.theme = t
+        self.side.setStyleSheet(theme.sidebar_css(t))
+        for bar in (self.offline, self.better_bar, self.toast_bar):
+            bar.setStyleSheet(theme.banner_css(t, bar.property("kind")))
+        for m in (self.chan_menu, self.user_menu):
+            m.setStyleSheet(theme.menu_css(t))
+        for b, n in ((self.b_back, "back"), (self.b_fwd, "forward"), (self.b_reload, "reload"), (self.b_ext, "external")):
+            b.setIcon(icons.icon(n, t["text"]))
+        self.stack.setStyleSheet(f"background:{t['page']}")
+        for v in self.views.values():
+            v.page().setBackgroundColor(QColor(t["page"]))
+        if self.login:
+            self._build_nav()
+        self._render_status()
+
+    def go_back(self) -> None:
+        v = self._view()
+        if v is not None:
+            v.back()
+
+    def go_forward(self) -> None:
+        v = self._view()
+        if v is not None:
+            v.forward()
+
+    def reload(self) -> None:
+        v = self._view()
+        if v is not None:
+            v.reload()
+
+    def toast(self, text: str, ms: int = 6000) -> None:
+        """畫面上方的訊息（以前在狀態列），幾秒後自己收起來。"""
+        self.toast_text.setText(text)
+        self.toast_bar.show()
+        self.t_toast.start(ms)
 
     def _select_nav(self, key: str) -> None:
         for i in range(self.nav.count()):
@@ -397,6 +494,8 @@ class MainWindow(QMainWindow):
             v.urlChanged.connect(lambda u, k=key: self._url_changed(k, u))
             v.loadFinished.connect(lambda ok, k=key: self._load_finished(k, ok))
             self.views[key] = v
+            if self.theme:
+                v.page().setBackgroundColor(QColor(self.theme["page"]))
             self.stack.addWidget(v)
             target = url or self._url_for(s)
             if target is not None:
@@ -429,12 +528,14 @@ class MainWindow(QMainWindow):
     def _title_changed(self, key: str) -> None:
         if key != self.current_key:
             return
+        self.setWindowTitle(f"{by_key(key).title} – {APP_NAME}")
         v = self.views.get(key)
-        s = by_key(key)
-        t = (v.title() if v is not None else "") or s.title
-        self.title.setText(s.title if not t or t.startswith("http") else f"{s.title}　·　{t}" if t != s.title else t)
+        h = v.history() if v is not None else None
+        self.b_back.setEnabled(bool(h and h.canGoBack()))
+        self.b_fwd.setEnabled(bool(h and h.canGoForward()))
 
     def _url_changed(self, key: str, url: QUrl) -> None:
+        self._title_changed(key)
         if url.path() == "/login" and self.is_ours(url) and self.login:
             # Hub 的登入頁跑出來 = token 失效
             QTimer.singleShot(0, lambda: self.ask_login("登入已過期，請重新登入"))
@@ -467,14 +568,14 @@ class MainWindow(QMainWindow):
         self.s["last_channel"] = ch.new or self.s["last_channel"]
         self.s.save()
         if not ch.new:
-            self._show_offline("連不到 Hub：330 內網與 VPN 都連不上。在實驗室外請開 Tailscale；恢復後會自動接上。")
+            self._show_offline("連不到平台：實驗室內網與 VPN 都連不上。在實驗室外請開 Tailscale；恢復後會自動接上。")
             return
         self.offline.hide()
         old = self.cm.channel(ch.old)
         old_host = urllib.parse.urlsplit(old.url).hostname if old else None
         self.client.base = self.cm.base
         if ch.old and self.login:
-            self.statusBar().showMessage(f"已切換到 {self.cm.name()}", 8000)
+            self.toast(f"已切換到 {self.cm.name()}", 6000)
         if not self.login:
             return
         new = QUrl(self.cm.base)
@@ -497,7 +598,7 @@ class MainWindow(QMainWindow):
         try:
             ch = self.cm.switch(key)
         except HubError as e:
-            self.statusBar().showMessage(str(e), 8000)
+            self.toast(str(e), 8000)
             return
         self._channel_changed(ch)
         self._render_status()
@@ -515,29 +616,31 @@ class MainWindow(QMainWindow):
         self._render_status()
 
     def _show_offline(self, text: str) -> None:
-        self.offline.setText(text)
+        self.offline_text.setText(text)
         self.offline.show()
 
     def _render_status(self, text: str = "") -> None:
+        t = self.theme or theme.current()
         cur = self.cm.current
-        color = {"lan": "#2b8a3e", "vpn": "#9c36b5"}.get(cur or "", "#2b8a3e") if cur else "#c92a2a"
+        color = {"vpn": t["vpn"]}.get(cur or "", t["ok"]) if cur else t["bad"]
         st = self.cm.status.get(cur) if cur else None
         ms = f"　{st.ms:.0f} ms" if st and st.ms is not None else ""
-        self.b_chan.setText(text or (f"● {self.cm.name()}{ms}" if cur else "● 離線"))
-        self.b_chan.setStyleSheet(f"QToolButton{{color:{color};font-weight:700}}")
-        self.b_chan.setToolTip(self.cm.describe())
+        self.b_chan.setIcon(icons.dot(color))
+        self.b_chan.setText(" " + (text or (f"{self.cm.name()}{ms}" if cur else "離線")))
+        self.b_chan.setToolTip(self.cm.describe() + "\n按一下可以選通道")
         m = self.chan_menu
         m.clear()
         grp = QActionGroup(m)
-        a = m.addAction("自動（330 內網優先）")
+        a = m.addAction("自動（實驗室內網優先，連不到走 VPN）")
         a.setCheckable(True)
         a.setChecked(self.cm.prefer == "auto")
         a.triggered.connect(lambda: self._choose_channel("auto"))
         grp.addAction(a)
         for c in self.cm.channels:
             stc = self.cm.status[c.key]
-            mark = "✓" if stc.ok else ("✗" if stc.checked else "?")
-            a = m.addAction(f"只用 {c.name}（{c.url}）{mark}")
+            mark = f"{stc.ms:.0f} ms" if stc.ok and stc.ms is not None else ("連不上" if stc.checked else "未偵測")
+            a = m.addAction(f"只用 {c.name}　{mark}")
+            a.setToolTip(c.url)
             a.setCheckable(True)
             a.setChecked(self.cm.prefer == c.key)
             a.triggered.connect(lambda _=False, k=c.key: self._choose_channel(k))
@@ -546,15 +649,21 @@ class MainWindow(QMainWindow):
         m.addAction("重新偵測", self._check_channels)
         m.addAction("設定位址…", self._settings)
         hub = (st.hub if st else "") or self.login.get("hub", "")
-        self.lbl_hub.setText(f"Hub {hub}" if hub else "")
+        self.lbl_hub.setText(f"Hub {hub}　·　桌面版 {__version__}" if hub else f"桌面版 {__version__}")
         if self.cm.better and self.login:
-            self.b_better.setText(f"{self.cm.name(self.cm.better)}可用，切換")
+            self.better_text.setText(f"{self.cm.name(self.cm.better)}連得到了：切換過去比較快（目前走 {self.cm.name()}；"
+                                     "切換會重新載入網頁，正在填的表單先存好）。")
+            self.b_better.setText(f"切換到{self.cm.name(self.cm.better)}")
             self.b_better.show()
+            self.better_bar.show()
         else:
             self.b_better.hide()
+            self.better_bar.hide()
         u = self.login.get("user") or {}
         name = u.get("display_name") or u.get("username")
-        self.b_user.setText(f"👤 {name}{'（站長）' if u.get('owner') else ''}" if name else "👤 未登入")
+        self.b_user.setIcon(icons.avatar(name or "?", t["avatar"] if name else t["muted"]))
+        self.b_user.setText(f" {name}{'　站長' if u.get('owner') else ''}" if name else " 未登入")
+        self.b_user.setToolTip("帳號、設定、結束程式")
         um = self.user_menu
         um.clear()
         if name:
@@ -596,7 +705,7 @@ class MainWindow(QMainWindow):
                 QSystemTrayIcon.MessageIcon.Information
             self.tray.showMessage(ev["title"], ev["body"], icon, 10000)
         else:
-            self.statusBar().showMessage(f"{ev['title']}　{ev['body']}", 15000)
+            self.toast(f"{ev['title']}　{ev['body']}", 15000)
 
     def _message_clicked(self) -> None:
         self.show_front()
@@ -613,10 +722,11 @@ class MainWindow(QMainWindow):
         def done(info, e) -> None:
             self.update_info = info
             if info:
-                self.b_update.setText(f"⬆ 更新到 {info['version']}")
+                self.b_update.setText(f"更新到 {info['version']}")
+                self.b_update.setIcon(icons.icon("update", "#ffffff"))
                 self.b_update.show()
                 if self.tray is not None:
-                    self.tray.showMessage(f"{APP_NAME} 有新版 {info['version']}", "按視窗右下角「更新」",
+                    self.tray.showMessage(f"{APP_NAME} 有新版 {info['version']}", "按視窗左下角「更新」",
                                           QSystemTrayIcon.MessageIcon.Information, 8000)
             else:
                 self.b_update.hide()
