@@ -524,7 +524,9 @@ def _get_info(h: Handler) -> None:
     from .appupdates import setup_info
 
     h._json({"name": "量子工程平台", "apps": all_apps(_plat(h)), "downloads": [], "zip": [],
-             "setup": setup_info(_plat(h)), "paperlib": _plat(h).paperlib_public, "hub": __version__})
+             "setup": setup_info(_plat(h)), "paperlib": _plat(h).paperlib_public, "hub": __version__,
+             # 1.0.53：下載頁的「從 GitHub 安裝」指令（repo 的 install/win.ps1、install/mac.sh）
+             "github": os.environ.get("LABHUB_GITHUB_REPO", "even99322/All_Lab")})
 
 
 @route("GET", r"/get/setup\.txt", auth=False)

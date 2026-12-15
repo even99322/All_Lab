@@ -339,6 +339,8 @@ def test_win_one_line_install_script_and_apps_plan(hub):
     assert code == 200 and text.lstrip().startswith("#") and f"$base = '{url}'" in text
     assert "$apps = @('labcontrol', 'lablogviewer', 'qelapp')" in text and "$ask = $true" in text
     assert "'qelapp' = 'Bob''s 平台'" in text                                   # 單引號跳脫
+    code, info = _call(url + "/get/info")
+    assert info["github"] == "even99322/All_Lab"                                 # 1.0.53：下載頁的「從 GitHub 安裝」
     assert "Get-FileHash -Algorithm SHA256" in text and "/SILENT" in text and "Read-Host" in text
     assert "exit" not in text.lower().replace("exitcode", "")                    # iex 裡 exit 會關掉視窗
     assert "__" not in text.replace("__BASE__", "")                              # 範本都換掉了
