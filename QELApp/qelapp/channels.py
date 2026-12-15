@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional
 from .hub import HubError, ping as _ping
 
 FAIL_LIMIT = 2
-PROBE_TIMEOUT = 2.0
+PROBE_TIMEOUT = 3.0           # 0.2.3：2 → 3 秒（328 經校內路由、剛開機網路還沒好）
 
 
 @dataclass
@@ -88,11 +88,16 @@ class ChannelManager:
     def probe(self, key: str) -> Status:
         c = self.channel(key)
         st = self.status.setdefault(key, Status())
-        try:
-            r = self._ping(c.url, PROBE_TIMEOUT)
-            ok, ms, err, hub = True, r.get("ms"), "", str(r.get("version") or "")
-        except HubError as e:
-            ok, ms, err, hub = False, None, str(e) or "連不上", ""
+        ok, ms, err, hub = False, None, "連不上", ""
+        for attempt in range(2):                         # 0.2.3：失敗馬上再試一次（第一個封包常常要等 ARP / 路由）
+            try:
+                r = self._ping(c.url, PROBE_TIMEOUT)
+                ok, ms, err, hub = True, r.get("ms"), "", str(r.get("version") or "")
+                break
+            except HubError as e:
+                err = str(e) or "連不上"
+            except Exception as e:  # noqa: BLE001 - 任何錯誤都要記下來，不要讓偵測的執行緒死掉
+                err = f"{type(e).__name__}: {e}"
         with self.lock:
             st.ok, st.ms, st.error, st.checked, st.hub = ok, ms, err, self._now(), hub
             st.fails = 0 if ok else st.fails + 1
@@ -104,7 +109,7 @@ class ChannelManager:
         for t in ts:
             t.start()
         for t in ts:
-            t.join(PROBE_TIMEOUT + 3)
+            t.join(PROBE_TIMEOUT * 2 + 3)
         return {k: self.status[k] for k in keys}
 
     def _first_ok(self, exclude: Optional[str] = None) -> Optional[str]:
@@ -159,7 +164,8 @@ class ChannelManager:
     def set_prefer(self, prefer: str) -> None:
         self.prefer = prefer if prefer in self.keys() else "auto"
 
-    def describe(self) -> str:
+    def describe(self, detail: bool = False) -> str:
+        """detail = True：連不上的寫出原因與位址（登入視窗、設定）。"""
         parts = []
         for c in self.channels:
             st = self.status[c.key]
@@ -167,6 +173,8 @@ class ChannelManager:
                 parts.append(f"{c.name}：未偵測")
             elif st.ok:
                 parts.append(f"{c.name}：✓ {st.ms:.0f} ms" if st.ms is not None else f"{c.name}：✓")
+            elif detail:
+                parts.append(f"{c.name}：✗ {st.error or '連不上'}（{c.url}）")
             else:
                 parts.append(f"{c.name}：✗")
-        return "　".join(parts)
+        return ("\n" if detail else "　").join(parts)

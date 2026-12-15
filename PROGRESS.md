@@ -12,7 +12,7 @@
 | LabLogViewer | 1.1.0 |
 | HFSS 自動化工具 | 3.9.5 |
 | QEL 流量監看 | 1.0.12 |
-| 量子工程平台（桌面版） | 0.2.2 |
+| 量子工程平台（桌面版） | 0.2.3 |
 
 ## 進行中
 
@@ -20,6 +20,7 @@
 
 ## 最近完成
 
+- [QELApp] 0.2.3：連不到 Hub 時顯示原因、偵測重試、`--diagnose` 連線診斷 — @even99322
 - [QELApp] 0.2.2：程式內更新後打不開（Failed to start embedded python interpreter）：安裝程式等程式真的結束才換檔案 — @even99322
 - [QELApp] 0.2.1：換頁空白（載入條、主題底色、換回時強制重畫、網頁處理程序當掉自動重載）— @even99322
 - [Hub] 1.0.54：QELApp 變內建程式（NAS 從 GitHub `qelapp-v` 自動抓、電腦從 NAS 裝與更新）；下載頁拿掉「改從 GitHub 下載」— @even99322

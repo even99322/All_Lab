@@ -3,6 +3,7 @@
     QELApp.exe                   開視窗（已經開著 → 叫出原本的視窗）
     QELApp.exe --minimized       開機自動啟動用：只放在系統匣
     QELApp.exe --self-test [--out 檔]   打包後的自我檢查（CI 用）
+    QELApp.exe --diagnose [--out 檔]    連線診斷：每個通道的 TCP 與 /api/ping（0.2.3）
 """
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="QELApp", description=APP_NAME)
     ap.add_argument("--minimized", action="store_true", help="只放在系統匣")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--diagnose", action="store_true")
     ap.add_argument("--out", default="")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
@@ -57,6 +59,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     settings = Settings()
     _flags(bool(settings["software_render"]))
+    if args.diagnose:
+        from .diagnose import run as diag
+
+        return diag(args.out)
     if args.self_test:
         from .selftest import run
 

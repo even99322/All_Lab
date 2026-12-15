@@ -93,7 +93,9 @@ class LoginDialog(QDialog):
             self.net.setText(f"連線：{self.cm.name()}　<span style='color:#868e96'>{self.cm.describe()}</span>")
             self.net.setTextFormat(Qt.TextFormat.RichText)
         else:
-            self.net.setText("連不到 Hub（" + self.cm.describe() + "）。在實驗室外請先開 Tailscale VPN。")
+            self.net.setTextFormat(Qt.TextFormat.PlainText)
+            self.net.setText("連不到 Hub：\n" + self.cm.describe(detail=True) + "\n在實驗室外請先開 Tailscale VPN。")
+            self.net.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
     def detect(self) -> None:
         self.net.setText("偵測連線中…")

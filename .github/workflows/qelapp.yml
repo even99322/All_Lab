@@ -124,6 +124,14 @@ jobs:
           $st = Start-Process -FilePath "$dir\QELApp.exe" -ArgumentList '--self-test', '--out', "`"$env:RUNNER_TEMP\st2.txt`"" -PassThru
           if (-not $st.WaitForExit(180000) -or $st.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\st2.txt"; throw "self-test after one-line install failed" }
           Get-Process QELApp -ErrorAction SilentlyContinue | Stop-Process -Force
+          # 0.2.3：裝好的程式（打包後的 Python）真的連得到 Hub：--diagnose 對測試 Hub 要看到 ✓
+          $env:QELAPP_HUBS = $base
+          $dg = Start-Process -FilePath "$dir\QELApp.exe" -ArgumentList '--diagnose', '--out', "`"$env:RUNNER_TEMP\diag.txt`"" -PassThru
+          $null = $dg.WaitForExit(60000)
+          $diag = Get-Content "$env:RUNNER_TEMP\diag.txt" -Raw -Encoding utf8
+          Write-Output $diag
+          if ($diag -notmatch "/api/ping：✓") { throw "打包後的程式連不到測試 Hub" }
+          Remove-Item Env:QELAPP_HUBS
           $p = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
           $null = $p.WaitForExit(120000)
           Stop-Process -Id $hub.Id -Force -ErrorAction SilentlyContinue
