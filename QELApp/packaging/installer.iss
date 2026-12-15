@@ -2,7 +2,10 @@
 ;   pyinstaller --noconfirm packaging\qelapp.spec
 ;   iscc /DAppVersion=0.1.0 packaging\installer.iss   →  dist\QELApp_v0.1.0_windows-setup.exe
 ; 裝在使用者資料夾（%LOCALAPPDATA%\Programs\QELApp），不需要管理員。
-; 程式內更新：下載新的安裝程式後用 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1 執行，裝完自己重開。
+; 程式內更新：下載新的安裝程式後用 /SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1 執行，裝完自己重開。
+; 0.2.2：開始換檔案前先等程式結束（程式持有 mutex CCUQEL.QELApp.Running），再把還在跑、從安裝資料夾執行的
+;        程式（QELApp.exe、QtWebEngineProcess.exe）結束掉。以前程式還沒完全關掉就刪 _internal，檔案被鎖住換不完，
+;        留下一半的檔案 →「Failed to start embedded python interpreter」。
 #ifndef AppVersion
   #define AppVersion "0.0"
 #endif
@@ -62,6 +65,29 @@ Filename: "{app}\QELApp.exe"; Description: "開啟量子工程平台"; Flags: no
 Filename: "{app}\QELApp.exe"; Flags: nowait; Check: WantRelaunch
 
 [Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I, Code: Integer;
+  Dir: String;
+begin
+  Result := '';
+  for I := 1 to 60 do
+  begin
+    if not CheckForMutexes('CCUQEL.QELApp.Running') then
+      Break;
+    Sleep(500);
+  end;
+  Dir := ExpandConstant('{app}');
+  if DirExists(Dir) then
+  begin
+    Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -Command "$d=''' + Dir + '''; ' +
+      'Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ' +
+      'Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
+end;
+
 function WantRelaunch: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');

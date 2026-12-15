@@ -11,7 +11,9 @@ import os
 import sys
 from typing import List, Optional
 
-from . import APP_NAME, WIN_APP_ID, __version__
+from . import APP_NAME, WIN_APP_ID, WIN_MUTEX, __version__
+
+_MUTEX = None
 
 
 def _flags(software: bool) -> None:
@@ -79,6 +81,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     server = _single_instance(app)
     if server is None:
         return 0
+    if sys.platform.startswith("win"):
+        global _MUTEX
+        try:
+            import ctypes
+
+            _MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, WIN_MUTEX)   # 程式結束時 Windows 自動放掉
+        except (AttributeError, OSError):
+            pass
 
     from .ui.main import MainWindow, app_icon
 
