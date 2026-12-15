@@ -68,6 +68,9 @@ def run(out: str = "") -> int:
 
         app = QApplication.instance() or QApplication(sys.argv[:1] or ["qelapp"])  # noqa: F841
         assert not app_icon().isNull(), "沒有圖示"
+        from .ui import icons
+
+        assert not icons.pixmap("live", "#1971c2").toImage().isNull(), "選單圖示畫不出來（QtSvg）"
         prof = make_profile(None, tempfile.mkdtemp(prefix="qelapp-web-"))
         v = View(prof, lambda u: True)
         v.resize(400, 300)

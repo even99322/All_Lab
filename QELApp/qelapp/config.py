@@ -15,11 +15,14 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List
 
-#: 預設的兩條通道（順序 = 自動模式的優先順序：330 內網優先，連不到才走 VPN）
+#: 預設的兩條通道（順序 = 自動模式的優先順序：實驗室內網優先，連不到才走 VPN）。
+#: 0.2.0：328 經校內路由也連得到 330 的 NAS，所以內網通道改名「實驗室內網」（舊設定的「330 內網」自動改名）。
 DEFAULT_CHANNELS: List[Dict[str, str]] = [
-    {"key": "lan", "name": "330 內網", "url": "http://192.168.50.2:8765"},
+    {"key": "lan", "name": "實驗室內網", "url": "http://192.168.50.2:8765"},
     {"key": "vpn", "name": "VPN", "url": "http://100.114.33.20:8765"},
 ]
+
+OLD_NAMES = {"330 內網": "實驗室內網"}
 
 DEFAULTS: Dict[str, Any] = {
     "channels": DEFAULT_CHANNELS,
@@ -84,7 +87,7 @@ class Settings:
         if env:
             urls = [u.strip().rstrip("/") for u in env.split(",") if u.strip()]
             self.data["channels"] = [{"key": f"c{i}", "name": n, "url": u}
-                                     for i, (u, n) in enumerate(zip(urls, ["330 內網", "VPN", "通道 3", "通道 4"]))]
+                                     for i, (u, n) in enumerate(zip(urls, ["實驗室內網", "VPN", "通道 3", "通道 4"]))]
         self.data["channels"] = self._clean(self.data.get("channels"))
 
     @staticmethod
@@ -95,7 +98,10 @@ class Settings:
                 url = str(c["url"]).strip().rstrip("/")
                 if "://" not in url:
                     url = "http://" + url
-                out.append({"key": str(c["key"]), "name": str(c.get("name") or c["key"]), "url": url})
+                name = str(c.get("name") or c["key"])
+                if name in OLD_NAMES:
+                    name = OLD_NAMES[name]
+                out.append({"key": str(c["key"]), "name": name, "url": url})
         return out or [dict(c) for c in DEFAULT_CHANNELS]
 
     def __getitem__(self, k: str) -> Any:

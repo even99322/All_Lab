@@ -312,6 +312,54 @@ def test_mac_install_script_and_plan(hub):
         assert subprocess.run(["bash", "-n"], input=script, capture_output=True).returncode == 0
 
 
+def test_win_one_line_install_script_and_apps_plan(hub):
+    """1.0.52：Windows 一行安裝（Win+R：powershell -c "irm http://<NAS>/get/win | iex"）：
+    PowerShell 下載的檔案沒有「從網路下載」標記，不會有「不常下載」；清單可以指定程式（含登記的程式）。"""
+    url, state, owner, alice, ac = hub
+    p = state.platform
+    p.add_release("labcontrol", "1.0.52", "LabControl_v1.0.52_windows-setup.exe", b"MZlc", "boss")
+    p.add_release("lablogviewer", "2.1.6", "LabLogViewer_v2.1.6_windows-setup.exe", b"MZllv", "boss")
+    p.register_program("qelapp", {"name": "Bob's 平台", "prefixes": ["QELApp"], "github": "qelapp-v"}, "boss")
+    p.add_release("qelapp", "0.2.0", "QELApp_v0.2.0_windows-setup.exe", b"MZqel", "boss")
+    p.add_release("qelapp", "0.2.0", "QELApp_v0.2.0_macos-arm64.dmg", b"dmg", "boss")
+
+    def rows(q):
+        code, text = _call(url + "/get/setup.txt" + q)
+        assert code == 200
+        return [ln.split("|") for ln in text.decode().splitlines() if ln and not ln.startswith("#")]
+
+    assert [r[0] for r in rows("")] == ["labcontrol", "lablogviewer"]          # 舊的一鍵安裝看到的不變
+    assert [r[0] for r in rows("?apps=qelapp")] == ["qelapp"]
+    assert [r[0] for r in rows("?apps=qelapp,labcontrol,nope,hub,setup,QELAPP")] == ["qelapp", "labcontrol"]
+    assert [r[2] for r in rows("?platform=macos&arch=arm64&apps=qelapp")] == ["QELApp_v0.2.0_macos-arm64.dmg"]
+    assert rows("?apps=..%2F..") == []
+
+    code, script = _call(url + "/get/win")
+    text = script.decode()
+    assert code == 200 and text.lstrip().startswith("#") and f"$base = '{url}'" in text
+    assert "$apps = @('labcontrol', 'lablogviewer', 'qelapp')" in text and "$ask = $true" in text
+    assert "'qelapp' = 'Bob''s 平台'" in text                                   # 單引號跳脫
+    assert "Get-FileHash -Algorithm SHA256" in text and "/SILENT" in text and "Read-Host" in text
+    assert "exit" not in text.lower().replace("exitcode", "")                    # iex 裡 exit 會關掉視窗
+    assert "__" not in text.replace("__BASE__", "")                              # 範本都換掉了
+    code, script = _call(url + "/get/win.ps1?apps=qelapp")
+    text = script.decode()
+    assert "$apps = @('qelapp')" in text and "$ask = $false" in text
+    import shutil
+    import subprocess
+
+    if shutil.which("pwsh"):                                                     # 有 PowerShell 就檢查語法
+        chk = "$e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); if ($e) { $e; exit 1 }"
+        assert subprocess.run(["pwsh", "-NoProfile", "-Command", chk], input=script, capture_output=True).returncode == 0
+    code, script = _call(url + "/get/mac?apps=qelapp")                          # Mac 腳本也能指定
+    assert 'QEL_APPS:-qelapp}' in script.decode() and "&apps=${APPS// /,}" in script.decode()
+    code, script = _call(url + "/get/mac")
+    assert 'QEL_APPS:-labcontrol lablogviewer}' in script.decode()
+    req = urllib.request.Request(url + "/get/win", headers={"Host": "evil'; Remove-Item x; '"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as resp:
+        assert b"Remove-Item x" not in resp.read()                              # Host 標頭不會變成程式碼
+
+
 def test_llv_pets_zip_is_optional_in_the_plan(hub):
     """0.0.30：讀檔的寵物圖檔 LabLogViewerPets_v<版本>.zip（模塊 llvpets）：只有 ?pets=1 的清單會列出（舊的一鍵安裝看不到）。"""
     import hashlib

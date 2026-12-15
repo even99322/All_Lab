@@ -24,7 +24,7 @@ if sys.platform == "darwin":
     _os.listdir = _only_a
 
 a = Analysis([str(root / "packaging" / "qelapp_main.py")], pathex=[str(root)],
-             hiddenimports=["PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtNetwork"],
+             hiddenimports=["PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtNetwork", "PyQt6.QtSvg"],
              datas=[(str(root / "qelapp" / "assets"), "qelapp/assets")],
              excludes=["numpy", "PyQt5", "PySide6", "matplotlib", "pandas", "scipy", "pytest", "tkinter",
                        "PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.Qt3DCore", "PyQt6.QtMultimedia", "PyQt6.QtBluetooth"])

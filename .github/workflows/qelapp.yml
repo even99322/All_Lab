@@ -13,7 +13,7 @@ on:
         default: true
   push:
     branches: [main]
-    paths: ["QELApp/**", ".github/workflows/qelapp.yml"]
+    paths: ["QELApp/**", ".github/workflows/qelapp.yml", "LabControl/labhub/appupdates.py"]
 
 permissions:
   contents: write
@@ -91,6 +91,35 @@ jobs:
           Start-Sleep -Seconds 3
           if (Test-Path "$dir\QELApp.exe") { throw "解除安裝後程式還在" }
           Write-Output "::notice title=end to end::installed silently, self-test passed, update reinstall relaunched the app, uninstalled"
+      - name: One-line install from a test Hub (Windows PowerShell 5.1, irm | iex, no Mark of the Web)
+        timeout-minutes: 10
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          $setup = (Resolve-Path "dist/QELApp_v${v}_windows-setup.exe").Path
+          $log = "$env:RUNNER_TEMP\hub.log"
+          $hub = Start-Process python -ArgumentList @("../LabControl/tools/serve_test_hub.py", "$env:RUNNER_TEMP\hub", "18765", "--program=qelapp:QELApp:QELApp", "`"$setup`"") -RedirectStandardOutput $log -RedirectStandardError "$env:RUNNER_TEMP\hub.err" -PassThru -WindowStyle Hidden
+          for ($i = 0; $i -lt 90; $i++) { Start-Sleep 1; if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "ready") { break } }
+          Get-Content $log
+          $base = "http://127.0.0.1:18765"
+          # Windows PowerShell 5.1 解碼腳本（UTF-8 的中文）要對：「量子」= U+91CF U+5B50
+          $chk = "`$s = irm $base/get/win?apps=qelapp; if (-not `$s.Contains([string][char]0x91CF + [char]0x5B50)) { exit 3 }; " +
+                 "`$f = Join-Path `$env:TEMP 'motw.exe'; iwr -UseBasicParsing $base/get/win -OutFile `$f; " +
+                 "if (Get-Item -LiteralPath `$f -Stream Zone.Identifier -ErrorAction SilentlyContinue) { exit 4 }; exit 0"
+          powershell -NoProfile -Command $chk
+          if ($LASTEXITCODE -ne 0) { throw "Windows PowerShell 5.1 check failed ($LASTEXITCODE)" }
+          $env:QEL_NOPAUSE = "1"
+          $env:QELAPP_HOME = "$env:RUNNER_TEMP\qelapp_home2"
+          $out = powershell -NoProfile -Command "irm $base/get/win?apps=qelapp | iex" 2>&1 | Out-String
+          Write-Output $out
+          $dir = "$env:LOCALAPPDATA\Programs\QELApp"
+          if (-not (Test-Path "$dir\QELApp.exe")) { throw "irm | iex 之後沒有 $dir\QELApp.exe" }
+          $st = Start-Process -FilePath "$dir\QELApp.exe" -ArgumentList '--self-test', '--out', "`"$env:RUNNER_TEMP\st2.txt`"" -PassThru
+          if (-not $st.WaitForExit(180000) -or $st.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\st2.txt"; throw "self-test after one-line install failed" }
+          Get-Process QELApp -ErrorAction SilentlyContinue | Stop-Process -Force
+          $p = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+          $null = $p.WaitForExit(120000)
+          Stop-Process -Id $hub.Id -Force -ErrorAction SilentlyContinue
+          Write-Output "::notice title=one-line install::irm | iex in Windows PowerShell 5.1 installed QELApp $v (no Zone.Identifier, UTF-8 decoded)"
       - uses: actions/upload-artifact@v5
         with:
           name: QELApp-windows

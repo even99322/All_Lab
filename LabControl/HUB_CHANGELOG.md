@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.52 — 2026-12-15
+
+Windows 一行安裝（Win＋R 貼上 PowerShell 指令，不會跳「不常下載」）；另一間實驗室經校內路由直連的網段算區網。詳見 [docs/releases/hub/v1.0.52.md](docs/releases/hub/v1.0.52.md)。
+
 ## 1.0.51 — 2026-12-09
 
 GitHub 自動模式不再自動套用 Hub / 論文庫更新：只下載到暫存，等站長按發佈（repo 開放其他協作者時的保護）。詳見 [docs/releases/hub/v1.0.51.md](docs/releases/hub/v1.0.51.md)。

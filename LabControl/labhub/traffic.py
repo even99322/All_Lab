@@ -67,6 +67,9 @@ _RULES: List[Tuple[re.Pattern, str]] = [(re.compile(p), c) for p, c in [
 
 DEFAULT_CFG: Dict[str, Any] = {
     "lan_subnets": ["192.168.50.0/24"],
+    # 1.0.52：另一間實驗室經校內路由直接連過來（不走 VPN）的網段，也算區網；那邊的路由器做 NAT 時填它的外網 IP/32。
+    # 跟 lan_subnets 分開：lan_subnets 也拿來判斷「電腦在本實驗室」（流量監看的所在實驗室），這些不算。
+    "peer_subnets": [],
     "compress": True,
     "local_remote": True,          # 「NAS 本機轉入」算對外（Synology 的 Tailscale 轉進來的 VPN 在這裡）；NAS 的 Docker 看不到真正來源時改 False
     "economy": {"enabled": True, "threshold_gb": 60.0, "basis": "max", "force": False},
@@ -149,6 +152,16 @@ class Traffic:
                 except ValueError:
                     continue
             out["lan_subnets"] = nets or out["lan_subnets"]
+        if isinstance(c.get("peer_subnets"), list):
+            peers = []
+            for s in c["peer_subnets"][:20]:
+                try:
+                    n = str(ipaddress.ip_network(str(s).strip(), strict=False))
+                except ValueError:
+                    continue
+                if n not in peers and n not in out["lan_subnets"]:
+                    peers.append(n)
+            out["peer_subnets"] = peers
         if "compress" in c:
             out["compress"] = bool(c["compress"])
         if "local_remote" in c:
@@ -176,7 +189,7 @@ class Traffic:
 
     def _parse_nets(self) -> List[Any]:
         out = []
-        for s in self.cfg["lan_subnets"]:
+        for s in list(self.cfg["lan_subnets"]) + list(self.cfg.get("peer_subnets") or []):
             try:
                 out.append(ipaddress.ip_network(s, strict=False))
             except ValueError:
@@ -186,7 +199,7 @@ class Traffic:
     def set_config(self, body: Dict[str, Any]) -> Dict[str, Any]:
         with self.lock:
             merged = json.loads(json.dumps(self.cfg))
-            for k in ("lan_subnets", "compress", "local_remote"):
+            for k in ("lan_subnets", "peer_subnets", "compress", "local_remote"):
                 if k in body:
                     merged[k] = body[k]
             if isinstance(body.get("economy"), dict):

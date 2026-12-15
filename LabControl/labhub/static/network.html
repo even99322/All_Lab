@@ -478,6 +478,9 @@ function renderHubCfg(cfg) {
     <label><span>壓縮</span><span><input type="checkbox" id="h-comp"${cfg.compress ? " checked" : ""}> 區網以外的回應壓縮（即時曲線無損）</span></label>
     <label><span>本機轉入</span><span><input type="checkbox" id="h-local"${cfg.local_remote ? " checked" : ""}> 「NAS 本機轉入」算區網以外</span></label>
     <label><span>區網網段</span><input type="text" id="h-nets" value="${esc((cfg.lan_subnets || []).join(", "))}"></label>
+    <label><span>其他實驗室</span><input type="text" id="h-peers" placeholder="例如 192.168.10.0/24" value="${esc((cfg.peer_subnets || []).join(", "))}"></label>
+    <div class="help">另一間實驗室經校內路由直接連到 NAS（不走 VPN）時填它的內網網段，也算區網（不壓縮、不算對外用量）。
+      那邊的路由器會把來源換成它的外網 IP（NAT）時，再加那個 IP，例如 <code>x.x.x.x/32</code>。</div>
     <label><span>省流模式</span><span><input type="checkbox" id="h-eco"${E.enabled ? " checked" : ""}> 今天用量超過門檻自動開</span></label>
     <label><span>門檻</span><span><input type="number" id="h-thr" value="${E.threshold_gb}" min="0" step="1" style="width:90px"> GB</span></label>
     <label><span>依據</span><select id="h-basis">${[["max", "Hub 對外與路由器取大的"], ["hub", "Hub 對外"], ["router", "路由器整個網段"]].map(([v, n]) => `<option value="${v}"${E.basis === v ? " selected" : ""}>${n}</option>`).join("")}</select></label>
@@ -501,6 +504,7 @@ function renderHubCfg(cfg) {
     document.querySelectorAll("#hcfg [data-c]").forEach(x => { (limits[x.dataset.c] = limits[x.dataset.c] || {})[x.dataset.k] = x.dataset.k === "scope" ? x.value : +x.value || 0; });
     const body = {compress: $("#h-comp").checked, local_remote: $("#h-local").checked,
       lan_subnets: $("#h-nets").value.split(/[,，\s]+/).filter(Boolean),
+      peer_subnets: $("#h-peers").value.split(/[,，\s]+/).filter(Boolean),
       economy: {enabled: $("#h-eco").checked, threshold_gb: +$("#h-thr").value || 0, basis: $("#h-basis").value, force: $("#h-force").checked}, limits};
     const el = $("#h-res"); el.className = "res"; el.textContent = "儲存中…";
     try { await api("/api/traffic/config", {method: "PUT", json: body}); tEditing = false; await loadHub();
