@@ -8,8 +8,10 @@
 
 網頁 Hub 照舊保留；這個程式只是另一個用戶端，不需要改 Hub。
 """
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 APP_ID = "qelapp"                 # Hub「發佈程式」登記的代號
 APP_NAME = "量子工程平台"
 FILE_PREFIX = "QELApp"            # 安裝檔檔名前綴：QELApp_v<版本>_windows-setup.exe
-WIN_APP_ID = "CCUQEL.QELApp"      # Windows 工作列 / 捷徑的 AppUserModelID
+WIN_APP_ID = "CCUQEL.QELApp"
+#: 0.2.2：程式開著的時候持有這個 Windows mutex；安裝程式等它放掉（程式真的結束了）才開始換檔案
+WIN_MUTEX = "CCUQEL.QELApp.Running"      # Windows 工作列 / 捷徑的 AppUserModelID

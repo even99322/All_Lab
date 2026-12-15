@@ -77,20 +77,28 @@ jobs:
           if (-not $st.WaitForExit(180000)) { throw "self-test 180 秒沒結束" }
           Get-Content $out -Encoding utf8
           if ($st.ExitCode -ne 0) { throw "self-test 失敗（$($st.ExitCode)）" }
-          # 程式內更新的方式：/RELAUNCH=1 → 裝完自己重開
-          $p = Start-Process -FilePath "dist/QELApp_v${v}_windows-setup.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RELAUNCH=1', "/DIR=`"$dir`"" -PassThru
-          if (-not $p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw "重新安裝失敗" }
+          # 程式內更新的方式（0.2.2）：程式還開著（鎖住 _internal 的檔案）時用 /SILENT /RELAUNCH=1 安裝
+          # → 安裝程式等 mutex、結束還在跑的程式，再換檔案；裝完自己重開，而且裝好的程式要能正常啟動
+          $run = Start-Process -FilePath "$dir\QELApp.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($run.HasExited) { throw "程式開不起來（$($run.ExitCode)）" }
+          $p = Start-Process -FilePath "dist/QELApp_v${v}_windows-setup.exe" -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/SP-', '/RELAUNCH=1', "/DIR=`"$dir`"", "/LOG=`"$env:RUNNER_TEMP\update.log`"" -PassThru
+          if (-not $p.WaitForExit(240000) -or $p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\update.log" -Tail 40; throw "程式開著時更新失敗（$($p.ExitCode)）" }
+          if (-not $run.HasExited) { throw "安裝程式沒有把舊的程式結束掉" }
+          foreach ($f in "_internal\base_library.zip", "QELApp.exe") { if (-not (Test-Path "$dir\$f")) { throw "更新後少了 $f" } }
           $ok = $false
           for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; if (Get-Process QELApp -ErrorAction SilentlyContinue) { $ok = $true; break } }
           if (-not $ok) { throw "/RELAUNCH=1 安裝完沒有重開程式" }
           Start-Sleep -Seconds 5
           Get-Process QELApp -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 2
+          $st = Start-Process -FilePath "$dir\QELApp.exe" -ArgumentList '--self-test', '--out', "`"$out`"" -PassThru
+          if (-not $st.WaitForExit(180000) -or $st.ExitCode -ne 0) { Get-Content $out; throw "更新後 self-test 失敗" }
           $p = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
           if (-not $p.WaitForExit(120000)) { throw "解除安裝 120 秒沒結束" }
           Start-Sleep -Seconds 3
           if (Test-Path "$dir\QELApp.exe") { throw "解除安裝後程式還在" }
-          Write-Output "::notice title=end to end::installed silently, self-test passed, update reinstall relaunched the app, uninstalled"
+          Write-Output "::notice title=end to end::installed silently, self-test passed, update while running (mutex wait) relaunched the app and self-test passed again, uninstalled"
       - name: One-line install from a test Hub (Windows PowerShell 5.1, irm | iex, no Mark of the Web)
         timeout-minutes: 10
         run: |

@@ -105,7 +105,8 @@ def download(base: str, f: Dict[str, Any], dest: Optional[Path] = None,
 
 
 def run_installer(path: Path) -> None:
-    """Windows：開始安靜安裝（呼叫端接著結束自己）。"""
+    """Windows：開始安裝（呼叫端接著結束自己）。
+    0.2.2：/SILENT（看得到安裝進度，不會以為沒反應又去點程式）；安裝程式會等這個程式真的結束才換檔案（見 installer.iss）。"""
     flags = 0x00000008 | 0x00000200 if sys.platform.startswith("win") else 0     # DETACHED_PROCESS | NEW_PROCESS_GROUP
-    subprocess.Popen([str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"],
-                     close_fds=True, creationflags=flags)
+    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/SP-",
+                      "/RELAUNCH=1"], close_fds=True, creationflags=flags)
