@@ -1,0 +1,54 @@
+# 從 GitHub 直接安裝的一行指令（install/win.ps1、install/mac.sh）：在雲端機器上真的跑一次，
+# 從 GitHub 發佈下載量子工程平台（桌面版）、安裝、self-test。改了 install/ 推到 main 會自動跑。
+name: Install scripts (GitHub)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["install/**", ".github/workflows/install-scripts.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Win+R one-liner in Windows PowerShell 5.1 (irm raw.githubusercontent.com | iex)
+        shell: pwsh
+        env:
+          QEL_APPS: qelapp
+          QEL_NOPAUSE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+          QELAPP_HOME: ${{ runner.temp }}\qelapp_home
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $url = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install/win.ps1"
+          $out = powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12';irm $url|iex" 2>&1 | Out-String
+          Write-Output $out
+          $dir = "$env:LOCALAPPDATA\Programs\QELApp"
+          if (-not (Test-Path "$dir\QELApp.exe")) { throw "沒有裝好 $dir\QELApp.exe" }
+          $st = Start-Process -FilePath "$dir\QELApp.exe" -ArgumentList '--self-test', '--out', "`"$env:RUNNER_TEMP\st.txt`"" -PassThru
+          if (-not $st.WaitForExit(180000) -or $st.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\st.txt"; throw "self-test failed" }
+          Get-Content "$env:RUNNER_TEMP\st.txt" -Encoding utf8
+          Write-Output "::notice title=GitHub one-line install (Windows)::installed QELApp from GitHub Releases, self-test passed"
+
+  mac:
+    runs-on: macos-15
+    steps:
+      - name: curl raw.githubusercontent.com | bash
+        env:
+          QEL_APPS: qelapp
+          QEL_PETS: "0"
+          GITHUB_TOKEN: ${{ github.token }}
+          QELAPP_HOME: ${{ runner.temp }}/qelapp_home
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install/mac.sh" | bash
+          app=/Applications/QELApp.app; [ -d "$app" ] || app="$HOME/Applications/QELApp.app"
+          test -x "$app/Contents/MacOS/QELApp"
+          test -z "$(xattr -p com.apple.quarantine "$app" 2>/dev/null || true)"
+          "$app/Contents/MacOS/QELApp" --self-test --out "$RUNNER_TEMP/st.txt" || { cat "$RUNNER_TEMP/st.txt"; exit 1; }
+          cat "$RUNNER_TEMP/st.txt"
+          echo "::notice title=GitHub one-line install (Mac)::installed QELApp from GitHub Releases, self-test passed"
