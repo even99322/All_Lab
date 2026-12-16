@@ -9,6 +9,10 @@
 * 每 LABHUB_INDEX_INTERVAL 秒（預設 300）走一次整個資料夾：只解析新的 / 改過的檔（大小或時間不同），
   最近 60 秒內還在寫的檔下一輪再做；刪掉的檔從索引移除。新的檔先做。
 * 一個檔讓程式當掉（壞掉的 HDF5）→ 重新啟動後那個檔記為錯誤、跳過，不會一直當。
+* 1.0.63：每個檔交給另一個「解析程序」做（python -m labhub.indexer --worker，一直開著、一個接一個做）。
+  解析程序記憶體有上限（LABHUB_INDEX_WORKER_MB，預設 1536 MB）、每個檔最多 LABHUB_INDEX_FILE_TIMEOUT 秒
+  （預設 900）；它被系統砍掉或超時 → 只重開解析程序，主程式和容器不重開、不用重新走一次資料夾。
+  同一個檔讓解析程序停掉兩次才記為錯誤（NAS 記憶體一時不夠時下一輪再試）。
 * 存取鑰匙：/data/index/share_key，也寫一份到數據集散地的 .qel/index_key（LABHUB_INDEX_KEYDIR）——
   讀得到數據集散地的電腦就讀得到鑰匙，讀檔程式用它向 Hub 證明有權限看這些數據，不必另外登入。
 * 需要 numpy、h5py：容器是官方 python 映像，第一次啟動時安裝到 /data/pydeps（之後直接用）。
@@ -21,6 +25,7 @@ import json
 import logging
 import os
 import secrets
+import select
 import signal
 import sqlite3
 import subprocess
@@ -123,7 +128,7 @@ def llv_version() -> str:
 
 
 # ---- 套件 -----------------------------------------------------------------------
-def ensure_deps(target: Optional[Path] = None) -> None:
+def ensure_deps(target: Optional[Path] = None, install: bool = True) -> None:
     """numpy、h5py：沒有就安裝到 /data/pydeps（只有第一次；NAS 要能連 PyPI）。"""
     target = target or _env_path("LABHUB_PYDEPS", "/data/pydeps")
     if str(target) not in sys.path:
@@ -133,7 +138,8 @@ def ensure_deps(target: Optional[Path] = None) -> None:
         import numpy  # noqa: F401
         return
     except ImportError:
-        pass
+        if not install:
+            raise
     target.mkdir(parents=True, exist_ok=True)
     # 1.0.62：安裝失敗、容器一直重開時不要每次都從 PyPI 重新下載（6 小時內只試一次）
     mark = target / ".install_attempt"
@@ -313,6 +319,156 @@ COLUMNS = ("rel", "folder", "size", "mtime", "status", "error", "log_name", "cre
            "file_tags", "file_star", "preview", "indexed", "parser")
 
 
+# ---- 1.0.63：解析程序 ------------------------------------------------------------
+WORKER_FLAG = "--worker"
+STOPPED_ERROR = "Indexer stopped while reading this file"
+WORKER_ERROR = "Indexer worker stopped twice while reading this file (out of memory or too slow)"
+
+
+def _vm_bytes() -> int:
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmSize:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _limit_memory(mb: float) -> None:
+    """解析程序的記憶體上限：載入套件後的大小再加 mb；超過 → MemoryError（那個檔記為錯誤），不會拖垮 NAS。"""
+    if mb <= 0:
+        return
+    try:
+        import resource
+    except ImportError:
+        return
+    base = _vm_bytes()
+    if not base:
+        return
+    lim = base + int(mb * (1 << 20))
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if hard != resource.RLIM_INFINITY:
+            lim = min(lim, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (lim, hard))
+    except (ValueError, OSError):
+        pass
+
+
+def worker_main() -> None:
+    """解析程序：stdin 一行一個 {"root","rel","preview_max"}，stdout 一行一個結果（一列 files）。"""
+    out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    os.dup2(2, 1)                                   # 別的程式印到 stdout 的東西不要混進結果
+    sys.stdout = sys.stderr
+    data = _env_path("LABHUB_DATA", "/data")
+    ensure_deps(install=False)
+    _llvcore()
+    import h5py  # noqa: F401 — 先載入，記憶體上限從載入後算
+    import numpy  # noqa: F401
+    from app.core.database_scanner import DatabaseScanner  # noqa: F401
+    from app.core.quick_preview import build_quick_preview  # noqa: F401
+    _limit_memory(float(os.environ.get("LABHUB_INDEX_WORKER_MB", "1536")))
+    out.write(json.dumps({"ready": True}) + "\n")
+    out.flush()
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+            root, rel = Path(req["root"]), req["rel"]
+            st = (root / rel).stat()
+            try:
+                row = index_file(root, rel, st, data, int(req.get("preview_max", 2 << 30)))
+            except MemoryError:
+                row = {"status": "error", "error": "MemoryError: the file is too big for the indexer",
+                       "preview": "none: too big"}
+            except Exception as e:  # noqa: BLE001
+                row = {"status": "error", "error": f"{type(e).__name__}: {e}"[:300], "preview": "none"}
+        except Exception as e:  # noqa: BLE001
+            row = {"status": "error", "error": f"{type(e).__name__}: {e}"[:300], "preview": "none"}
+        out.write(json.dumps(row, ensure_ascii=False) + "\n")
+        out.flush()
+
+
+class WorkerDied(Exception):
+    pass
+
+
+class Worker:
+    """主程式這邊：開著一個解析程序，送檔過去、等結果；死掉或超時就砍掉，下一個檔再開新的。"""
+
+    def __init__(self, data: Path, stop=lambda: False) -> None:
+        self.data = data
+        self.stop = stop
+        self.proc: Optional[subprocess.Popen] = None
+        self.count = 0
+        self.timeout = float(os.environ.get("LABHUB_INDEX_FILE_TIMEOUT", "900"))
+
+    def _start(self) -> None:
+        env = dict(os.environ, LABHUB_DATA=str(self.data), PYTHONUNBUFFERED="1",
+                   OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+        env["PYTHONPATH"] = os.pathsep.join([str(HERE.parent)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
+                                                               if p])
+        self.proc = subprocess.Popen([sys.executable, "-m", "labhub.indexer", WORKER_FLAG], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, env=env, cwd=str(HERE.parent), text=True,
+                                     encoding="utf-8")
+        ready = self._read(120.0)
+        if not ready.get("ready"):
+            raise WorkerDied("解析程序沒有啟動")
+
+    def _read(self, timeout: float) -> Dict[str, Any]:
+        assert self.proc is not None and self.proc.stdout is not None
+        end = time.time() + timeout
+        while True:
+            if self.stop():
+                self.close()
+                raise WorkerDied("stop")
+            left = end - time.time()
+            if left <= 0:
+                self.close()
+                raise WorkerDied("timeout")
+            r, _, _ = select.select([self.proc.stdout], [], [], min(1.0, left))
+            if r:
+                line = self.proc.stdout.readline()
+                if not line:
+                    code = self.proc.wait()
+                    self.proc = None
+                    raise WorkerDied(f"exit {code}")
+                try:
+                    return json.loads(line)
+                except ValueError:
+                    continue
+
+    def parse(self, root: Path, rel: str, preview_max: int) -> Dict[str, Any]:
+        if self.count >= 500:                           # 做了很多檔：換一個新的，記憶體還給 NAS
+            self.close()
+        if self.proc is None or self.proc.poll() is not None:
+            self._start()
+            self.count = 0
+        self.count += 1
+        assert self.proc is not None and self.proc.stdin is not None
+        try:
+            self.proc.stdin.write(json.dumps({"root": str(root), "rel": rel, "preview_max": preview_max},
+                                             ensure_ascii=False) + "\n")
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            self.close()
+            raise WorkerDied(str(e)) from e
+        return self._read(self.timeout)
+
+    def close(self) -> None:
+        p, self.proc = self.proc, None
+        if p is None:
+            return
+        try:
+            p.kill()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def upsert(con: sqlite3.Connection, row: Dict[str, Any]) -> None:
     con.execute(f"INSERT OR REPLACE INTO files({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
                 [row.get(c) for c in COLUMNS])
@@ -325,7 +481,10 @@ class Indexer:
         self.data = data or _env_path("LABHUB_DATA", "/data")
         self.con = connect(db_path(self.data))
         self.stop = False
+        self.worker = Worker(self.data, lambda: self.stop)
+        self.failures: Dict[str, int] = {}          # 1.0.63：解析程序在這個檔停掉幾次
         self._recover_crash()
+        self._retry_old_stops()
 
     def _recover_crash(self) -> None:
         """上次解析某個檔時程式當掉（current 還在）→ 那個檔記為錯誤，不再解析。"""
@@ -334,10 +493,40 @@ class Indexer:
             log.warning("上次解析 %s 時中斷：記為錯誤、跳過", cur["rel"])
             upsert(self.con, {"rel": cur["rel"], "folder": folder_of(cur["rel"]), "size": cur.get("size"),
                               "mtime": cur.get("mtime"), "status": "error",
-                              "error": "Indexer stopped while reading this file", "log_name": Path(cur["rel"]).stem,
+                              "error": STOPPED_ERROR, "log_name": Path(cur["rel"]).stem,
                               "preview": "none: indexer stopped", "indexed": time.time(), "parser": parser_id()})
         set_meta(self.con, current=None)
         self.con.commit()
+
+    def _retry_old_stops(self) -> None:
+        """1.0.63 第一次啟動：以前整個程式停掉時記成錯誤的檔（NAS 記憶體不夠、更新時被重開）交給解析程序再做一次。"""
+        if get_meta(self.con).get("worker_retry"):
+            return
+        n = self.con.execute("UPDATE files SET parser = 'retry' WHERE error = ?", (STOPPED_ERROR,)).rowcount
+        set_meta(self.con, worker_retry=time.time())
+        self.con.commit()
+        if n:
+            log.info("以前中斷時記為錯誤的 %s 個檔：重新解析", n)
+
+    def _parse(self, rel: str, st: os.stat_result, pid: str, preview_max: int) -> Optional[Dict[str, Any]]:
+        """交給解析程序；它停掉 → 第一次先跳過（下一輪再試），第二次記為錯誤；要結束 → None。"""
+        base = {"rel": rel, "folder": folder_of(rel), "size": int(st.st_size), "mtime": float(st.st_mtime),
+                "log_name": Path(rel).stem, "indexed": time.time(), "parser": pid}
+        try:
+            row = self.worker.parse(self.root, rel, preview_max)
+        except WorkerDied as e:
+            if self.stop:
+                return None
+            n = self.failures[rel] = self.failures.get(rel, 0) + 1
+            log.warning("解析 %s 時解析程序停掉（%s，第 %s 次）", rel, e, n)
+            if n < 2:
+                return {}
+            return dict(base, status="error", error=WORKER_ERROR, preview="none: indexer stopped")
+        self.failures.pop(rel, None)
+        out = dict(base)
+        out.update({k: v for k, v in row.items() if k in COLUMNS})
+        out.update(rel=rel, folder=base["folder"], size=base["size"], mtime=base["mtime"], parser=pid)
+        return out
 
     def pass_once(self, budget_s: Optional[float] = None) -> Dict[str, int]:
         """走一次整個資料夾、解析需要的檔；budget_s：最多花這麼多秒解析（測試用），剩下的下一輪。"""
@@ -377,7 +566,7 @@ class Indexer:
         set_meta(self.con, state="indexing", files=len(seen), folders=len(folders), todo=len(todo), done=0,
                  pending=pending, llv_version=llv_version(), parser=pid, schema=SCHEMA)
         self.con.commit()
-        done = 0
+        done = skipped = 0
         preview_max = int(float(os.environ.get("LABHUB_INDEX_PREVIEW_MAX_MB", "2048")) * (1 << 20))
         for rel in todo:
             if self.stop or (budget_s is not None and time.time() - started > budget_s):
@@ -385,13 +574,14 @@ class Indexer:
             st = seen[rel]
             set_meta(self.con, current={"rel": rel, "size": st.st_size, "mtime": st.st_mtime})
             self.con.commit()
-            try:
-                row = index_file(self.root, rel, st, self.data, preview_max)
-            except Exception as e:  # noqa: BLE001
-                row = {"rel": rel, "folder": folder_of(rel), "size": st.st_size, "mtime": st.st_mtime,
-                       "status": "error", "error": f"{type(e).__name__}: {e}"[:300], "log_name": Path(rel).stem,
-                       "preview": "none", "indexed": time.time(), "parser": pid}
-            upsert(self.con, row)
+            row = self._parse(rel, st, pid, preview_max)
+            if row is None:                                    # 要結束：這個檔不算錯，下次再做
+                set_meta(self.con, current=None)
+                break
+            if row:
+                upsert(self.con, row)
+            else:
+                skipped += 1
             done += 1
             set_meta(self.con, current=None, done=done)
             if done % 20 == 0:
@@ -400,9 +590,10 @@ class Indexer:
         indexed = self.con.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         set_meta(self.con, state="idle" if done == len(todo) else "indexing", current=None, done=done,
                  indexed=indexed, errors=errors, last_pass=time.time(), pass_seconds=round(time.time() - started, 1),
-                 complete=done == len(todo) and pending == 0)
+                 complete=done == len(todo) and pending == 0 and not skipped, retry_later=skipped)
         self.con.commit()
-        return {"files": len(seen), "indexed": done, "todo": len(todo), "removed": len(removed), "pending": pending}
+        return {"files": len(seen), "indexed": done - skipped, "todo": len(todo), "removed": len(removed),
+                "pending": pending, "retry": skipped, "finished": done == len(todo)}
 
     def run_forever(self) -> None:
         interval = float(os.environ.get("LABHUB_INDEX_INTERVAL", "300"))
@@ -418,14 +609,15 @@ class Indexer:
             try:
                 write_status(self.data, state="indexing", message="")
                 r = self.pass_once()
-                write_status(self.data, state="idle" if r["indexed"] >= r["todo"] else "indexing", message="")
-                log.info("索引：%s 個檔，這輪解析 %s 個（還有 %s 個在寫入），移除 %s 個",
-                         r["files"], r["indexed"], r["pending"], r["removed"])
-                if r["indexed"] < r["todo"]:
+                write_status(self.data, state="idle" if r["finished"] else "indexing", message="")
+                log.info("索引：%s 個檔，這輪解析 %s 個（還有 %s 個在寫入、%s 個下一輪再試），移除 %s 個",
+                         r["files"], r["indexed"], r["pending"], r["retry"], r["removed"])
+                if not r["finished"] and not self.stop:
                     continue                                   # 被中斷：馬上接著做
             except Exception:  # noqa: BLE001
                 log.exception("索引失敗")
             self._sleep(interval)
+        self.worker.close()
 
     def _sleep(self, seconds: float) -> None:
         end = time.time() + seconds
@@ -434,6 +626,10 @@ class Indexer:
 
 
 def main() -> None:
+    if WORKER_FLAG in sys.argv[1:]:
+        logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s [解析程序] %(message)s")
+        worker_main()
+        return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         os.nice(10)                     # 讓 Hub、論文庫優先
