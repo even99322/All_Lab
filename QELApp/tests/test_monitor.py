@@ -104,3 +104,35 @@ def test_hfss_monitor_reports_aedt_and_skips_pcs_without_ansys(hub):
 
     none = HfssMonitor(lambda: [hub["base"]], present=lambda: False)
     assert none.once() is None and not none.active and "沒有 Ansys" in none.describe()
+
+
+LMLOG = """ 0:00:25 (lmgrd) TIMESTAMP 12/16/2026
+ 9:14:52 (ansyslmd) OUT: "elec_solve_hfss" alice@LABPC1  
+ 9:14:52 (ansyslmd) OUT: "elec_solve_level1" alice@LABPC1  (4 licenses)
+10:05:00 (ansyslmd) DENIED: "elec_solve_hfss" bob@LABPC2  (Licensed number of users already reached. (-4,342))
+"""
+
+
+def test_license_server_log_shows_who_borrows(hub, tmp_path):
+    """0.3.5：授權伺服器那台的桌面版讀 FlexNet 紀錄檔：誰借出、還回、沒借到 → Hub 的授權頁。"""
+    from qelapp.monitor import LmLogParser, LmLogWatcher
+
+    log = tmp_path / "license.log"
+    log.write_text(LMLOG, encoding="utf-8")
+    w = LmLogWatcher(lambda: [hub["base"]], find=lambda: [str(log)], server=lambda: True)
+    assert w.once() == 3
+    d = _get(hub, "/api/hfss/lmlog")
+    cur = {(c["user"], c["feature"]): c["count"] for c in d["current"]}
+    assert cur == {("alice", "elec_solve_hfss"): 1, ("alice", "elec_solve_level1"): 4}
+    assert d["events"][0]["kind"] == "DENIED" and "already reached" in d["events"][0]["msg"]
+    with open(log, "a", encoding="utf-8") as f:                       # 還回
+        f.write('10:30:00 (ansyslmd) IN: "elec_solve_hfss" alice@LABPC1  \n')
+    assert w.once() == 1 and w.once() == 0                             # 只送新的行
+    d = _get(hub, "/api/hfss/lmlog")
+    assert [c["feature"] for c in d["current"]] == ["elec_solve_level1"] and d["server"]["online"]
+    # 過午夜：時間往回跳 → 日期加一天
+    p = LmLogParser()
+    evs = p.feed('23:59:50 (ansyslmd) OUT: "a" u@h  \n 0:00:10 (ansyslmd) IN: "a" u@h  \n')
+    assert 0 < evs[1]["t"] - evs[0]["t"] < 60
+    # 不是授權伺服器：不做事
+    assert LmLogWatcher(lambda: [hub["base"]], find=lambda: [str(log)], server=lambda: False).once() is None

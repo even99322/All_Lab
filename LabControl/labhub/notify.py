@@ -44,6 +44,8 @@ CATS = {
     "hfss": {"label": "模擬結束", "desc": "HFSS 自動化工具的 S 參數 / 場型 / GIF / 一鍵全流程做完或失敗"},
     # 1.0.43：預設開（舊的訂閱沒有這一類也算開）；只送給「那台電腦沒裝流量監看」的那個人，每天最多一次
     "netmeter": {"label": "監看提醒", "desc": "你用來開 Hub 的電腦沒有桌面版在背景監看（每天最多一次）", "default": True},
+    # 1.0.62：路由器對外流量超過門檻（只有站長能開）
+    "netalert": {"label": "流量異常", "desc": "實驗室對外流量超過門檻時（附上當時誰在用；站長）", "default": True},
 }
 MAX_SUBS = 500
 MAX_FAILS = 30                     # 連續失敗這麼多次（例如很久沒開的裝置）→ 自動停用
@@ -112,7 +114,7 @@ class Notifier:
     @staticmethod
     def public(sub: Dict[str, Any]) -> Dict[str, Any]:
         return {k: sub.get(k) for k in ("id", "enabled", "cats", "sources", "user", "device", "created", "last_ok",
-                                        "last_error", "fails", "denied", "desktop")}
+                                        "last_error", "fails", "denied", "desktop", "owner")}
 
     def subscribe(self, body: Dict[str, Any], user: str, ua: str, allowed: Dict[str, bool]) -> Dict[str, Any]:
         sub = body.get("subscription") if isinstance(body.get("subscription"), dict) else {}
@@ -156,6 +158,7 @@ class Notifier:
         if isinstance(body.get("sources"), list):
             cur["sources"] = [s for s in (_s(x, 170) for x in body["sources"][:100]) if _SRC.match(s)]
         cur["denied"] = sorted(c for c, ok in allowed.items() if not ok)     # 沒有權限的類別（例如量測模塊）
+        cur["owner"] = bool(allowed.get("netalert"))                           # 1.0.62：流量異常只給站長
 
     def lookup(self, endpoint: str) -> Optional[Dict[str, Any]]:
         with self.lock:
@@ -234,6 +237,8 @@ class Notifier:
     @staticmethod
     def _wants(s: Dict[str, Any], cat: str, source: str) -> bool:
         if not s.get("enabled") or cat in (s.get("denied") or []):
+            return False
+        if cat == "netalert" and not s.get("owner"):
             return False
         if not (s.get("cats") or {}).get(cat, (CATS.get(cat) or {}).get("default", False)):
             return False
@@ -393,8 +398,19 @@ def notifier(h: Handler) -> Notifier:
 _CREATE = threading.Lock()
 
 
+def for_hub(hub: Any) -> Notifier:
+    """背景執行緒用（沒有 Handler）：1.0.62 流量異常推播。"""
+    n = getattr(hub, "notifier", None)
+    if n is None:
+        with _CREATE:
+            n = getattr(hub, "notifier", None)
+            if n is None:
+                n = hub.notifier = Notifier(hub.cfg.data_dir)
+    return n
+
+
 def _allowed(h: Handler) -> Dict[str, bool]:
-    return {"measure": h.check(True) is None, "hfss": True, "netmeter": True}
+    return {"measure": h.check(True) is None, "hfss": True, "netmeter": True, "netalert": bool(h.user().get("owner"))}
 
 
 def _user(h: Handler) -> str:

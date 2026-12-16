@@ -27,6 +27,21 @@ sleep 4
 shot 3b_drawer
 adb shell input keyevent KEYCODE_BACK
 sleep 2
+# 0.3.5：再登入一個帳號 → 側邊選單有兩個帳號 → 切回 admin
+adb shell am start -n tw.qel.qelapp/.MainActivity --es login2 alice --es pw2 alicepw
+sleep 10
+adb shell am start -n tw.qel.qelapp/.MainActivity --ez drawer true
+sleep 4
+shot 3c_accounts
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell am start -n tw.qel.qelapp/.MainActivity --es switch admin
+sleep 10
+adb shell am start -n tw.qel.qelapp/.MainActivity --ez drawer true
+sleep 4
+shot 3d_switched
+adb shell input keyevent KEYCODE_BACK
+sleep 2
 adb shell am start -n tw.qel.qelapp/.MainActivity --es url /m/data
 sleep 12
 shot 4_data

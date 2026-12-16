@@ -303,9 +303,9 @@ async function refreshFiles() {
 }
 
 refresh(); refreshFiles(); refreshInst();
-setInterval(refresh, 2000);
-setInterval(refreshInst, 3000);
-setInterval(refreshFiles, 10000);
+setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+setInterval(() => { if (!document.hidden) refreshInst(); }, 3000);
+setInterval(() => { if (!document.hidden) refreshFiles(); }, 10000);
 </script>
 </body>
 </html>

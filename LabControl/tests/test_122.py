@@ -135,7 +135,7 @@ def test_notifier_filters_and_cleanup(tmp_path):
     _, _, _, b2 = _browser_sub()
     s1 = n.subscribe({"subscription": b1}, "alice", "Android Chrome", {"measure": True, "hfss": True})
     s2 = n.subscribe({"subscription": b2, "cats": {"measure": False}}, "bob", "iPhone", {"measure": False, "hfss": True})
-    assert s1["cats"] == {"measure": True, "hfss": True, "netmeter": True} and s2["denied"] == ["measure"]
+    assert s1["cats"] == {"measure": True, "hfss": True, "netmeter": True, "netalert": True} and s2["denied"] == ["measure"]
     assert n.lookup(b1["endpoint"])["id"] == s1["id"]
     # 只收某台電腦的模擬
     n.update(s1["id"], {"sources": ["hfss:lab-pc-a@ming", "bogus"]}, {"measure": True, "hfss": True})
@@ -232,7 +232,7 @@ def test_http_flow(tmp_path, monkeypatch):
         code, page = _call(url + "/notify", cookie=oc)
         assert code == 200 and "這台裝置的通知" in page and "🔔 通知" in page
         info = _call(url + "/api/notify", cookie=oc)[1]
-        assert len(wp.unb64u(info["key"])) == 65 and {c["id"] for c in info["cats"]} == {"measure", "hfss", "netmeter"}
+        assert len(wp.unb64u(info["key"])) == 65 and {c["id"] for c in info["cats"]} == {"measure", "hfss", "netmeter", "netalert"}
         _, _, _, b = _browser_sub()
         code, r = _call(url + "/api/notify/subscribe", "POST",
                         {"subscription": b, "origin": "https://hub.example:8443", "device": "Android Chrome"}, oc)
@@ -304,3 +304,17 @@ def test_desktop_app_subscription_and_feed(tmp_path):
     # 換人登入同一台桌面版 → 換成那個人的訂閱
     d2 = n.desktop("dev-abcdef12", "bob", "Windows 桌面版", {}, allowed)
     assert d2["id"] == d["id"] and d2["user"] == "bob" and d2["sources"] == []
+
+
+def test_netalert_goes_to_owners_only(tmp_path):
+    """1.0.62：流量異常通知只給站長（舊的訂閱沒有 owner 標記也不會收到）。"""
+    from labhub.notify import Notifier
+
+    n = Notifier(tmp_path, sender=lambda *a, **k: (201, ""))
+    owner = n.desktop("dev-owner-0001", "admin", "x", {}, {"measure": True, "hfss": True, "netmeter": True, "netalert": True})
+    member = n.desktop("dev-member-001", "alice", "x", {}, {"measure": True, "hfss": True, "netmeter": True, "netalert": False})
+    assert owner["owner"] is not False
+    seq = n.feed(owner["id"], -1)["seq"]
+    n.notify("netalert", "", "⚠ 網路流量異常", "b")
+    assert [e["title"] for e in n.feed(owner["id"], seq)["events"]] == ["⚠ 網路流量異常"]
+    assert n.feed(member["id"], seq)["events"] == []

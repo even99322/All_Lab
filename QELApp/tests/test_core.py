@@ -177,3 +177,24 @@ def test_diagnose_report(tmp_path, monkeypatch):
     assert diagnose.run(str(out)) == 0
     t = out.read_text(encoding="utf-8")
     assert "連線診斷" in t and "[實驗室內網] http://127.0.0.1:9" in t and "TCP：連不上" in t
+
+
+def test_login_store_remembers_several_accounts(tmp_path):
+    """0.3.5：記住多個帳號、切換、登出只拿掉目前的；舊的單一帳號 login.json 自動搬過來。"""
+    import json
+
+    p = tmp_path / "login.json"
+    p.write_text(json.dumps({"user": {"username": "old"}, "token": seal("t-old"), "paperlib": {}}), encoding="utf-8")
+    st = LoginStore(p)
+    assert st.load()["token"] == "t-old" and st.current() == "old"
+    st.save({"username": "alice", "display_name": "小艾"}, "t-alice", {"http://pl": "s-a"})
+    st.save({"username": "admin", "display_name": "站長", "owner": True}, "t-admin", {})
+    assert [a["username"] for a in st.accounts()] == ["admin", "alice", "old"] and st.accounts()[0]["current"]
+    assert st.switch("alice")["paperlib"] == {"http://pl": "s-a"} and st.current() == "alice"
+    assert st.load()["token"] == "t-alice" and st.load("admin")["token"] == "t-admin"
+    st.clear()                                                   # 登出 alice：其他帳號還在
+    assert st.current() == "admin" and "alice" not in [a["username"] for a in st.accounts()]
+    st.remove("admin")
+    st.remove("old")
+    assert st.accounts() == [] and not p.exists()
+    assert st.switch("nobody") == {}

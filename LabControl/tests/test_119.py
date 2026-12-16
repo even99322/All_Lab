@@ -104,3 +104,25 @@ def test_desktop_app_report_does_not_override_the_tool(tmp_path):
                "source": "qelapp"}, "192.168.50.12")
     it2 = next(x for x in st.view()["items"] if x["host"] == "LAB-PC2")
     assert it2["online"] and it2["using"] and it2["source"] == "qelapp" and it2["task"] is None
+
+
+def test_license_server_log_store(tmp_path):
+    """1.0.62：授權伺服器紀錄：目前借出 = OUT − IN（伺服器重開清空）、重複的行不重複記、欄位長度有上限。"""
+    import time as _t
+
+    from labhub.lmlog import LmLog
+
+    lg = LmLog(tmp_path)
+    t = _t.time() - 600
+    ev = [{"t": t, "kind": "OUT", "feature": "elec_solve_hfss", "user": "alice", "host": "LABPC1"},
+          {"t": t + 1, "kind": "OUT", "feature": "elec_solve_hfss", "user": "bob", "host": "LABPC2", "count": 2},
+          {"t": t + 2, "kind": "DENIED", "feature": "elec_solve_hfss", "user": "carol", "host": "LABPC3", "msg": "x" * 999},
+          {"t": t + 3, "kind": "IN", "feature": "elec_solve_hfss", "user": "alice", "host": "LABPC1"},
+          {"t": t, "kind": "BOGUS"}]
+    assert lg.ingest({"host": "LICSRV", "events": ev}, "192.168.50.9") == 4
+    assert lg.ingest({"host": "LICSRV", "events": ev}, "192.168.50.9") == 0          # 重送不重複
+    v = lg.view({"labpc2@bob": "小明"})
+    assert [(c["user"], c["count"], c["label"]) for c in v["current"]] == [("bob", 2, "小明")]
+    assert len(v["events"][1]["msg"]) == 160 and v["server"]["online"]
+    lg.ingest({"host": "LICSRV", "events": [{"t": t + 9, "kind": "RESTART"}]}, "x")
+    assert LmLog(tmp_path).current() == []                                            # 存檔、重開後一樣

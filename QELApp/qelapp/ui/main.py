@@ -113,12 +113,13 @@ class MainWindow(QMainWindow):
         self._tray_told = False
         self._checking = False
         # 0.3.0：背景監控（取代單獨的流量監看）；QELAPP_NO_MONITOR=1 不開（測試用）
-        self.netmon = self.hfssmon = None
+        self.netmon = self.hfssmon = self.lmlog = None
         if not os.environ.get("QELAPP_NO_MONITOR"):
-            from ..monitor import HfssMonitor, NetMonitor
+            from ..monitor import HfssMonitor, LmLogWatcher, NetMonitor
 
             self.netmon = NetMonitor(self._monitor_hubs)
             self.hfssmon = HfssMonitor(self._monitor_hubs)
+            self.lmlog = LmLogWatcher(self._monitor_hubs)          # 0.3.5：這台是授權伺服器才會做事
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
@@ -294,7 +295,7 @@ class MainWindow(QMainWindow):
     def start(self) -> None:
         """偵測通道 → 有記住的登入就確認還有效 → 不然跳登入。"""
         self._render_status("偵測連線中…")
-        for m in (self.netmon, self.hfssmon):
+        for m in (self.netmon, self.hfssmon, self.lmlog):
             if m is not None:
                 m.start()
 
@@ -320,15 +321,17 @@ class MainWindow(QMainWindow):
                 self.ask_login()
         run_bg(self.cm.start, done)
 
-    def ask_login(self, message: str = "") -> bool:
+    def ask_login(self, message: str = "", username: Optional[str] = None) -> bool:
         self.show_front()
-        dlg = LoginDialog(self.cm, self.s["username"], bool(self.s["remember"]), self, message)
+        dlg = LoginDialog(self.cm, self.s["username"] if username is None else username, bool(self.s["remember"]), self, message)
         if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.result_data:
             if not self.login:
                 self._render_status()
                 self._show_offline("沒有登入。按右下角「登入」。")
             return False
         r = dlg.result_data
+        if self.login:                                   # 0.3.5：新增 / 換帳號 → 先清掉上一個帳號的網頁與 cookie
+            self._reset_session()
         self.s["username"] = dlg.user.text().strip()
         self.s["remember"] = dlg.remember.isChecked()
         self.s.save()
@@ -383,12 +386,8 @@ class MainWindow(QMainWindow):
             for u in set(list((self.login.get("paperlib") or {}).keys()) + ([self.paperlib_url] if self.paperlib_url else [])):
                 set_cookie(self.profile, u, PL_COOKIE, sess, 7)
 
-    def logout(self) -> None:
-        if QMessageBox.question(self, "登出", "登出這台電腦的量子工程平台？") != QMessageBox.StandardButton.Yes:
-            return
-        cl = HubClient(self.client.base, self.client.token)
-        run_bg(cl.logout, lambda *_: None)
-        self.store.clear()
+    def _reset_session(self) -> None:
+        """換帳號 / 登出：清掉網頁、cookie、通知訂閱，回到沒登入的狀態。"""
         self.profile.cookieStore().deleteAllCookies()
         for v in self.views.values():
             self.stack.removeWidget(v)
@@ -397,9 +396,50 @@ class MainWindow(QMainWindow):
         self.login = {}
         self.client.token = ""
         self.t_measure.stop()
+        self.desk_sub = None
+        self.feed_after = -1
+        self.watcher = MeasureWatcher()
         self.nav.clear()
+
+    def logout(self) -> None:
+        name = (self.login.get("user") or {}).get("username") or ""
+        if QMessageBox.question(self, "登出", f"登出 {name}？（這台電腦不再記住這個帳號）") != QMessageBox.StandardButton.Yes:
+            return
+        cl = HubClient(self.client.base, self.client.token)
+        run_bg(cl.logout, lambda *_: None)
+        self.store.clear()
+        self._reset_session()
         self._render_status()
         self.ask_login()
+
+    def switch_account(self, username: str) -> None:
+        """0.3.5：切換到記住的另一個帳號（不用再輸入密碼）。"""
+        saved = self.store.switch(username)
+        if not saved:
+            self.ask_login("這個帳號沒有記住的登入，請重新登入", username)
+            return
+        self._reset_session()
+        self._render_status("切換帳號中…")
+        cl = HubClient(self.cm.base, saved["token"])
+
+        def ok(me, err) -> None:
+            if err is not None:
+                if isinstance(err, HubError) and err.code in (401, 403):
+                    self.store.remove(username)
+                    self._render_status()
+                    self.ask_login(f"{username} 的登入已過期，請重新登入", username)
+                else:
+                    self.apply_login(dict(saved, modules=[], paperlib_url=""), fetch_me=True)
+                return
+            self.s["username"] = username
+            self.s.save()
+            self.apply_login(dict(saved, user=me.get("user") or saved.get("user"), modules=me.get("modules") or [],
+                                  paperlib_url=me.get("paperlib_url") or "", hub=me.get("hub", "")))
+            self.toast(f"已切換到 {(me.get('user') or {}).get('display_name') or username}", 3000)
+        run_bg(cl.me, ok)
+
+    def add_account(self) -> None:
+        self.ask_login("登入另一個帳號（目前的帳號會記住，之後可以直接切回來）", "")
 
     # ---- 選單與頁面 ----------------------------------------------------------------------
     def _section_visible(self, key: str) -> bool:
@@ -733,8 +773,30 @@ class MainWindow(QMainWindow):
         self.b_user.setToolTip("帳號、設定、結束程式")
         um = self.user_menu
         um.clear()
+        cur = (self.login.get("user") or {}).get("username") or ""
+        accs = self.store.accounts() if self.s["remember"] else []
+        if accs:                                          # 0.3.5：記住的帳號，點一下就切換
+            um.addSection("帳號")
+            for a in accs:
+                label = (a.get("display_name") or a["username"]) + (f"（{a['username']}）" if a.get("display_name") and a.get("display_name") != a["username"] else "") \
+                    + ("　站長" if a.get("owner") else "")
+                act = um.addAction(icons.avatar(a.get("display_name") or a["username"], t["avatar"]), label)
+                act.setCheckable(True)
+                act.setChecked(a["username"] == cur)
+                if a["username"] != cur:
+                    act.triggered.connect(lambda _=False, u=a["username"]: self.switch_account(u))
+                else:
+                    act.triggered.connect(lambda _=False, a_=act: a_.setChecked(True))
+            um.addAction("＋ 新增帳號…", self.add_account)
+            if len(accs) > 1:
+                rm = um.addMenu("移除記住的帳號")
+                for a in accs:
+                    if a["username"] != cur:
+                        rm.addAction(a.get("display_name") or a["username"],
+                                     lambda u=a["username"]: (self.store.remove(u), self._render_status()))
+            um.addSeparator()
         if name:
-            um.addAction("登出", self.logout)
+            um.addAction("登出" + (f"（{cur}）" if cur else ""), self.logout)
         else:
             um.addAction("登入…", lambda: self.ask_login())
         um.addAction("設定…", self._settings)
@@ -896,7 +958,8 @@ class MainWindow(QMainWindow):
         if self.netmon is None:
             return ""
         return (f"背景監控（開著桌面版就會在背景回報，實驗室網路要求）\n"
-                f"網路：{self.netmon.describe()}\nHFSS：{self.hfssmon.describe()}")
+                f"網路：{self.netmon.describe()}\nHFSS：{self.hfssmon.describe()}"
+                + (f"\n{self.lmlog.describe()}" if self.lmlog is not None and self.lmlog.describe() else ""))
 
     def _settings(self) -> None:
         dlg = SettingsDialog(self.s, self, self.monitor_text())
@@ -935,7 +998,7 @@ class MainWindow(QMainWindow):
         self._quitting = True
         for t in (self.t_check, self.t_measure, self.t_update):
             t.stop()
-        for m in (self.hfssmon, self.netmon):
+        for m in (self.hfssmon, self.netmon, self.lmlog):
             if m is not None:
                 m.stop()
         if self.tray is not None:

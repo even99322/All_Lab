@@ -61,6 +61,22 @@ class Recent:
                 self.rate[key] = (up / dt, down / dt, t)
             self._dirty = True
 
+    def add_spread(self, key: str, up: int, down: int, t: float, dt: float) -> None:
+        """1.0.62：一段很長的間隔（Hub 重開、路由器沒回應）讀到的差值平均分到那段時間的每一分鐘，
+        不要全部堆在讀到的那一分鐘（以前會畫出一根假的尖峰）。"""
+        if up < 0 or down < 0:
+            return
+        n = max(1, int(dt // 60))
+        if n <= 2:
+            self.add(key, up, down, t, dt)
+            return
+        n = min(n, int(KEEP_S // 60))
+        for i in range(n):
+            self.add(key, up // n + (up % n if i == 0 else 0), down // n + (down % n if i == 0 else 0),
+                     t - (n - 1 - i) * 60)
+        with self.lock:
+            self.rate[key] = (up / dt, down / dt, t)
+
     def set_rate(self, key: str, up: float, down: float, t: Optional[float] = None) -> None:
         with self.lock:
             self.rate[key] = (float(up), float(down), self.now() if t is None else t)

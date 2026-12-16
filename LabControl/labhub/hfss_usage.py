@@ -325,6 +325,35 @@ def _lmstat(h: Handler) -> None:
     h._json(store(h).lmstat(b, h.ip))
 
 
+def lmlog_store(h: Handler):
+    from .lmlog import LmLog
+
+    lg = getattr(h.hub, "hfss_lmlog", None)
+    if lg is None:
+        lg = h.hub.hfss_lmlog = LmLog(h.hub.cfg.data_dir)
+    return lg
+
+
+@route("POST", r"/api/hfss/lmlog", auth=False)
+def _lmlog_post(h: Handler) -> None:
+    """1.0.62：授權伺服器那台的桌面版送 FlexNet 紀錄檔的新行（借出 / 還回 / 沒借到）。"""
+    try:
+        b = json.loads(h._body_bytes(256 * 1024).decode("utf-8") or "{}")
+        n = lmlog_store(h).ingest(b if isinstance(b, dict) else {}, h.ip)
+    except ValueError as e:
+        raise HubHTTPError(400, str(e)) from None
+    h._json({"ok": True, "added": n})
+
+
+@route("GET", r"/api/hfss/lmlog", auth="any")
+def _lmlog_get(h: Handler) -> None:
+    try:
+        limit = max(10, min(int(h._query().get("limit") or 300), 1000))
+    except ValueError:
+        limit = 300
+    h._json(dict(lmlog_store(h).view(dict(store(h).labels), limit), ok=True))
+
+
 @route("DELETE", r"/api/hfss/usage/([A-Za-z0-9_.@-]+)", auth="owner")
 def _remove(h: Handler, key: str) -> None:
     store(h).remove(key)

@@ -69,6 +69,7 @@ MAX_DEVICES = 500
 _ID = re.compile(r"^[A-Za-z0-9_.-]{6,64}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_DELTA = 50 * 1024 ** 4           # 一次差值超過 50 TB → 當成計數錯亂，不算
+MAX_RATE = 5e9 / 8                   # 1.0.62：換算成速率超過 5 Gbps（路由器 / NAS 的網卡都沒那麼快）→ 計數錯亂，不算
 MB = 1024 * 1024
 _HOST = re.compile(r"[^A-Za-z0-9_.@-]+")
 
@@ -649,6 +650,14 @@ class NetUsage:
             except OSError as e:
                 log.warning("存網路用量失敗：%s", e)
 
+    def _notify_owner(self, cat: str, source: str, title: str, body: str, url: str = "/") -> None:
+        hub = getattr(self, "hub_ref", None)
+        if hub is None:
+            return
+        from . import notify
+
+        notify.for_hub(hub).notify(cat, source, title, body, url=url, tag=cat)
+
     def _password(self) -> str:
         return str(self._load(self.secret_file).get("router_password") or "")
 
@@ -807,9 +816,13 @@ class NetUsage:
                 if last and now - last[3] <= GAP_S:
                     du = cu - last[1] if cu >= last[1] else cu         # 變小 = 路由器歸零了（它自己的換日）
                     dd = cd - last[2] if cd >= last[2] else cd
-                    if du <= MAX_DELTA and dd <= MAX_DELTA:
+                    gap = max(1.0, now - last[3])
+                    if du <= MAX_DELTA and dd <= MAX_DELTA and max(du, dd) / gap <= MAX_RATE:
                         _add(days, today, du, dd)
-                        self.recent.add("router", du, dd, now, now - last[3])
+                        self.recent.add_spread("router", du, dd, now, gap)
+                        self._router_delta = (du, dd, gap)
+                    else:
+                        self.status["router_glitch"] = {"time": now, "up": du, "down": dd, "gap": gap}
                 elif today not in days:                               # Hub 剛啟動：先用路由器的今天當起點
                     days[today] = {"up": cu, "down": cd}
                 self._router_last = (today, cu, cd, now)
@@ -824,6 +837,15 @@ class NetUsage:
                 _trim(days, today)
                 self._dirty = True
             st.update(ok=True, info=info, port=cl.port, ssl=cl.ssl)
+            d = getattr(self, "_router_delta", None)
+            self._router_delta = None
+            if d is not None:                         # 1.0.62：流量異常紀錄（誰在用）
+                try:
+                    from . import netwatch
+
+                    netwatch.check(self, d[0], d[1], d[2], self.now(), self._notify_owner)
+                except Exception:  # noqa: BLE001
+                    log.exception("流量異常紀錄")
             self._poll_router_devices(cl)
             if (self.status.get("router_devices") or {}).get("ok"):
                 try:                                  # 1.0.46：設備登記（沒登記的手機 / 電腦寬限期後封鎖）
@@ -864,9 +886,10 @@ class NetUsage:
                         drx = rx
                     if dtx < 0:
                         dtx = tx
-                    if drx <= MAX_DELTA and dtx <= MAX_DELTA:
+                    gap = max(1.0, self.now() - float(last.get("t") or 0))
+                    if drx <= MAX_DELTA and dtx <= MAX_DELTA and max(drx, dtx) / gap <= MAX_RATE:
                         _add(self.nas["days"], self.today(), dtx, drx)
-                        self.recent.add("nas", dtx, drx, self.now(), self.now() - float(last.get("t") or 0))
+                        self.recent.add_spread("nas", dtx, drx, self.now(), gap)
                 self.nas["last"] = {"rx": rx, "tx": tx, "t": self.now(), "ifs": sorted(pick)}
                 _trim(self.nas["days"], self.today())
                 self._dirty = True
@@ -1521,6 +1544,7 @@ def store(hub) -> NetUsage:
 
 def start(hub) -> NetUsage:
     st = store(hub)
+    st.hub_ref = hub                                  # 1.0.62：背景推播（流量異常）
     st.start()
     return st
 
@@ -1582,6 +1606,25 @@ def _report(h: Handler) -> None:
         h._json(out)
     except ValueError as e:
         raise HubHTTPError(400, str(e)) from None
+
+
+@route("GET", r"/api/netusage/alerts", auth="any")
+def _alerts(h: Handler) -> None:
+    """1.0.62：流量異常紀錄（路由器對外超過門檻時，當時誰在用）。"""
+    from . import netwatch
+
+    h._json(dict(netwatch.view(store(h.hub)), ok=True))
+
+
+@route("PUT", r"/api/netusage/alerts", auth="owner")
+def _alerts_cfg(h: Handler) -> None:
+    from . import netwatch
+
+    b = h._json_body() or {}
+    try:
+        h._json(dict(netwatch.set_threshold(store(h.hub), float(b.get("mbps"))), ok=True))
+    except (TypeError, ValueError):
+        raise HubHTTPError(400, "門檻要是數字（Mbps）") from None
 
 
 @route("GET", r"/api/netusage/recent", auth="any")

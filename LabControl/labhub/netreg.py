@@ -96,7 +96,7 @@ KIND_TEXT = {"phone": "手機 / 平板", "computer": "電腦", "other": "其他�
 # ---------------------------------------------------------------- 資料
 def _x(st: Any) -> Dict[str, Any]:
     e = st.extra
-    for k in ("reg", "enforce", "regblock", "expired", "mpass", "allow"):
+    for k in ("reg", "enforce", "regblock", "expired", "mpass", "allow", "protect"):
         if not isinstance(e.get(k), dict):
             e[k] = {}
     return e
@@ -116,6 +116,50 @@ def pass_until(st: Any, mac: str, now: Optional[float] = None) -> float:
     now = st.now() if now is None else now
     t = float(_x(st)["mpass"].get(norm_mac(mac)) or 0)
     return t if t > now else 0.0
+
+
+# ---------------------------------------------------------------- 1.0.62：永遠不擋的設備
+#: NAS（Hub、論文庫、資料都在上面）與路由器：不管設定怎樣都不會被停網。NAS 的 MAC 第一次看到就記下來，IP 換了也認得
+DEFAULT_PROTECT = ("192.168.50.2",)
+
+
+def protected_ips(st: Any, site: str = "main") -> List[str]:
+    ips = list(DEFAULT_PROTECT) if site == "main" else []
+    if site == "main":
+        ips += [str(st.cfg.get("nas", {}).get("host") or ""), str(st.cfg.get("router", {}).get("host") or "")]
+    else:
+        try:
+            from .netsites import sites
+
+            ips.append(str((sites(st).get(site) or {}).get("host") or ""))
+        except Exception:  # noqa: BLE001
+            pass
+    return [i for i in dict.fromkeys(ips) if i]
+
+
+def register_protected_mac(st: Any, mac: str) -> None:
+    mac = norm_mac(mac)
+    if mac and mac not in _x(st)["protect"]:
+        with st.lock:
+            _x(st)["protect"][mac] = st.now()
+            st._dirty = True
+
+
+def is_protected(st: Any, site: str, d: Dict[str, Any]) -> bool:
+    mac = norm_mac(d.get("mac"))
+    if mac and mac in _x(st)["protect"]:
+        return True
+    ips = [x for x in re.split(r"[,\s]+", str(d.get("ip") or "")) if x]
+    hit = d.get("kind") == "nas" or any(ip in protected_ips(st, site) for ip in ips)
+    if hit and mac and site == "main" and (d.get("kind") == "nas" or str(st.cfg.get("nas", {}).get("host") or "192.168.50.2") in ips):
+        register_protected_mac(st, mac)
+    return hit
+
+
+def check_block_allowed(st: Any, mac: str, ip: str = "", site: str = "main") -> None:
+    """手動封鎖前：NAS、路由器不行。"""
+    if is_protected(st, site, {"mac": mac, "ip": ip}):
+        raise HubHTTPError(400, "NAS 與路由器不能封鎖（Hub、論文庫、資料都在 NAS 上）")
 
 
 # ---------------------------------------------------------------- 1.0.59：白名單 IP（每間實驗室各自一份）
@@ -263,6 +307,9 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     mac = norm_mac(d.get("mac"))
     kind = d.get("dkind") or classify(d)
     out: Dict[str, Any] = {"kind": kind, "kind_text": KIND_TEXT.get(kind, "")}
+    if is_protected(st, site, d):                       # 1.0.62：NAS、路由器永遠不擋
+        out.update(state="ok", how="protected")
+        return out
     wl = allowed_ip(st, site, d.get("ip"))
     if wl:                                              # 1.0.59：白名單 IP：不受強制登記與強制監控影響
         out.update(state="ok", how="allow", allow=wl)
@@ -334,7 +381,8 @@ def want_blocked(st: Any, site: str, devices: Iterable[Dict[str, Any]]) -> Dict[
     # 已經擋了、現在離線的：還沒登記就繼續擋著（1.0.58：沒監控的，放行或關掉強制監控才解除）
     seen_now = {norm_mac(d.get("mac")) for d in devices}
     for mac, b in x["regblock"].items():
-        if b.get("site") != site or mac in out or mac in seen_now or allowed_ip(st, site, b.get("ip")):
+        if b.get("site") != site or mac in out or mac in seen_now or allowed_ip(st, site, b.get("ip")) \
+                or is_protected(st, site, {"mac": mac, "ip": b.get("ip")}):
             continue
         if b.get("why") == "unmonitored":
             if cfg["monitor"] and not pass_until(st, mac, now):
@@ -413,6 +461,8 @@ def enforce_main(st: Any, cl: Any, devices: List[Dict[str, Any]]) -> Dict[str, A
         if set(want) - have and not cl.block_enabled():
             raise RuntimeError("路由器的「存取控制」沒有開：請在設備表封鎖一次任何設備（會詢問是否開啟），或到路由器管理頁打開")
         for m in sorted(set(want) - have):
+            if is_protected(st, "main", {"mac": m, "ip": ips.get(m, "")}):      # 1.0.62：最後再確認一次
+                continue
             cl.set_block(m, True)
             with st.lock:
                 x["regblock"][m] = {"site": "main", "t": st.now(), "why": want[m], "ip": ips.get(m, "")}

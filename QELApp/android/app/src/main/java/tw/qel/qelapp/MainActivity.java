@@ -459,6 +459,17 @@ public class MainActivity extends Activity {
         head.addView(drawerText(name + tag + "　·　" + shortName(base)
                 + "　·　" + BuildConfig.VERSION_NAME, 13, muted, false));
         drawerList.addView(head);
+        // 0.3.5：記住的其他帳號，點一下就切換
+        String cur = store.username();
+        for (JSONObject a : store.accounts()) {
+            final String un = a.optString("username");
+            if (un.equals(cur)) continue;
+            String dn = a.optString("display_name", "");
+            drawerItem("↺ " + (dn.isEmpty() ? un : dn + "（" + un + "）") + (a.optBoolean("owner") ? "　站長" : ""), false,
+                    () -> switchAccount(un));
+        }
+        drawerItem("＋ 新增帳號", false, () -> showLogin("登入另一個帳號（目前的帳號會記住，之後可以直接切回來）", true));
+        drawerLine();
         boolean owner = store.owner();
         String group = "";
         for (String[] sct : SECTIONS) {
@@ -473,7 +484,7 @@ public class MainActivity extends Activity {
         drawerLine();
         drawerItem("通道與位址", false, this::showChannels);
         drawerItem("檢查更新", false, () -> bg.execute(() -> checkUpdate(true)));
-        drawerItem("登出", false, this::confirmLogout);
+        drawerItem("登出（" + store.username() + "）", false, this::confirmLogout);
     }
 
     void about() {
@@ -691,6 +702,10 @@ public class MainActivity extends Activity {
     }
 
     void showLogin(String message) {
+        showLogin(message, false);
+    }
+
+    void showLogin(String message, boolean blank) {
         body.removeAllViews();
         LinearLayout f = form();
         TextView h = new TextView(this);
@@ -708,7 +723,13 @@ public class MainActivity extends Activity {
         msg.setText(message);
         msg.setPadding(0, dp(8), 0, 0);
         f.addView(msg);
-        EditText user = field(f, "帳號", store.username(), false);
+        EditText user = field(f, "帳號", blank ? "" : store.username(), false);
+        if (blank && !store.token().isEmpty()) {              // 新增帳號時可以取消、回到原本的帳號
+            Button cancel = new Button(this);
+            cancel.setText("取消");
+            cancel.setOnClickListener(v -> afterLogin());
+            f.addView(cancel, 0);
+        }
         EditText pw = field(f, "密碼", "", true);
         EditText code = field(f, "兩步驟驗證碼（有開的才要）", "", false);
         code.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -814,16 +835,59 @@ public class MainActivity extends Activity {
         ui.postDelayed(() -> bg.execute(() -> checkUpdate(false)), 4000);
     }
 
+    /** 0.3.5：換成記住的另一個帳號：先確認那個帳號的登入還有效，再換 cookie、重新載入。 */
+    void switchAccount(String username) {
+        JSONObject a = store.accountsJson().optJSONObject(username);
+        if (a == null) return;
+        final String tok = a.optString("token");
+        setStatus("切換帳號中…", muted);
+        bg.execute(() -> {
+            int code = 200;
+            JSONObject me = null;
+            try {
+                me = Hub.me(base, tok);
+            } catch (Hub.HubException e) {
+                code = e.code;
+            } catch (IOException e) {
+                code = 0;
+            }
+            final int c = code;
+            final JSONObject m = me;
+            onUi(() -> {
+                if (c == 401 || c == 403) {
+                    store.removeAccount(username);
+                    store.p.edit().putString("username", username).apply();
+                    showLogin(username + " 的登入已過期，請重新登入");
+                    return;
+                }
+                if (!store.switchTo(username)) return;
+                if (m != null && m.optJSONObject("user") != null) store.p.edit().putString("user", m.optJSONObject("user").toString()).apply();
+                CookieManager.getInstance().removeAllCookies(null);
+                web.clearHistory();
+                afterLogin();
+                bg.execute(this::setupNotify);
+                toast("已切換到 " + (m != null && m.optJSONObject("user") != null
+                        ? m.optJSONObject("user").optString("display_name", username) : username));
+                bg.execute(() -> recheck(true));
+            });
+        });
+    }
+
     void confirmLogout() {
-        new AlertDialog.Builder(this).setTitle("登出").setMessage("登出這支手機的量子工程平台？")
+        new AlertDialog.Builder(this).setTitle("登出").setMessage("登出 " + store.username() + "？（這支手機不再記住這個帳號）")
                 .setPositiveButton("登出", (d, w) -> {
                     String tok = store.token(), b = base;
                     bg.execute(() -> Hub.logout(b, tok));
                     store.clearLogin();
-                    FeedJob.cancel(this);
                     CookieManager.getInstance().removeAllCookies(null);
                     web.loadUrl("about:blank");
-                    showLogin("");
+                    List<JSONObject> rest = store.accounts();
+                    if (rest.isEmpty()) {
+                        FeedJob.cancel(this);
+                        showLogin("");
+                    } else {
+                        switchAccount(rest.get(0).optString("username"));    // 還有記住的帳號 → 換過去
+                    }
                 })
                 .setNegativeButton("取消", null).show();
     }
@@ -994,6 +1058,18 @@ public class MainActivity extends Activity {
     void handleIntent(Intent i) {
         if (BuildConfig.DEBUG && i != null && i.getBooleanExtra("drawer", false)) {   // CI 截圖用
             ui.postDelayed(this::openDrawer, 800);
+            return;
+        }
+        if (BuildConfig.DEBUG && i != null && i.hasExtra("login2")) {                 // CI：再登入一個帳號
+            final String u2 = i.getStringExtra("login2"), p2 = i.getStringExtra("pw2");
+            bg.execute(() -> {
+                String err = doLogin(u2, p2, "");
+                onUi(() -> { if (err == null) afterLogin(); else toast(err); });
+            });
+            return;
+        }
+        if (BuildConfig.DEBUG && i != null && i.hasExtra("switch")) {                 // CI：切回記住的帳號
+            switchAccount(i.getStringExtra("switch"));
             return;
         }
         String url = i == null ? null : i.getStringExtra("url");

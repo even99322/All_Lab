@@ -135,6 +135,15 @@ def ensure_deps(target: Optional[Path] = None) -> None:
     except ImportError:
         pass
     target.mkdir(parents=True, exist_ok=True)
+    # 1.0.62：安裝失敗、容器一直重開時不要每次都從 PyPI 重新下載（6 小時內只試一次）
+    mark = target / ".install_attempt"
+    try:
+        if time.time() - mark.stat().st_mtime < 6 * 3600:
+            write_status(state="error", message="numpy、h5py 安裝失敗，6 小時內不再重試（NAS 的容器連得到網路嗎？）")
+            raise RuntimeError("numpy、h5py 最近安裝失敗過，先不重試")
+    except FileNotFoundError:
+        pass
+    mark.write_text(str(time.time()), encoding="utf-8")
     log.info("第一次啟動：安裝 numpy、h5py 到 %s（約 1–2 分鐘）", target)
     write_status(state="installing", message="第一次啟動：安裝 numpy、h5py（約 1–2 分鐘，NAS 要能上網）")
     err = ""
@@ -149,6 +158,7 @@ def ensure_deps(target: Optional[Path] = None) -> None:
     try:
         import h5py  # noqa: F401,F811
         import numpy  # noqa: F401,F811
+        mark.unlink()
     except ImportError:
         write_status(state="error", message="安裝 numpy、h5py 失敗（NAS 的容器連得到網路嗎？）", detail=err)
         raise

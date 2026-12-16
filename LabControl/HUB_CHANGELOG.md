@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.62 — 2026-12-16
+
+流量異常紀錄（超過門檻時記下誰在用、推播站長）；NAS 與路由器永遠不會被停網；GitHub 下載次數與每日上限；數據索引不重複安裝套件；每分鐘紀錄在長間隔後攤平；HFSS 授權頁顯示授權伺服器紀錄（誰借、誰還、誰沒借到）。詳見 [docs/releases/hub/v1.0.62.md](docs/releases/hub/v1.0.62.md)。
+
 ## 1.0.61 — 2026-12-16
 
 認得量子工程平台的 Android 版（QELApp_v<版本>_android.apk）：GitHub 自動抓、手機下載頁、App 內更新；iPhone 打開下載頁改說明用網頁版。詳見 [docs/releases/hub/v1.0.61.md](docs/releases/hub/v1.0.61.md)。

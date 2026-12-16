@@ -32,6 +32,8 @@ PREFIXES = ("labcontrol-v", "hub-v", "lablogviewer-v", "hfss-v", "netmeter-v",  
             "qelapp-v")                                                           # 1.0.54：量子工程平台桌面版
 CACHE_S = 60.0
 AUTO_EVERY_S = 30 * 60.0
+DAILY_LIMIT = 8 * 1024 ** 3            # 1.0.62：一天最多從 GitHub 下載 8 GB（全部程式一套約 1.5 GB）
+PER_FILE_DAY = 2                         # 1.0.62：同一個檔 24 小時內最多下載 2 次（Hub 一直重開也不會一直重抓）
 RETRY_FAILED_S = 24 * 3600.0          # 1.0.32：自動模式下載 / 暫存失敗的檔，24 小時內不再自動重抓（避免每 30 分鐘重下載同一個大檔）
 _ZIP = re.compile(r"^(?P<name>LabControlHub|LabControlMonitor|LabControl|LabLogViewerPets|LabLogViewer|paperlib)"
                   r"[_-]v?(?P<ver>\d+(?:\.\d+){0,3})(?P<upd>[_-]update)?\.zip$", re.I)
@@ -217,6 +219,26 @@ class GithubSync:
             self._run(job, files)                          # 已經在背景執行緒（或 wait=True 的呼叫者）裡
         return self.job_view() or job
 
+    def _budget(self, f: Dict[str, Any]) -> str:
+        """1.0.62：不要因為程式錯誤一直從 GitHub 下載（實驗室對外每天有 100 GB 上限）。
+        先把這次的下載記到 github_sync.json（Hub 下載到一半被砍掉也留著紀錄），超過次數 / 每日上限 → 回原因。"""
+        now = time.time()
+        cfg = self.config()
+        log_ = {k: [t for t in v if now - float(t) < 86400] for k, v in (cfg.get("downloads") or {}).items()
+                if isinstance(v, list)}
+        log_ = {k: v for k, v in log_.items() if v}
+        times = log_.get(f["name"], [])
+        if len(times) >= PER_FILE_DAY:
+            return f"24 小時內已經下載 {len(times)} 次，先不再抓（明天再試，或檢查為什麼沒有發佈成功）"
+        sizes = cfg.get("download_bytes") or {}
+        day = time.strftime("%Y-%m-%d")
+        used = int(sizes.get(day) or 0)
+        if used + int(f.get("size") or 0) > DAILY_LIMIT:
+            return f"今天從 GitHub 已經下載 {used / 1024 ** 3:.1f} GB，超過每日上限 {DAILY_LIMIT / 1024 ** 3:.0f} GB"
+        log_.setdefault(f["name"], []).append(now)
+        self._save_cfg(downloads=log_, download_bytes={day: used + int(f.get("size") or 0)})
+        return ""
+
     def _set(self, job: Dict[str, Any], i: int, **kw: Any) -> None:
         with self.lock:
             job["files"][i].update(kw)
@@ -256,6 +278,10 @@ class GithubSync:
                 pass
         staged: List[Dict[str, Any]] = []
         for i, f in enumerate(files):
+            why = self._budget(f)
+            if why:
+                self._set(job, i, status=f"❌ {why}")
+                continue
             self._set(job, i, status="下載中")
             dst = tmpdir / f["name"]
             self._save_cfg(inflight={"name": f["name"], "t": time.time()})   # 1.0.55：處理到一半 Hub 被砍掉 → 下次跳過
