@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.60 — 2026-12-16
+
+桌面版（QELApp 0.3.1）也收得到「通知」：桌面版在 Hub 有自己的訂閱，Hub 把通知留給它、用系統通知顯示；模塊下載頁不再顯示流量監看、介紹文字更新。詳見 [docs/releases/hub/v1.0.60.md](docs/releases/hub/v1.0.60.md)。
+
 ## 1.0.59 — 2026-12-16
 
 控制台「從 GitHub 取得新版」的按鈕按了馬上有反應（查 GitHub 改在背景、一次比對全部檔案）；網路強制登記 / 強制監控新增白名單 IP。詳見 [docs/releases/hub/v1.0.59.md](docs/releases/hub/v1.0.59.md)。

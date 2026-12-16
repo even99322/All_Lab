@@ -209,7 +209,7 @@ function viewHome() {
     <h2>網頁</h2><div class="tiles">
       <div class="tile"><div class="t">數據查看</div><div class="d">瀏覽數據集散地、看預覽與量測參數；電腦上可以直接用讀檔程式開啟。</div><div><a class="btn primary" href="/data">開啟</a></div></div>
       <div class="tile"><div class="t">量測查看</div><div class="d">每台量測電腦正在量什麼：進度、熱圖、最後一條 trace。</div><div><a class="btn primary" href="/live">開啟</a></div></div>
-      <div class="tile"><div class="t">量測設置</div><div class="d">量測電腦與儀器狀態、用範本編輯方案並送到量測電腦、量測電腦對應與設定檔。</div><div><a class="btn primary" href="/setup">開啟</a></div></div>
+      <div class="tile"><div class="t">量測設置</div><div class="d">量測電腦的狀態；改儀器的名稱與說明（流程圖方塊顯示的名字）。</div><div><a class="btn primary" href="/setup">開啟</a></div></div>
       ${window.qelApp && window.qelApp.standalone ? "" : `<div class="tile"><div class="t">⬇ 安裝 App</div><div class="d">跟論文庫一樣，把這個網站裝成 App：電腦（Chrome / Edge / Safari）、Android、iPhone / iPad 都可以，裝好後從桌面或主畫面直接開。</div><div><a class="btn primary" href="/install">安裝步驟</a></div></div>`}
     </div>`;
   const x = document.getElementById("appbar-x");

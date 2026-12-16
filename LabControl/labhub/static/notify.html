@@ -79,7 +79,7 @@
     <div class="hist" id="hist"></div>
   </div>
 
-  <p class="muted small">每台裝置（手機、平板、電腦的瀏覽器）分開設定。通知由瀏覽器的推播服務送達（Android：Google、iPhone：Apple），
+  <p class="muted small web-only">每台裝置（手機、平板、電腦的瀏覽器）分開設定。通知由瀏覽器的推播服務送達（Android：Google、iPhone：Apple），
     Hub 要能連外網；手機不用開著這個網頁，也不用連 VPN 就收得到。點通知會打開對應的頁面（打開時要連得到 Hub）。</p>
 </main>
 <script>
@@ -91,6 +91,9 @@ const api = (url, opt = {}) => fetch(url, Object.assign({credentials: "same-orig
     return j;
   });
 let info = null, sub = null, reg = null, browserSub = null;
+// 1.0.60：在量子工程平台桌面版裡打開 → 不用瀏覽器推播，由桌面版每幾秒來拿、用系統通知顯示
+const DESK = window.qelDesktop && window.qelDesktop.device ? window.qelDesktop : null;
+const deskBody = extra => JSON.stringify(Object.assign({device: DESK.device, name: DESK.name || "桌面版"}, extra || {}));
 
 function setMsg(el, text, ok) { el.textContent = text || ""; el.className = "msg" + (text ? (ok ? " ok" : " err") : ""); }
 function b64ToBytes(s) {
@@ -110,6 +113,7 @@ const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform ===
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
 function supportProblem() {
+  if (DESK) return "";
   if (!window.isSecureContext) {
     const u = info && info.https_url;
     return "通知需要 https 網址。" + (u ? `請改用 <a href="${u}/notify">${u}</a> 開啟（在手機上也可以加入主畫面）。` :
@@ -126,7 +130,10 @@ async function init() {
   try { info = await api("/api/notify"); } catch (e) { $("#state").textContent = "讀不到設定：" + e.message; return; }
   const prob = supportProblem();
   if (prob) { const s = $("#support"); s.hidden = false; s.className = "card warn"; s.innerHTML = prob; }
-  if (!prob) {
+  if (DESK) {
+    try { sub = (await api("/api/notify/desktop", {method: "POST", body: deskBody({create: false})})).sub; }
+    catch (e) { setMsg($("#msg"), "讀不到這台的設定：" + e.message); }
+  } else if (!prob) {
     try {
       reg = await navigator.serviceWorker.register("/sw.js", {scope: "/"});
       await navigator.serviceWorker.ready;
@@ -151,13 +158,13 @@ async function showOwner() {
 function esc(s) { return String(s || "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
 
 function render(unsupported) {
-  const on = !!(sub && sub.enabled && browserSub && Notification.permission === "granted");
+  const on = DESK ? !!(sub && sub.enabled) : !!(sub && sub.enabled && browserSub && Notification.permission === "granted");
   const m = $("#master");
   m.disabled = !!unsupported;
   m.checked = on;
   let st;
   if (unsupported) st = "這台裝置現在不能開（看上面的說明）";
-  else if (window.Notification && Notification.permission === "denied") st = "瀏覽器封鎖了這個網站的通知：請到瀏覽器 / 系統設定把通知改成允許";
+  else if (!DESK && window.Notification && Notification.permission === "denied") st = "瀏覽器封鎖了這個網站的通知：請到瀏覽器 / 系統設定把通知改成允許";
   else if (on) st = "開著 · " + (sub.device || deviceName());
   else if (sub) st = "關著（設定還留著，打開就恢復）";
   else st = "還沒開";
@@ -183,6 +190,11 @@ function render(unsupported) {
 
 async function enable() {
   setMsg($("#msg"), "");
+  if (DESK) {
+    sub = (await api("/api/notify/desktop", {method: "POST", body: deskBody({enabled: true})})).sub;
+    setMsg($("#msg"), "已開啟：桌面版開著（系統匣也算）就會跳通知。可以按「送一則測試通知」試試看。", true);
+    return true;
+  }
   const perm = await Notification.requestPermission();
   if (perm !== "granted") { setMsg($("#msg"), "沒有允許通知。要開的話請到瀏覽器 / 系統設定允許這個網站的通知。"); return false; }
   reg = reg || await navigator.serviceWorker.register("/sw.js", {scope: "/"});
@@ -228,7 +240,8 @@ $("#test").addEventListener("click", async () => {
   setMsg($("#msg2"), "送出中…", true);
   try {
     const r = await api("/api/notify/sub/" + sub.id + "/test", {method: "POST", body: "{}"});
-    setMsg($("#msg2"), r.ok ? "已送出，幾秒內會跳出通知（沒有的話看手機的通知設定 / 勿擾模式）。" : "送不出去：" + r.error, r.ok);
+    setMsg($("#msg2"), r.ok ? (DESK ? "已送出，10 秒內桌面版會跳出通知（沒有的話看 Windows 的通知設定 / 專注模式）。"
+                                     : "已送出，幾秒內會跳出通知（沒有的話看手機的通知設定 / 勿擾模式）。") : "送不出去：" + r.error, r.ok);
   } catch (err) { setMsg($("#msg2"), "送不出去：" + err.message); }
 });
 
@@ -243,6 +256,7 @@ $("#remove").addEventListener("click", async () => {
   render(false);
 });
 
+if (DESK) document.querySelectorAll(".web-only").forEach(e => e.hidden = true);
 init();
 </script>
 </body>

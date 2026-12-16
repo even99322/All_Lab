@@ -273,3 +273,34 @@ def test_http_flow(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         psrv.shutdown()
+
+
+def test_desktop_app_subscription_and_feed(tmp_path):
+    """1.0.60：桌面版（QELApp）的訂閱不走瀏覽器推播：通知放進 feed，桌面版來拿；類別、電腦、只給自己的、測試通知。"""
+    import pytest
+
+    from labhub.notify import Notifier
+    from labhub.server import HubHTTPError
+    sent = []
+    n = Notifier(tmp_path, sender=lambda sub, payload, keys, **kw: sent.append(sub["endpoint"]) or (201, ""))
+    allowed = {"measure": True, "hfss": True}
+    assert n.desktop("dev-abcdef12", "alice", "Windows 桌面版", {}, allowed, create=False) is None
+    d = n.desktop("dev-abcdef12", "alice", "Windows 桌面版", {}, allowed)
+    assert d["desktop"] and d["enabled"] and d["user"] == "alice"
+    with pytest.raises(HubHTTPError):
+        n.desktop("x", "alice", "", {}, allowed)
+    seq0 = n.feed(d["id"], -1)["seq"]
+    assert n.notify("measure", "measure:VNA-1", "✅ 量測完成", "VNA-1：scan") == 1
+    n.update(d["id"], {"sources": ["hfss:pc-a@ming"]}, allowed)
+    n.notify("hfss", "hfss:pc-b@x", "別台的模擬", "b")                     # 只收 pc-a 的模擬：不給
+    n.notify("hfss", "hfss:pc-a@ming", "✅ S 參數模擬完成", "b")
+    n.notify_user("bob", "netmeter", "給 bob 的", "b")                     # 別人的：不給
+    n.send_now(d["id"], {"title": "🔔 測試", "body": "t", "cat": "test"})
+    f = n.feed(d["id"], seq0)
+    assert [e["title"] for e in f["events"]] == ["✅ 量測完成", "✅ S 參數模擬完成", "🔔 測試"]
+    assert n.feed(d["id"], f["seq"])["events"] == []
+    time.sleep(0.3)
+    assert sent == []                                                    # 沒有拿去推播
+    # 換人登入同一台桌面版 → 換成那個人的訂閱
+    d2 = n.desktop("dev-abcdef12", "bob", "Windows 桌面版", {}, allowed)
+    assert d2["id"] == d["id"] and d2["user"] == "bob" and d2["sources"] == []
