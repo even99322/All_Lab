@@ -36,6 +36,8 @@ else echo "::error::沒有跳出 Hub 的通知（notifications.txt）"; grep -n 
 grep -E "chromium|qelapp|WebView" "$OUT/logcat.txt" | grep -iE "error|uncaught" | head -20 || true
 # 截圖縮小放進紀錄（不用下載 artifact 就看得到）
 for f in "$OUT"/*.png; do
-  convert "$f" -resize 360x -quality 55 "${f%.png}.jpg" 2>/dev/null && echo "SHOT $(basename "$f") $(base64 -w0 "${f%.png}.jpg")"
+  j="${f%.png}.jpg"
+  ffmpeg -loglevel error -y -i "$f" -vf scale=360:-1 -q:v 7 "$j" || convert "$f" -resize 360x -quality 55 "$j" || cp "$f" "$j"
+  echo "SHOT $(basename "$f") $(base64 -w0 "$j")"
 done
 exit $ok
