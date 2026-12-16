@@ -63,6 +63,12 @@ python -m pytest tests                 # 用同一個 repo 的 LabControl/labhub
 
 ## 版本
 
+### v0.2.3
+
+- 登入視窗連不到 Hub 時寫出每條通道的原因與位址（以前只有 ✗）。
+- 偵測連線失敗馬上再試一次，逾時 2 → 3 秒；任何錯誤都記下來。
+- 新增連線診斷：`QELApp.exe --diagnose --out 檔案`（每個通道的 TCP 與 /api/ping、系統 Proxy）。
+
 ### v0.2.2
 
 - 修正程式內更新後打不開（「Failed to start embedded python interpreter」）：以前程式還沒完全關掉安裝程式就開始換檔案，

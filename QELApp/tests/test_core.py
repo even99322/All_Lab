@@ -148,3 +148,32 @@ def test_login_store_and_settings(tmp_path, monkeypatch):
     s3 = Settings(tmp_path / "s.json")
     assert [c["url"] for c in s3["channels"]] == ["http://a:1", "http://b:2"]
     assert [c["name"] for c in s3["channels"]] == ["實驗室內網", "VPN"]
+
+
+def test_probe_retries_and_describe_detail():
+    """0.2.3：偵測失敗馬上再試一次、任何錯誤都記下來；登入視窗寫出連不上的原因與位址。"""
+    calls = {"n": 0}
+
+    def ping(url, timeout):
+        calls["n"] += 1
+        if url == "http://lan" and calls["n"] == 1:
+            raise HubError(0, "timed out")                     # 第一次失敗、第二次成功
+        if url == "http://vpn":
+            raise RuntimeError("boom")
+        return {"version": "1.0.54", "ms": 1.0}
+    cm = ChannelManager(CH, ping=ping)
+    assert cm.probe("lan").ok
+    st = cm.probe("vpn")
+    assert not st.ok and "RuntimeError: boom" in st.error
+    d = cm.describe(detail=True)
+    assert "VPN：✗ RuntimeError: boom（http://vpn）" in d and "實驗室內網：✓" in d
+
+
+def test_diagnose_report(tmp_path, monkeypatch):
+    from qelapp import diagnose
+
+    monkeypatch.setenv("QELAPP_HUBS", "http://127.0.0.1:9")
+    out = tmp_path / "d.txt"
+    assert diagnose.run(str(out)) == 0
+    t = out.read_text(encoding="utf-8")
+    assert "連線診斷" in t and "[實驗室內網] http://127.0.0.1:9" in t and "TCP：連不上" in t
