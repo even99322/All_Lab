@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.57 — 2026-12-16
+
+修正 GitHub 取得新版時兩個下載同時跑、搶同一個暫存檔（`.part -> … No such file`）。詳見 [docs/releases/hub/v1.0.57.md](docs/releases/hub/v1.0.57.md)。
+
 ## 1.0.56 — 2026-12-16
 
 修正 NAS 流量分流記帳一直重開：filter 表沒有 INPUT 鏈時改用 mangle 表；找不到 iptables 時不再結束。詳見 [docs/releases/hub/v1.0.56.md](docs/releases/hub/v1.0.56.md)。
