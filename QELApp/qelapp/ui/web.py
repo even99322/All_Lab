@@ -25,9 +25,17 @@ from ..config import home
 HUB_COOKIE = "labhub_token"
 PL_COOKIE = "plsession"
 
-APP_JS = """(function(){try{Object.defineProperty(navigator,'standalone',{get:function(){return true}});}catch(e){}
-try{localStorage.setItem('qel.installed','1');}catch(e){}
-window.qelDesktop={version:'%s'};})();""" % __version__
+def app_js(device: str = "", name: str = "") -> str:
+    """0.3.1：window.qelDesktop 帶這台的代號與名稱（Hub「通知」頁用來設定桌面版的通知）。"""
+    import json
+
+    info = json.dumps({"version": __version__, "device": device, "name": name}, ensure_ascii=False)
+    return ("(function(){try{Object.defineProperty(navigator,'standalone',{get:function(){return true}});}catch(e){}"
+            "try{localStorage.setItem('qel.installed','1');}catch(e){}"
+            f"window.qelDesktop={info};}})();")
+
+
+APP_JS = app_js()
 
 HIDE_CSS = ".qel-nav,#qel-nm,#appbar,#httpsbar,#nav-install{display:none!important}"
 # 頁面一建立就加樣式（不會看到 Hub 導覽列閃一下）：那時還沒有 <html>，等它出現再加；DocumentReady 再補一次。
@@ -38,7 +46,7 @@ if(!add()){new MutationObserver(function(m,o){if(add())o.disconnect();}).observe
 })();""" % HIDE_CSS
 
 
-def make_profile(parent=None, storage: Optional[str] = None) -> QWebEngineProfile:
+def make_profile(parent=None, storage: Optional[str] = None, device: str = "", name: str = "") -> QWebEngineProfile:
     """storage 給了（測試、自我檢查）→ 另一個名稱的 profile：同一個程式裡兩個同名 profile 會讓 QtWebEngine 當掉。"""
     import hashlib
 
@@ -49,10 +57,10 @@ def make_profile(parent=None, storage: Optional[str] = None) -> QWebEngineProfil
     prof.setCachePath(path + "/cache")
     prof.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
     prof.setHttpUserAgent(prof.httpUserAgent() + f" QELApp/{__version__}")
-    for name, src, point in (("qelapp-app", APP_JS + CSS_JS, QWebEngineScript.InjectionPoint.DocumentCreation),
-                             ("qelapp-css", CSS_JS, QWebEngineScript.InjectionPoint.DocumentReady)):
+    for sname, src, point in (("qelapp-app", app_js(device, name) + CSS_JS, QWebEngineScript.InjectionPoint.DocumentCreation),
+                              ("qelapp-css", CSS_JS, QWebEngineScript.InjectionPoint.DocumentReady)):
         sc = QWebEngineScript()
-        sc.setName(name)
+        sc.setName(sname)
         sc.setSourceCode(src)
         sc.setInjectionPoint(point)
         sc.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
