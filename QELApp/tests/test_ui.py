@@ -213,3 +213,33 @@ def test_switching_pages_loading_bar_repaint_and_crash_reload(hub, tmp_path, qap
         assert until(lambda: bool(reloaded), 10)
     finally:
         close(w)
+
+
+def test_desktop_notifications_from_hub(hub, tmp_path, qapp):
+    """0.3.1：選單有「通知」；桌面版在 Hub 有自己的訂閱（不用瀏覽器推播），Hub 的通知（模擬結束…）用系統通知顯示。"""
+    import json
+    import urllib.request
+
+    w, _ = make_window(hub, tmp_path)
+    got = []
+    w.notify = lambda ev: got.append(ev)
+    try:
+        assert until(lambda: w.desk_sub is not None)
+        w.open_section("notify")
+        v = w.views["notify"]
+        assert loaded(v, "/notify")
+        assert until(lambda: "開著" in (js(v, "document.querySelector('#state').textContent") or ""))
+        assert js(v, "window.qelDesktop.device") == w.s["device_id"]
+        w._poll_measure()                                          # 第一次：只記下目前的 seq
+        assert until(lambda: w.feed_after >= 0)
+        body = {"host": "LAB-PC9", "user": "u", "task": "SIM_S", "label": "S 參數模擬", "ok": True, "elapsed": 60}
+        req = urllib.request.Request(hub["base"] + "/api/hfss/event", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+        assert until(lambda: (w._poll_measure() or True) and wait(300) is None and bool(got), 10)
+        assert got[0]["title"] == "✅ S 參數模擬完成" and got[0]["url"] == "/licenses"
+        # 「通知」頁關掉這台 → 系統匣的設定跟著關
+        js(v, "document.querySelector('#master').click()")
+        assert until(lambda: (w._poll_measure() or True) and wait(300) is None and not w.s["notify_measure"], 10)
+    finally:
+        close(w)

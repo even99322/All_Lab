@@ -207,7 +207,7 @@ def test_selfcheck(tmp_path):
     assert ns.selfcheck(st, "192.168.50.11", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile", "ming", n)["show"] is False
     assert ns.selfcheck(st, "203.0.113.5", win, "ming", n)["why"] == "unknown-ip"
     r = ns.selfcheck(st, "192.168.50.11", win, "ming", n)
-    assert r["show"] is True and n.sent == [("ming", "netmeter", "這台電腦還沒裝流量監看")]
+    assert r["show"] is True and n.sent == [("ming", "netmeter", "這台電腦沒有在監看")]
     ns.selfcheck(st, "192.168.50.11", win, "ming", n)
     assert len(n.sent) == 1                               # 一天最多一次
     st.report_device({"id": "nm-abc12345", "host": "LAB-1", "ip": "192.168.50.11", "days": {st.today(): {"up": 0, "down": 0}}},

@@ -69,14 +69,16 @@ DEFAULT_MODULES: Dict[str, Dict[str, Any]] = {
              "note": "Windows：下載安裝程式（…_windows-setup.exe）執行，裝好開始功能表與桌面都有捷徑，不用管理員密碼；之後程式會自己更新。"
                      "需要 Ansys Electronics Desktop 2026 R1（或 2025 R2）。"},
     # 1.0.30：流量監看（QELNetMeter_v<版本>_windows.exe / _macos-<晶片>.dmg）：每台裝置開機在背景記錄連到實驗室網段時的流量
-    "netmeter": {"name": "流量監看", "kind": "app", "app": "QEL 流量監看", "order": 7,
+    # 1.0.60：併進桌面版 0.3.0（模塊下載頁不再顯示；舊的電腦照樣可以從 NAS 更新）
+    "netmeter": {"name": "流量監看", "kind": "app", "app": "QEL 流量監看", "order": 7, "hidden": True,
                  "description": "裝在每台電腦：連到實驗室網段（192.168.50.x）時記錄這台的網路用量，在 Hub「網路用量」頁看",
                  "note": "Windows：下載安裝程式執行（要管理員同意一次，才能分內網 / 外網 / VPN），裝好在背景執行、開機自動啟動；"
                          "macOS：打開 .dmg，把 App 拖到「應用程式」後打開一次。之後程式會自己更新。圖示是紅色眼睛。"},
     # 1.0.54：量子工程平台桌面版（QELApp_v<版本>_windows-setup.exe / _macos-<晶片>.dmg）：跟量測、讀檔一樣是內建程式，
     # Hub 從 GitHub（qelapp-v<版本>）自動抓到 NAS，電腦上的程式再從 NAS 更新
     "qelapp": {"name": "平台", "kind": "app", "app": "量子工程平台（桌面版）", "order": 1,
-               "description": "桌面版的 Hub 與論文庫：實驗室內網 / VPN 自動切換、登入一次、量測結束通知",
+               "description": "桌面版的 Hub 與論文庫：實驗室內網 / VPN 自動切換、登入一次、量測 / 模擬結束通知、"
+                              "背景監看網路與 HFSS 授權（每台電腦都要裝）",
                "note": "Windows：執行安裝程式，不用管理員；Mac：打開 .dmg，把 App 拖到「應用程式」。之後程式會自己更新。"},
 }
 #: 下載頁 /get 列出、不用登入就能下載的獨立程式

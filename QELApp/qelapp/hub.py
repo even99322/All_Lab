@@ -114,6 +114,18 @@ class HubClient:
         """各量測電腦目前的量測（手機量測頁用的同一份摘要）。"""
         return self._call("GET", "/api/m", timeout=8)
 
+    def notify_desktop(self, device: str, name: str, create: bool = True, **kw: Any) -> Optional[Dict[str, Any]]:
+        """0.3.1：這台桌面版在 Hub 的通知訂閱（Hub 1.0.60 起）；create=False 且沒有 → None。"""
+        r = self._call("POST", "/api/notify/desktop", dict(kw, device=device, name=name, create=create))
+        return r.get("sub")
+
+    def notify_feed(self, sub: str, after: int) -> Dict[str, Any]:
+        q = urllib.parse.urlencode({"sub": sub, "after": after})
+        return self._call("GET", f"/api/notify/feed?{q}", timeout=8)
+
+    def notify_set(self, sub: str, **kw: Any) -> Dict[str, Any]:
+        return self._call("PUT", f"/api/notify/sub/{sub}", kw).get("sub") or {}
+
     def app_info(self, app_id: str, version: str) -> Dict[str, Any]:
         q = urllib.parse.urlencode({"app": app_id, "version": version, "wait": 0})
         return self._call("GET", f"/get/watch?{q}", timeout=10)

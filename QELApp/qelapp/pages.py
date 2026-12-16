@@ -25,7 +25,8 @@ GROUPS: List[tuple] = [
                    Section("gptexport", "論文匯出", "/gptexport")]),
     ("網路與授權", [Section("network", "網路用量", "/network"),
                    Section("licenses", "HFSS 授權", "/licenses")]),
-    ("平台", [Section("home", "模塊下載", "/portal#/"),
+    ("平台", [Section("notify", "通知", "/notify"),          # 0.3.1：量測 / 模擬結束通知（桌面版用系統通知顯示）
+              Section("home", "模塊下載", "/portal#/"),
               Section("versions", "版本紀錄", "/versions"),
               Section("publish", "發佈程式", "/publish"),
               Section("console", "控制台", "/portal#/console", "owner"),

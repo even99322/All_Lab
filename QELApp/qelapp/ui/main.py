@@ -59,7 +59,7 @@ class SettingsDialog(QDialog):
         self.prefer.setCurrentIndex(max(0, self.prefer.findData(s["prefer"])))
         f.addRow("通道", self.prefer)
         v.addLayout(f)
-        self.notify = QCheckBox("量測結束（完成 / 停止 / 失敗）時跳通知")
+        self.notify = QCheckBox("跳通知（量測結束、模擬結束…；要收哪些在左側「通知」頁選）")
         self.notify.setChecked(bool(s["notify_measure"]))
         self.tray = QCheckBox("關閉視窗時縮到系統匣（繼續收通知）")
         self.tray.setChecked(bool(s["close_to_tray"]))
@@ -123,7 +123,12 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
         self.resize(1320, 860)
-        self.profile = make_profile(self, profile_dir)
+        import socket
+
+        self.device_name = f"{socket.gethostname()} 桌面版"
+        self.profile = make_profile(self, profile_dir, settings["device_id"], self.device_name)
+        self.desk_sub: Optional[str] = None       # 0.3.1：Hub 上這台的通知訂閱（Hub 1.0.60 起；舊 Hub → None，改用自己比對量測）
+        self.feed_after = -1
         hook_downloads(self.profile, self)
         self.is_ours = host_matcher(self._hosts)
 
@@ -264,7 +269,7 @@ class MainWindow(QMainWindow):
             self.tray.setToolTip(APP_NAME)
             tm = QMenu(self)
             tm.addAction("開啟", self.show_front)
-            self.a_notify = tm.addAction("量測結束通知")
+            self.a_notify = tm.addAction("通知（量測 / 模擬結束）")
             self.a_notify.setCheckable(True)
             self.a_notify.setChecked(bool(self.s["notify_measure"]))
             self.a_notify.toggled.connect(self._toggle_notify)
@@ -346,6 +351,7 @@ class MainWindow(QMainWindow):
         last = self.s["last_section"] or "home"
         self.open_section(last if self._section_visible(last) else "home")
         self._render_status()
+        self._setup_notify()
         self.t_measure.start(MEASURE_MS)
         QTimer.singleShot(3000, self.check_update)
         self.t_update.start(UPDATE_MS)
@@ -740,13 +746,64 @@ class MainWindow(QMainWindow):
 
     # ---- 量測結束通知 ----------------------------------------------------------------------
     def _toggle_notify(self, on: bool) -> None:
-        self.s["notify_measure"] = on
-        self.s.save()
+        if bool(self.s["notify_measure"]) != on:
+            self.s["notify_measure"] = on
+            self.s.save()
+        if self.desk_sub and self.client.base:
+            cl, sid = HubClient(self.client.base, self.client.token), self.desk_sub
+            run_bg(lambda: cl.notify_set(sid, enabled=on), lambda r, e: None)
+
+    def _setup_notify(self) -> None:
+        """0.3.1：Hub 的「通知」也給桌面版：沒有這台的訂閱就建一個（照設定開 / 關）；舊的 Hub 沒有 → 自己比對量測。"""
+        if not self.client.base:
+            return
+        cl = HubClient(self.client.base, self.client.token)
+        dev, name, want = self.s["device_id"], self.device_name, bool(self.s["notify_measure"])
+
+        def work():
+            sub = cl.notify_desktop(dev, name, create=False)
+            return sub or cl.notify_desktop(dev, name, create=True, enabled=want)
+
+        def done(sub, e) -> None:
+            if e is not None or not isinstance(sub, dict):
+                self.desk_sub = None                        # Hub 1.0.59 以前（404）或連不到：沿用舊的量測比對
+                return
+            if sub.get("id") != self.desk_sub:
+                self.feed_after = -1
+            self.desk_sub = sub["id"]
+            self._sync_notify(bool(sub.get("enabled")))
+        run_bg(work, done)
+
+    def _sync_notify(self, on: bool) -> None:
+        """Hub「通知」頁開關了這台 → 系統匣的勾跟著變。"""
+        if bool(self.s["notify_measure"]) != on:
+            self.s["notify_measure"] = on
+            self.s.save()
+        if self.tray is not None and self.a_notify.isChecked() != on:
+            self.a_notify.blockSignals(True)
+            self.a_notify.setChecked(on)
+            self.a_notify.blockSignals(False)
 
     def _poll_measure(self) -> None:
         if not self.login or not self.client.base:
             return
         cl = HubClient(self.client.base, self.client.token)
+        if self.desk_sub:
+            sid, after = self.desk_sub, self.feed_after
+
+            def got(r, e) -> None:
+                if e is not None:
+                    if isinstance(e, HubError) and e.code in (403, 404):
+                        self.desk_sub = None                # 訂閱被刪了（「通知」頁按移除）→ 下次登入再建
+                    return
+                seq = int(r.get("seq") or 0)
+                if after >= 0:
+                    for ev in r.get("events") or []:
+                        self.notify(dict(ev, feed=True))
+                self.feed_after = max(seq, after) if after >= 0 and seq >= after else seq
+                self._sync_notify(bool(r.get("enabled")))
+            run_bg(lambda: cl.notify_feed(sid, after), got)
+            return
 
         def done(r, e) -> None:
             if e is not None:
@@ -758,12 +815,12 @@ class MainWindow(QMainWindow):
         run_bg(cl.measurements, done)
 
     def notify(self, ev: Dict[str, Any]) -> None:
-        if not self.s["notify_measure"]:
+        if not ev.get("feed") and not self.s["notify_measure"]:   # Hub 的 feed 已經照「通知」頁的設定篩過
             return
         self._last_event = ev
         if self.tray is not None:
-            icon = QSystemTrayIcon.MessageIcon.Critical if ev.get("state") == "failed" else \
-                QSystemTrayIcon.MessageIcon.Information
+            icon = QSystemTrayIcon.MessageIcon.Critical if ev.get("state") == "failed" or \
+                str(ev.get("title", "")).startswith("❌") else QSystemTrayIcon.MessageIcon.Information
             self.tray.showMessage(ev["title"], ev["body"], icon, 10000)
         else:
             self.toast(f"{ev['title']}　{ev['body']}", 15000)
@@ -771,7 +828,9 @@ class MainWindow(QMainWindow):
     def _message_clicked(self) -> None:
         self.show_front()
         ev = self._last_event
-        if ev and ev.get("station") and self.cm.base:
+        if ev and ev.get("url") and self.cm.base:                # Hub 的通知帶著要開的頁面
+            self.open_url(QUrl(self.cm.base + str(ev["url"])))
+        elif ev and ev.get("station") and self.cm.base:
             self.open_section("live", QUrl(f"{self.cm.base}/live#{urllib.parse.quote(ev['station'])}"))
 
     # ---- 更新 ------------------------------------------------------------------------------
@@ -844,7 +903,10 @@ class MainWindow(QMainWindow):
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         old = [c.url for c in self.cm.channels]
+        was = bool(self.s["notify_measure"])
         dlg.apply()
+        if bool(self.s["notify_measure"]) != was and self.tray is None:
+            self._toggle_notify(bool(self.s["notify_measure"]))
         if [c["url"] for c in self.s["channels"]] != old:
             cur = self.cm.current
             self.cm = ChannelManager(self.s["channels"], self.s["prefer"], cur or "")

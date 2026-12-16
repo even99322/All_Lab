@@ -504,9 +504,9 @@ def selfcheck(st: Any, ip: str, ua: str, user: str, notifier: Any = None) -> Dic
     os_ = "mac" if "Mac" in ua else "windows"
     if due and notifier is not None:
         try:
-            notifier.notify_user(user, "netmeter", "這台電腦還沒裝流量監看",
-                                 f"你從 {ip} 開了 Hub，但那台電腦沒有流量監看在回報。實驗室每天有 100 GB 上限，"
-                                 "請在那台電腦安裝（Hub「模塊下載」→ QEL 流量監看）。", url="/get")
+            notifier.notify_user(user, "netmeter", "這台電腦沒有在監看",
+                                 f"你從 {ip} 開了 Hub，但那台電腦沒有量子工程平台桌面版在背景回報。實驗室每天有 100 GB 上限，"
+                                 "請在那台電腦安裝並開著桌面版（Hub「模塊下載」→ 平台）。", url="/get")
         except Exception:  # noqa: BLE001
             pass
     return {"show": True, "os": os_, "ip": ip, "get": "/get"}

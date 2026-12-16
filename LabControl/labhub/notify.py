@@ -7,11 +7,16 @@
     PUT    /api/notify/sub/<id>             {enabled?, cats?, sources?}
     DELETE /api/notify/sub/<id>
     POST   /api/notify/sub/<id>/test        → 送一則測試通知（結果直接回傳）
+    POST   /api/notify/desktop              {device, name?, enabled?} → 桌面版（QELApp）這台的訂閱（1.0.60；沒有就建立）
+    GET    /api/notify/feed?sub=&after=     → 桌面版每幾秒問一次：after 之後、這個訂閱要收的通知 {seq, events}
     POST   /api/hfss/event                  ← HFSS 自動化工具 3.8+：模擬做完（不用登入，跟 /api/hfss/usage 一樣）
            {host, user, name, task, label, ok, aborted, elapsed, project, detail}
 
 量測完成：Lab Control 每秒送給 /api/m/<名稱>/update 的摘要裡，量測狀態從進行中變成 finished / aborted / failed
 （mobile_routes.MobileStore 記下來，這裡送出）。
+
+1.0.60：桌面版（QELApp）不用瀏覽器推播（內嵌網頁是 http、沒有推播服務）：訂閱一樣存在這裡（desktop: true，
+「通知」頁一樣可以選類別與電腦），通知放進 feed，桌面版每 8 秒來拿、用系統通知顯示。
 
 推播：瀏覽器的推播服務（Android = Google FCM、iPhone = Apple、Firefox = Mozilla），Hub 要能連外網。
 iPhone / iPad 要 iOS 16.4 以上、先「加入主畫面」從 App 打開才能開通知；網站要用 https（tailscale 網址）。
@@ -38,11 +43,12 @@ CATS = {
     "measure": {"label": "量測結束", "desc": "量測完成、停止或失敗（Lab Control）"},
     "hfss": {"label": "模擬結束", "desc": "HFSS 自動化工具的 S 參數 / 場型 / GIF / 一鍵全流程做完或失敗"},
     # 1.0.43：預設開（舊的訂閱沒有這一類也算開）；只送給「那台電腦沒裝流量監看」的那個人，每天最多一次
-    "netmeter": {"label": "流量監看提醒", "desc": "你用來開 Hub 的電腦還沒裝流量監看（每天最多一次）", "default": True},
+    "netmeter": {"label": "監看提醒", "desc": "你用來開 Hub 的電腦沒有桌面版在背景監看（每天最多一次）", "default": True},
 }
 MAX_SUBS = 500
 MAX_FAILS = 30                     # 連續失敗這麼多次（例如很久沒開的裝置）→ 自動停用
 EVENT_GAP_S = 5.0                  # 同一台電腦同一種事件，這麼短時間內只送一次
+FEED_KEEP = 300                    # 1.0.60：給桌面版拿的最近幾則
 _SRC = re.compile(r"^(measure|hfss):[^\s]{1,160}$")
 
 
@@ -75,6 +81,8 @@ class Notifier:
         self.subject: str = _s(saved.get("subject"), 200)
         self.recent: Dict[str, float] = {}
         self.history: List[Dict[str, Any]] = []
+        self.feed_items: List[Dict[str, Any]] = []        # 1.0.60：{seq, cat, source, user?, only?, msg}
+        self._seq = int(time.time() * 1000)               # 重開之後還是往上加（桌面版記著上次的 seq）
         self._send = sender or webpush.send
         self.q: "queue.Queue[Dict[str, Any]]" = queue.Queue()
         self.thread = threading.Thread(target=self._loop, name="push", daemon=True)
@@ -104,7 +112,7 @@ class Notifier:
     @staticmethod
     def public(sub: Dict[str, Any]) -> Dict[str, Any]:
         return {k: sub.get(k) for k in ("id", "enabled", "cats", "sources", "user", "device", "created", "last_ok",
-                                        "last_error", "fails", "denied")}
+                                        "last_error", "fails", "denied", "desktop")}
 
     def subscribe(self, body: Dict[str, Any], user: str, ua: str, allowed: Dict[str, bool]) -> Dict[str, Any]:
         sub = body.get("subscription") if isinstance(body.get("subscription"), dict) else {}
@@ -197,27 +205,31 @@ class Notifier:
             self.recent[key] = now
             if len(self.recent) > 2000:
                 self.recent = {k: t for k, t in self.recent.items() if now - t < 3600}
-            targets = [sid for sid, s in self.subs.items() if self._wants(s, cat, source)]
+            wants = [sid for sid, s in self.subs.items() if self._wants(s, cat, source)]
+            targets = [sid for sid in wants if not self.subs[sid].get("desktop")]
             self.history.append({"time": now, "cat": cat, "source": source, "title": title, "body": body,
-                                 "to": len(targets)})
+                                 "to": len(wants)})
             del self.history[:-50]
-        msg = {"title": title, "body": body, "url": url, "tag": tag or key[:60], "cat": cat, "time": now}
+            msg = {"title": title, "body": body, "url": url, "tag": tag or key[:60], "cat": cat, "time": now}
+            self._feed({"cat": cat, "source": source, "msg": msg})
         for sid in targets:
             self.q.put({"sid": sid, "msg": msg})
-        return len(targets)
+        return len(wants)
 
     def notify_user(self, user: str, cat: str, title: str, body: str, url: str = "/", tag: str = "") -> int:
         """1.0.43：只送給這個帳號自己的裝置。"""
         now = time.time()
         with self.lock:
-            targets = [sid for sid, s in self.subs.items() if s.get("user") == user and self._wants(s, cat, "")]
+            wants = [sid for sid, s in self.subs.items() if s.get("user") == user and self._wants(s, cat, "")]
+            targets = [sid for sid in wants if not self.subs[sid].get("desktop")]
             self.history.append({"time": now, "cat": cat, "source": user, "title": title, "body": body,
-                                 "to": len(targets)})
+                                 "to": len(wants)})
             del self.history[:-50]
-        msg = {"title": title, "body": body, "url": url, "tag": tag or f"{cat}|{user}", "cat": cat, "time": now}
+            msg = {"title": title, "body": body, "url": url, "tag": tag or f"{cat}|{user}", "cat": cat, "time": now}
+            self._feed({"cat": cat, "source": "", "user": user, "msg": msg})
         for sid in targets:
             self.q.put({"sid": sid, "msg": msg})
-        return len(targets)
+        return len(wants)
 
     @staticmethod
     def _wants(s: Dict[str, Any], cat: str, source: str) -> bool:
@@ -228,10 +240,73 @@ class Notifier:
         srcs = [x for x in (s.get("sources") or []) if x.startswith(cat + ":")]
         return not srcs or source in srcs
 
+    # ---- 1.0.60：桌面版 ----
+    def _feed(self, item: Dict[str, Any]) -> None:
+        """（已拿著 lock）放進 feed。"""
+        self._seq = max(self._seq + 1, int(time.time() * 1000))
+        self.feed_items.append(dict(item, seq=self._seq))
+        del self.feed_items[:-FEED_KEEP]
+
+    @staticmethod
+    def desktop_endpoint(device: str) -> str:
+        return f"qelapp:{device}"
+
+    def desktop(self, device: str, user: str, name: str, body: Dict[str, Any], allowed: Dict[str, bool],
+                create: bool = True) -> Optional[Dict[str, Any]]:
+        """桌面版這台（device = 桌面版自己產生的代號）的訂閱；換人登入 → 換成那個人的（設定重來）。"""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", device or ""):
+            raise HubHTTPError(400, "裝置代號格式不對")
+        endpoint = self.desktop_endpoint(device)
+        sid = self.sub_id(endpoint)
+        now = time.time()
+        with self.lock:
+            old = self.subs.get(sid)
+            if old is not None and old.get("user") != user:
+                old = None
+            if old is None and not create:
+                return None
+            if old is None and len(self.subs) >= MAX_SUBS:
+                raise HubHTTPError(409, f"訂閱的裝置太多（上限 {MAX_SUBS}）")
+            cur = dict(old or {"id": sid, "created": now, "enabled": True, "sources": [],
+                                "cats": {c: True for c in CATS}, "fails": 0})
+            cur.update(endpoint=endpoint, keys={}, desktop=True, user=_s(user, 64), device=_s(name, 120) or "桌面版",
+                       updated=now, last_ok=now)
+            self._apply(cur, body, allowed)
+            self.subs[sid] = cur
+            self._save()
+            return self.public(cur)
+
+    def feed(self, sid: str, after: int) -> Dict[str, Any]:
+        """after 之後、這個桌面版訂閱要收的通知（after < 0 → 只回目前的 seq，不送舊的）。"""
+        with self.lock:
+            sub = self.subs.get(sid)
+            if sub is None or not sub.get("desktop"):
+                raise HubHTTPError(404, "沒有這個桌面版訂閱")
+            sub["last_ok"] = time.time()
+            seq = self.feed_items[-1]["seq"] if self.feed_items else self._seq
+            if after < 0:
+                return {"seq": seq, "events": [], "enabled": bool(sub.get("enabled"))}
+            out = []
+            for it in self.feed_items:
+                if it["seq"] <= after:
+                    continue
+                if it.get("only"):
+                    if it["only"] == sid:
+                        out.append(dict(it["msg"], seq=it["seq"]))
+                    continue
+                if it.get("user") and it["user"] != sub.get("user"):
+                    continue
+                if self._wants(sub, it["cat"], it.get("source", "")):
+                    out.append(dict(it["msg"], seq=it["seq"]))
+            return {"seq": seq, "events": out[-20:], "enabled": bool(sub.get("enabled"))}
+
     def send_now(self, sid: str, msg: Dict[str, Any]) -> Dict[str, Any]:
         with self.lock:
             sub = dict(self.subs.get(sid) or {})
             subject = self.subject or "mailto:hub@qel.invalid"
+            if sub.get("desktop"):                       # 1.0.60：桌面版下次來拿 feed 時顯示
+                self._feed({"cat": msg.get("cat", ""), "source": "", "only": sid, "msg": msg})
+                return {"ok": True, "status": 200, "error": "", "desktop": True}
         if not sub:
             return {"ok": False, "status": 404, "error": "訂閱已不存在"}
         payload = json.dumps(msg, ensure_ascii=False).encode("utf-8")
@@ -419,6 +494,31 @@ def _delete(h: Handler, sid: str) -> None:
             return
         raise
     h._json({"ok": True, "removed": n.remove(sid)})
+
+
+@route("POST", r"/api/notify/desktop", auth="user")
+def _desktop(h: Handler) -> None:
+    """1.0.60：桌面版這台的訂閱（create=false：只查，沒有 → sub: null）。"""
+    b = h._json_body()
+    if not isinstance(b, dict):
+        raise HubHTTPError(400, "格式錯誤")
+    sub = notifier(h).desktop(_s(b.get("device"), 64), _user(h), _s(b.get("name"), 120),
+                              {k: b[k] for k in ("enabled", "cats", "sources") if k in b}, _allowed(h),
+                              create=b.get("create", True) is not False)
+    h._json({"ok": True, "sub": sub})
+
+
+@route("GET", r"/api/notify/feed", auth="user")
+def _feed(h: Handler) -> None:
+    q = h._query()
+    n = notifier(h)
+    sid = _s(q.get("sub"), 20)
+    _own(h, n.get(sid))
+    try:
+        after = int(q.get("after") or -1)
+    except ValueError:
+        after = -1
+    h._json(dict(n.feed(sid, after), ok=True))
 
 
 @route("POST", r"/api/notify/sub/([0-9a-f]{20})/test", auth="any")

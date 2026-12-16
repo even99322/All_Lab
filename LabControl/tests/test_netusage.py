@@ -234,9 +234,9 @@ def test_http_routes(tmp_path):
         pcs = {p["host"]: p for p in v["pcs"]}
         assert pcs["LAB-1"]["days"][v["today"]] == {"up": 200, "down": 3000} and "LAB-2" in pcs and len(pcs) == 2
         assert "config" not in v
-        # 下載頁列出流量監看
+        # 1.0.58：流量監看併進桌面版，下載頁不再列
         info = _call(url + "/get/info")[1]
-        assert any(a["id"] == "netmeter" for a in info["apps"])
+        assert not any(a["id"] == "netmeter" for a in info["apps"]) and any(a["id"] == "qelapp" for a in info["apps"])
         # 設定只有站長
         assert _call(url + "/api/netusage/config", "PUT", {"router": {"host": "x"}}, ac)[0] == 403
         code, r = _call(url + "/api/netusage/config", "PUT",

@@ -73,7 +73,9 @@ def test_api_merges_sources(tmp_path, monkeypatch):
         nm = {e["version"]: e for e in apps["netmeter"]["entries"]}
         assert nm["9.9.9"]["hub_by"] == "alice" and nm["9.9.9"]["published"] and nm["9.9.9"]["current"]
         assert nm["9.9.9"]["text"] == "新功能 X"                                                # 打包時沒有 → Hub 發佈說明
-        assert [e["version"] for e in apps["labcontrol"]["entries"]][:2] == ["1.0.35", "1.0.34"]
+        from labcontrol import __version__ as lc_version
+
+        assert [e["version"] for e in apps["labcontrol"]["entries"]][0] == lc_version      # 最新的在最上面
         r = OP.open(urllib.request.Request(url + "/versions", headers={"Cookie": f"labhub_token={tok}"}), timeout=10)
         html = r.read().decode()
         assert "版本紀錄" in html and 'href="/versions"' in html

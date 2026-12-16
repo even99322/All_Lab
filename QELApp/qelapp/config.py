@@ -34,6 +34,7 @@ DEFAULTS: Dict[str, Any] = {
     "close_to_tray": True,        # 關視窗 = 縮到系統匣
     "software_render": False,     # 舊電腦網頁黑畫面時打開（關掉 GPU 加速）
     "last_section": "home",
+    "device_id": "",              # 0.3.1：這台桌面版的代號（Hub「通知」用；第一次啟動自動產生）
 }
 
 
@@ -89,6 +90,14 @@ class Settings:
             self.data["channels"] = [{"key": f"c{i}", "name": n, "url": u}
                                      for i, (u, n) in enumerate(zip(urls, ["實驗室內網", "VPN", "通道 3", "通道 4"]))]
         self.data["channels"] = self._clean(self.data.get("channels"))
+        if not str(self.data.get("device_id") or ""):
+            import uuid
+
+            self.data["device_id"] = "qa-" + uuid.uuid4().hex[:20]
+            try:
+                self.save()
+            except OSError:
+                pass
 
     @staticmethod
     def _clean(chs: Any) -> List[Dict[str, str]]:
