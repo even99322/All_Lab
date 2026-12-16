@@ -265,3 +265,29 @@ def test_github_auto_skips_file_that_killed_the_hub(tmp_path):
     cfg = g.config()
     assert cfg.get("inflight") is None and "QELApp_v0.2.2_macos-x86_64.dmg" in cfg["failed"]
     assert "中斷" in cfg["last_auto_result"]
+
+
+def test_github_fetch_twice_at_once_runs_one_job(tmp_path):
+    """1.0.57：自動模式和站長按「取得新版」同時開始 → 只跑一個下載（以前兩個寫同一個 .part，No such file）。"""
+    import threading
+    import time as _t
+
+    from labhub.github_sync import GithubSync
+
+    class C:
+        dir = tmp_path / "staging"
+    C.dir.mkdir()
+    g = GithubSync.__new__(GithubSync)
+    g.console, g.lock, g.job, g.cfg_path = C, threading.Lock(), None, tmp_path / "github.json"
+    g.on_bytes = None
+    runs = []
+    g.latest = lambda force=False: (_t.sleep(0.3), {})[1]
+    g.wanted = lambda rel: [{"name": "QELApp_v0.2.3_macos-arm64.dmg", "size": 3, "url": "u"}]
+    g._run = lambda job, files: (runs.append(job["id"]), job.update(done=True))
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(g.fetch("x", wait=True))) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(runs) == 1

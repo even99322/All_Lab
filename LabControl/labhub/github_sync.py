@@ -174,10 +174,19 @@ class GithubSync:
 
     def fetch(self, by: str, publish: bool = False, names: Optional[List[str]] = None,
               wait: bool = False, auto: bool = False) -> Dict[str, Any]:
+        # 1.0.57：「檢查有沒有在跑」和「開始」要一起做：以前查 GitHub 那幾秒之間，自動模式和站長按的「取得新版」
+        # 會同時開跑兩個下載，寫同一個 .part 檔 → 先下完的把它改名走，另一個就「No such file or directory」
         with self.lock:
             if self.job and not self.job.get("done"):
                 return json.loads(json.dumps(self.job))
-        files = self.wanted(self.latest(force=True))
+            self.job = {"id": "starting", "by": by, "done": False, "files": [], "started": time.time(),
+                        "message": "查 GitHub 上的新版…"}
+        try:
+            files = self.wanted(self.latest(force=True))
+        except Exception:
+            with self.lock:
+                self.job = None
+            raise
         if names:
             files = [f for f in files if f["name"] in names]
         if auto:
@@ -200,26 +209,38 @@ class GithubSync:
             job["files"][i].update(kw)
 
     def _download(self, url: str, dst: Path, progress: Callable[[int], None]) -> None:
-        tmp = dst.with_name(dst.name + ".part")
-        with self._open(url, timeout=60, accept="application/octet-stream") as r, open(tmp, "wb") as f:
-            got = 0
-            while True:
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                f.write(chunk)
-                got += len(chunk)
-                progress(got)
-                if self.on_bytes is not None:
-                    try:
-                        self.on_bytes(len(chunk), 0)
-                    except Exception:  # noqa: BLE001
-                        pass
-        os.replace(tmp, dst)
+        tmp = dst.with_name(f"{dst.name}.{os.getpid()}.{threading.get_ident()}.part")   # 1.0.57：每個下載自己的暫存檔
+        try:
+            with self._open(url, timeout=60, accept="application/octet-stream") as r, open(tmp, "wb") as f:
+                got = 0
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+                    progress(got)
+                    if self.on_bytes is not None:
+                        try:
+                            self.on_bytes(len(chunk), 0)
+                        except Exception:  # noqa: BLE001
+                            pass
+            os.replace(tmp, dst)
+        finally:
+            try:
+                tmp.unlink()                    # 下載失敗留下的暫存檔
+            except OSError:
+                pass
 
     def _run(self, job: Dict[str, Any], files: List[Dict[str, Any]]) -> None:
         tmpdir = Path(self.console.dir) / "_github"
         tmpdir.mkdir(parents=True, exist_ok=True)
+        for old in tmpdir.glob("*.part"):                 # 1.0.57：以前中斷留下的暫存檔（一天以上）
+            try:
+                if time.time() - old.stat().st_mtime > 86400:
+                    old.unlink()
+            except OSError:
+                pass
         staged: List[Dict[str, Any]] = []
         for i, f in enumerate(files):
             self._set(job, i, status="下載中")
