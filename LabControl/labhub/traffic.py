@@ -360,7 +360,8 @@ class Traffic:
             self._saved = time.time()
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.file.with_suffix(".tmp")
+            # 1.0.55：兩個執行緒同時存會搶同一個 .tmp（另一個先改名走了 → No such file）：每次用不同的暫存檔名
+            tmp = self.file.with_name(f"{self.file.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_text(data, encoding="utf-8")
             os.replace(tmp, self.file)
         except OSError as e:
