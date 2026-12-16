@@ -78,7 +78,9 @@ public class MainActivity extends Activity {
     static final int REQ_FILE = 11, REQ_NOTIFY = 12;
 
     Store store;
-    final ExecutorService bg = Executors.newCachedThreadPool();
+    // 0.3.4：整個 App 共用、不跟著畫面關掉（畫面被系統重建時，還在跑的登入、連線檢查不會丟到已關掉的執行緒池而當掉）
+    static final ExecutorService BG = Executors.newCachedThreadPool();
+    final ExecutorService bg = BG;
     final Handler ui = new Handler(Looper.getMainLooper());
     WebView web;
     TextView title, status;
@@ -185,19 +187,26 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /** 背景執行緒做完 → 回到畫面執行緒；畫面已經關掉（被系統重建、返回鍵結束）就不做。 */
+    void onUi(Runnable r) {
+        ui.post(() -> {
+            if (!isFinishing() && !isDestroyed()) r.run();
+        });
+    }
+
     int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 
     void setStatus(String text, int color) {
-        ui.post(() -> {
+        onUi(() -> {
             status.setText(text);
             status.setTextColor(color);
         });
     }
 
     void toast(String t) {
-        ui.post(() -> Toast.makeText(this, t, Toast.LENGTH_LONG).show());
+        onUi(() -> Toast.makeText(this, t, Toast.LENGTH_LONG).show());
     }
 
     // ------------------------------------------------------------------ 網頁
@@ -478,7 +487,7 @@ public class MainActivity extends Activity {
     void start() {
         String b = probe();
         if (b == null) {
-            ui.post(() -> showOffline());
+            onUi(() -> showOffline());
             return;
         }
         setBase(b);
@@ -486,12 +495,12 @@ public class MainActivity extends Activity {
             String err = doLogin(autoUser, autoPw, "");
             autoUser = null;
             if (err == null) {
-                ui.post(this::afterLogin);
+                onUi(this::afterLogin);
                 return;
             }
         }
         if (store.token().isEmpty()) {
-            ui.post(() -> showLogin(""));
+            onUi(() -> showLogin(""));
             return;
         }
         try {
@@ -500,16 +509,16 @@ public class MainActivity extends Activity {
                     : store.user().toString()).apply();
             String pl = me.optString("paperlib_url", "");
             if (!pl.isEmpty()) store.p.edit().putString("paperlib", pl).apply();
-            ui.post(this::afterLogin);
+            onUi(this::afterLogin);
         } catch (Hub.HubException e) {
             if (e.code == 401 || e.code == 403) {
                 store.clearLogin();
-                ui.post(() -> showLogin("登入已過期，請重新登入"));
+                onUi(() -> showLogin("登入已過期，請重新登入"));
             } else {
-                ui.post(this::afterLogin);
+                onUi(this::afterLogin);
             }
         } catch (IOException e) {
-            ui.post(this::afterLogin);
+            onUi(this::afterLogin);
         }
     }
 
@@ -544,7 +553,7 @@ public class MainActivity extends Activity {
             String b = probe();
             if (b != null) {
                 setBase(b);
-                ui.post(() -> { if (store.token().isEmpty()) showLogin(""); else afterLogin(); });
+                onUi(() -> { if (store.token().isEmpty()) showLogin(""); else afterLogin(); });
             }
             return;
         }
@@ -578,7 +587,7 @@ public class MainActivity extends Activity {
         setBase(b);
         fails = 0;
         setStatus("● " + shortName(b), 0xff2f9e44);
-        ui.post(() -> {
+        onUi(() -> {
             setCookies();
             String cur = web.getUrl();
             if (cur != null && !old.isEmpty() && cur.startsWith(old)) web.loadUrl(base + cur.substring(old.length()));
@@ -641,7 +650,7 @@ public class MainActivity extends Activity {
                 String b = probe();
                 if (b != null) {
                     setBase(b);
-                    ui.post(() -> {
+                    onUi(() -> {
                         body.removeAllViews();
                         body.addView(web);
                         bg.execute(this::start);
@@ -717,7 +726,7 @@ public class MainActivity extends Activity {
             msg.setText("登入中…");
             bg.execute(() -> {
                 String err = doLogin(u, p, c);
-                ui.post(() -> {
+                onUi(() -> {
                     go.setEnabled(true);
                     if (err == null) {
                         afterLogin();
@@ -896,7 +905,7 @@ public class MainActivity extends Activity {
             }
             if (best != null && Hub.newer(best.optString("version"), BuildConfig.VERSION_NAME)) {
                 final JSONObject f = best;
-                ui.post(() -> offerUpdate(f));
+                onUi(() -> offerUpdate(f));
             } else if (manual) {
                 toast("已經是最新版（" + BuildConfig.VERSION_NAME + "）");
             }
@@ -1021,7 +1030,6 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         ui.removeCallbacksAndMessages(null);
-        bg.shutdownNow();
         web.destroy();
         super.onDestroy();
     }
