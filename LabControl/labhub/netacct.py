@@ -43,6 +43,7 @@ CHAIN_IN, CHAIN_OUT = "QEL_ACCT_IN", "QEL_ACCT_OUT"
 JUMPS = (("INPUT", CHAIN_IN), ("FORWARD", CHAIN_IN), ("OUTPUT", CHAIN_OUT), ("FORWARD", CHAIN_OUT))
 WG_PORT = 41641
 EVERY = 20.0
+RETRY_IPT_S = 600.0
 VPN4 = "100.64.0.0/10"
 LAN6 = ("fe80::/10", "fc00::/7")
 
@@ -57,14 +58,33 @@ def _run(cmd: List[str]) -> Tuple[int, str]:
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+TABLES = ("filter", "mangle")      # 1.0.56：Synology 關掉防火牆時 filter 表沒有 INPUT 鏈，改用 mangle（一樣有 INPUT / FORWARD / OUTPUT）
+
+
+def _has_chains(run: Runner, cmd: List[str]) -> Tuple[bool, str]:
+    msg = ""
+    for chain in ("INPUT", "FORWARD", "OUTPUT"):
+        rc, out = run(cmd + ["-nL", chain])
+        if rc != 0:
+            return False, f"{' '.join(cmd[-3:])} -nL {chain}：{out.strip()[:120]}"
+    return True, msg
+
+
 def find_iptables(run: Runner = _run) -> Tuple[List[str], List[str], str]:
-    """(iptables 指令, ip6tables 指令, 方式)。優先用 NAS 主機自己的 iptables（nsenter 進主機的檔案系統）。"""
+    """(iptables 指令, ip6tables 指令, 方式)。優先用 NAS 主機自己的 iptables（nsenter 進主機的檔案系統）。
+    1.0.56：依序試 filter、mangle 表（只計數，不擋任何封包，放哪個表都一樣）；都不行就把原因寫出來。"""
+    why: List[str] = []
     for pre, mode in ((["nsenter", "-t", "1", "-m", "--"], "nsenter"), ([], "direct")):
-        rc, _ = run(pre + ["iptables", "-w", "-nL", "INPUT"])
-        if rc == 0:
-            rc6, _ = run(pre + ["ip6tables", "-w", "-nL", "INPUT"])
-            return pre + ["iptables", "-w"], (pre + ["ip6tables", "-w"]) if rc6 == 0 else [], mode
-    raise RuntimeError("找不到可以用的 iptables（容器要 privileged、pid: host，NAS 上要有 iptables）")
+        for table in TABLES:
+            cmd = pre + ["iptables", "-w", "-t", table]
+            ok, msg = _has_chains(run, cmd)
+            if not ok:
+                why.append(f"{mode}：{msg}")
+                continue
+            cmd6 = pre + ["ip6tables", "-w", "-t", table]
+            ok6, _ = _has_chains(run, cmd6)
+            return cmd, (cmd6 if ok6 else []), f"{mode}/{table}"
+    raise RuntimeError("找不到可以用的 iptables（容器要 privileged、pid: host，NAS 上要有 iptables）：" + "；".join(why)[:600])
 
 
 # ---- 網卡 ----
@@ -297,13 +317,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     data = Path(a.data)
-    try:
-        ipt, ip6t, mode = find_iptables()
-    except RuntimeError as e:
-        log.error("%s", e)
-        if not a.remove:
+    while True:
+        try:
+            ipt, ip6t, mode = find_iptables()
+            break
+        except RuntimeError as e:
+            log.error("%s", e)
+            if a.remove or a.once:
+                return 2
             write_status(data, {"t": time.time(), "ok": False, "error": str(e)})
-        return 2
+            # 1.0.56：不要結束（以前每分鐘被 Docker 重開一次，重開了上千次）：10 分鐘後再試
+            time.sleep(RETRY_IPT_S)
     acc = Accounting(ipt, ip6t, state=data / "netacct_state.json")
     if a.remove:
         acc.remove()
