@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.61 — 2026-12-16
+
+認得量子工程平台的 Android 版（QELApp_v<版本>_android.apk）：GitHub 自動抓、手機下載頁、App 內更新；iPhone 打開下載頁改說明用網頁版。詳見 [docs/releases/hub/v1.0.61.md](docs/releases/hub/v1.0.61.md)。
+
 ## 1.0.60 — 2026-12-16
 
 桌面版（QELApp 0.3.1）也收得到「通知」：桌面版在 Hub 有自己的訂閱，Hub 把通知留給它、用系統通知顯示；模塊下載頁不再顯示流量監看、介紹文字更新。詳見 [docs/releases/hub/v1.0.60.md](docs/releases/hub/v1.0.60.md)。

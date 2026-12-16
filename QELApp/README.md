@@ -64,14 +64,26 @@ python -m pytest tests                 # 用同一個 repo 的 LabControl/labhub
 | `qelapp/update.py` | 從 Hub 更新（`/get/watch?app=qelapp`） |
 | `qelapp/secret.py` | 登入 token 加密保存 |
 | `qelapp/monitor.py` | 背景監控：內嵌流量監看（`NetMeter/netmeter`）、HFSS 回報與 lmstat（不用 Qt） |
+| `android/` | Android 版（Java、WebView，不用 AndroidX；版本號跟 `qelapp/__init__.py`）；`android/ci/` 模擬器測試 |
 | `qelapp/ui/main.py` | 主視窗、側欄、提示條、系統匣 |
 | `qelapp/ui/theme.py`、`icons.py` | 深色 / 淺色配色、線條圖示 |
 | `qelapp/ui/web.py` | 內嵌網頁（共用 cookie、隱藏 Hub 導覽列、外部連結、下載） |
 
-打包：Actions → **Build QELApp** → Run workflow（勾 release 建立 `qelapp-v<版本>`）。
+打包：Actions → **Build QELApp** → Run workflow（勾 release 建立 `qelapp-v<版本>`，含 Windows、macOS、Android）。
+Android 的簽章金鑰在 repo 的 Actions secrets（`QELAPP_ANDROID_KEYSTORE` = .jks 的 base64、`QELAPP_ANDROID_KEY_PASSWORD`）；
+沒有 secrets 時只做 debug 簽章的預覽，不放進發佈（換金鑰後手機裝不上更新）。本機：`cd android && gradle assembleDebug`。
 本機：`pyinstaller packaging/qelapp.spec`，Windows 再 `iscc /DAppVersion=<版本> packaging/installer.iss`。
 
 ## 版本
+
+### v0.3.2
+
+- **Android 版**（`QELApp_v0.3.2_android.apk`，Android 8.0 以上）：跟桌面版一樣走實驗室內網 / VPN 兩條 http 通道
+  （自動選、斷線自動換），用論文庫帳號登入一次 Hub 與論文庫都登入，選單有量測查看、電磁鐵、量測設置、數據查看、
+  實驗記錄、論文庫、網路用量、HFSS 授權、通知、模塊下載、版本紀錄（站長另有控制台、帳號與權限）。
+  通知：App 開著時 8 秒內跳出，關掉時每 15 分鐘檢查一次（Android 的限制）。網頁裡的下載存到「下載」。
+  有新版時 App 會問要不要更新（第一次要允許「量子工程平台」安裝應用程式）。
+- 沒有 iPhone 版：iPhone 只能裝 App Store / TestFlight 的 App（要付費的 Apple 開發者帳號），iPhone 用網頁版。
 
 ### v0.3.1
 
