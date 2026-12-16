@@ -633,6 +633,9 @@ def _get_app_file(h: Handler, mid: str, version: str, filename: str) -> None:
     name = urllib.parse.unquote(filename)
     if not public_file(name):
         raise HubHTTPError(404, "沒有這個檔案")
+    if name.lower().endswith(".apk"):             # 1.0.61：手機瀏覽器下載後直接問要不要安裝
+        h._send_file(_plat(h).release_file(mid, version, name), "application/vnd.android.package-archive", name)
+        return
     h._send_file(_plat(h).release_file(mid, version, name))
 
 

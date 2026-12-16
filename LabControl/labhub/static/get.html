@@ -61,9 +61,11 @@ kbd { font:600 .8rem/1 system-ui,sans-serif; border:1px solid var(--line); borde
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const mb = n => (n / 1048576).toFixed(0) + " MB";
 const ua = navigator.userAgent;
-const OS = /Windows/i.test(ua) ? "windows" : /iPhone|iPad|Android/i.test(ua) ? "mobile" : /Mac/i.test(ua) ? "macos" : "other";
+// 1.0.61：Android 有 APK；iPhone / iPad 用網頁（加入主畫面）
+const OS = /Windows/i.test(ua) ? "windows" : /Android/i.test(ua) ? "android" :
+  (/iPhone|iPad/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) ? "ios" : /Mac/i.test(ua) ? "macos" : "other";
 const ARCH = {universal2: "Apple 晶片與 Intel", arm64: "Apple 晶片（M1–M4）", x86_64: "Intel"};
-const label = f => f.platform === "windows" ? "Windows" : "Mac" + (f.arch ? "・" + ARCH[f.arch] : "");
+const label = f => f.platform === "windows" ? "Windows" : f.platform === "android" ? "Android" : "Mac" + (f.arch ? "・" + ARCH[f.arch] : "");
 // Mac：universal 最優先，再來 Apple 晶片
 const rank = f => f.platform !== "macos" ? 0 : ({universal2: 0, arm64: 1, x86_64: 2}[f.arch] ?? 3);
 const winCmd = apps => `powershell -c "irm ${location.origin}/get/win${apps ? "?apps=" + apps : ""} | iex"`;
@@ -93,6 +95,16 @@ const steps = {
     "看到「全部裝好了」按 Enter 關閉。從開始功能表或桌面打開程式。",
     "第一次開啟後用論文庫的帳號登入（量測：工具列「平台 ▾ → 登入」）。之後有新版，程式會自己提示並更新。",
   ],
+  android: [
+    "在「量子工程平台」卡片按「下載 Android 版」（要連在實驗室 Wi-Fi，或開著 VPN）。",
+    "下載完點通知（或到「檔案 → 下載」）打開 APK。第一次會問「要允許這個來源安裝應用程式嗎」：到設定打開「允許」，回來按「安裝」。",
+    "Play 安全防護說「無法辨識的應用程式」時按「仍要安裝」（實驗室自己做的 App，沒有上架 Play 商店）。",
+    "打開 App 用論文庫的帳號登入。之後有新版，App 會自己提示並更新。",
+  ],
+  ios: [
+    "iPhone / iPad 沒有安裝檔：用 Safari 打開平台網頁，按「分享」→「加入主畫面」，從主畫面打開就像 App。",
+    "通知（量測、模擬結束）要用站長設定的 https 網址開，並且從主畫面的 App 打開「🔔 通知」頁開啟（iOS 16.4 以上）。",
+  ],
   macos: [
     "建議用最上面的「Mac 一鍵安裝」（終端機貼一行）。或按下面的「下載 Mac 版」，打開 .dmg，把 App 拖到「應用程式」。",
     "第一次開啟：在「應用程式」裡按右鍵 →「打開」→「打開」（之後直接點兩下就可以）。",
@@ -100,6 +112,8 @@ const steps = {
   ],
 };
 const warn = {
+  android: `<b>安裝時說「已封鎖」「不明來源」？</b>這是實驗室自己做、沒有上架 Play 商店的 App，檔案沒有問題：允許這個來源（瀏覽器或檔案 App）安裝就好，只有第一次需要。之後的更新由 App 自己下載。`,
+  ios: `<b>為什麼沒有 iPhone 版？</b>iPhone 只能裝 App Store / TestFlight 的 App（要付費的 Apple 開發者帳號），所以 iPhone 用網頁版：功能一樣，加入主畫面後也是全螢幕。`,
   windows: `<b>不會再看到「不常下載」「Windows 已保護您的電腦」</b>：用 Win＋R 指令安裝時，檔案由 PowerShell 直接從 NAS 下載，不經過瀏覽器，Windows 不會把它當成「從網路下載的檔案」。<br>
     已經用瀏覽器下載了 .exe：Edge 在下載清單「…」→「保留」→「顯示更多」→「仍要保留」；執行時按「其他資訊」→「仍要執行」。這是實驗室自己做、沒有付費簽章的程式，檔案本身沒有問題。<br>
     裝好之後的更新由程式自己下載，不會再經過瀏覽器。`,
@@ -123,7 +137,7 @@ fetch("/get/info").then(r => r.json()).then(info => {
     box.hidden = false;
   }
   const winApps = apps.filter(a => (a.downloads || []).some(f => f.platform === "windows" && isSetupExe(f)));
-  if (OS !== "mobile" && OS !== "macos" && winApps.length) {   // 1.0.52：Win+R 一行安裝（不經過瀏覽器，沒有「不常下載」）
+  if (OS !== "android" && OS !== "ios" && OS !== "macos" && winApps.length) {   // 1.0.52：Win+R 一行安裝（不經過瀏覽器，沒有「不常下載」）
     const box = document.getElementById("setup");
     box.innerHTML = `<div><h2>Windows 一鍵安裝　<span class="ver">不會跳「不常下載」警告</span></h2>
       <p class="muted">按 <kbd>Win</kbd>＋<kbd>R</kbd>，貼上下面這一行，按 Enter。會列出平台上的程式（${winApps.map(a => esc(a.name)).join("、")}），直接按 Enter 全部安裝，或輸入編號只裝幾個。</p></div>
@@ -141,7 +155,8 @@ fetch("/get/info").then(r => r.json()).then(info => {
     const other = dl.filter(f => f.platform !== OS || mine.indexOf(f) > 0);
     h += `<section class="card"><div><h2>${esc(a.name)}　<span class="ver">${esc(a.app)}${a.version ? " · " + esc(a.version) : ""}</span></h2>
       <p class="muted">${esc(a.description)}</p>${a.note ? `<p class="muted" style="font-size:.85rem">${esc(a.note)}</p>` : ""}</div>`;
-    if (OS === "mobile") h += `<p class="muted">手機請用<a href="/portal">平台網頁</a>。程式要在 Windows 或 Mac 上下載。</p>`;
+    if (OS === "ios") h += `<p class="muted">${a.id === "qelapp" ? 'iPhone / iPad 請用<a href="/portal">平台網頁</a>（Safari「分享 → 加入主畫面」）。' : "要在 Windows 或 Mac 上下載。"}</p>`;
+    else if (OS === "android" && !mine.length) h += `<p class="muted">${a.id === "qelapp" ? "Android 版還沒有上傳。" : "要在 Windows 或 Mac 上下載（手機用量子工程平台 App 或平台網頁）。"}</p>`;
     else if (OS === "windows" && mine.some(isSetupExe)) {          // 1.0.52：Windows 先給指令，瀏覽器下載放後面
       const f = mine.find(isSetupExe);
       h += `<p class="howto">按 <kbd>Win</kbd>＋<kbd>R</kbd> 貼上，按 Enter：</p>${cmdBox(winCmd(a.id), "small")}

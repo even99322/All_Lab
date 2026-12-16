@@ -451,3 +451,25 @@ def test_paperlib_service_account_lists_projects_for_devices(hub):
     assert code == 200 and r["projects"] and p._service_session != "expired"
     code, r = _call(C, "PUT", {"user": ""}, token=owner.token)            # 清除
     assert not r["configured"] and not f.exists()
+
+
+def test_android_apk_is_a_qelapp_download(hub):
+    """1.0.61：QELApp_v<版本>_android.apk 認得是平台的 Android 版：GitHub 抓得到、下載頁與程式內更新有、下載的類型對。"""
+    import urllib.request
+
+    from labhub import github_sync
+    from labhub.packages import identify, identify_binary
+    from labhub.platform import file_platform
+
+    url, state, owner, alice, ac = hub
+    r = identify_binary("QELApp_v0.3.2_android.apk")
+    assert (r["target"], r["version"], r["platform"]) == ("qelapp", "0.3.2", "android")
+    assert identify(b"PK", "QELApp_v0.3.2_android.apk")["platform"] == "android"
+    assert github_sync.guess("QELApp_v0.3.2_android.apk")["target"] == "qelapp"
+    assert file_platform("QELApp_v0.3.2_android.apk") == "android"
+    state.platform.add_release("qelapp", "0.3.2", "QELApp_v0.3.2_android.apk", b"PKapk", "boss")
+    code, w = _call(url + "/get/watch?app=qelapp&version=0.3.1&wait=0")
+    apk = [f for f in w["app"]["downloads"] if f["platform"] == "android"]
+    assert code == 200 and w["changed"] and apk and apk[0]["version"] == "0.3.2"
+    with urllib.request.urlopen(url + apk[0]["url"], timeout=5) as resp:
+        assert resp.headers["Content-Type"] == "application/vnd.android.package-archive" and resp.read() == b"PKapk"

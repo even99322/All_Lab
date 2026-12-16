@@ -223,7 +223,8 @@ jobs:
         env:
           QELAPP_KEY_PASSWORD: ${{ secrets.QELAPP_ANDROID_KEY_PASSWORD }}
         run: |
-          gradle --no-daemon --stacktrace assembleRelease
+          # Maven Central 偶爾回 429（太多要求）：等一下再試
+          for i in 1 2 3; do gradle --no-daemon assembleRelease && break; [ $i = 3 ] && exit 1; sleep $((i * 40)); done
           v=$(python3 -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('../qelapp/__init__.py').read()).group(1))")
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/QELApp_v${v}_android.apk"

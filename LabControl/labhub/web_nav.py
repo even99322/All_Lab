@@ -34,6 +34,7 @@ STYLE = """<style id="qel-nav-style">
 .qel-nav a.inst:hover{background:#2b2a1f;color:#ffe066}
 @media (display-mode:standalone),(display-mode:window-controls-overlay){.qel-nav a.inst{display:none}}
 .qel-nav .own{font-size:11px;padding:0 6px;border-radius:6px;background:#1971c2;color:#fff;margin-left:4px}
+html.qel-native .qel-nav,html.qel-native #qel-nm,html.qel-native #appbar,html.qel-native #httpsbar{display:none!important}
 </style>"""
 
 
@@ -52,8 +53,9 @@ HEAD = """<meta name="theme-color" content="#16181d">
 
 # 導覽列的安裝按鈕：瀏覽器提供安裝視窗就直接跳出，不然到 /install 看各裝置的步驟。
 SCRIPT = """<script id="qel-app">(function(){
+ if(window.qelAndroid){document.documentElement.classList.add('qel-native');}  /* 1.0.61：Android 版用自己的選單 */
  var w=window; if(w.qelApp) return;
- var app=w.qelApp={prompt:null,standalone:!!(w.matchMedia&&(matchMedia('(display-mode: standalone)').matches||
+ var app=w.qelApp={prompt:null,standalone:!!w.qelAndroid||!!(w.matchMedia&&(matchMedia('(display-mode: standalone)').matches||
    matchMedia('(display-mode: window-controls-overlay)').matches))||navigator.standalone===true};
  function upd(){var b=document.getElementById('nav-install');
    if(b){b.style.display=app.standalone?'none':'';b.textContent=app.installed&&!app.prompt?'✓ 已安裝 App':'⬇ 安裝 App';}

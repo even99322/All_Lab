@@ -79,7 +79,8 @@ DEFAULT_MODULES: Dict[str, Dict[str, Any]] = {
     "qelapp": {"name": "平台", "kind": "app", "app": "量子工程平台（桌面版）", "order": 1,
                "description": "桌面版的 Hub 與論文庫：實驗室內網 / VPN 自動切換、登入一次、量測 / 模擬結束通知、"
                               "背景監看網路與 HFSS 授權（每台電腦都要裝）",
-               "note": "Windows：執行安裝程式，不用管理員；Mac：打開 .dmg，把 App 拖到「應用程式」。之後程式會自己更新。"},
+               "note": "Windows：執行安裝程式，不用管理員；Mac：打開 .dmg，把 App 拖到「應用程式」；"
+                       "Android：下載 APK 安裝（第一次要允許這個來源）。iPhone 用網頁版。之後程式會自己更新。"},
 }
 #: 下載頁 /get 列出、不用登入就能下載的獨立程式
 APPS = ("qelapp", "labcontrol", "lablogviewer", "hfss")   # 1.0.18 模擬；1.0.54 桌面版；1.0.58 流量監看併進桌面版，不再列
@@ -108,6 +109,8 @@ def file_platform(name: str) -> str:
         return "windows"
     if n.endswith((".dmg", ".pkg")) or re.search(r"[_-](macos|mac|darwin|osx)([_.-]|$)", n):
         return "macos"
+    if n.endswith(".apk"):                                   # 1.0.61
+        return "android"
     return ""
 
 class PlatformError(Exception):
