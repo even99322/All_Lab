@@ -76,6 +76,12 @@ Android 的簽章金鑰在 repo 的 Actions secrets（`QELAPP_ANDROID_KEYSTORE` 
 
 ## 版本
 
+### v0.3.3
+
+- Android 版：選單改成從左邊滑出的側邊選單，跟桌面版一樣分組（量測、數據與論文、網路與授權、平台），目前的頁面標色；
+  最上面是帳號、連線（內網 / VPN）與版本，最下面是通道與位址、檢查更新、登出。返回鍵先關選單。
+- 桌面版沒有變動（版本號跟 Android 版一起）。
+
 ### v0.3.2
 
 - **Android 版**（`QELApp_v0.3.2_android.apk`，Android 8.0 以上）：跟桌面版一樣走實驗室內網 / VPN 兩條 http 通道

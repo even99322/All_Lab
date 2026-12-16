@@ -22,6 +22,11 @@ echo
 sleep 25
 adb shell dumpsys notification --noredact > "$OUT/notifications.txt"
 shot 3_after_event
+adb shell am start -n tw.qel.qelapp/.MainActivity --ez drawer true
+sleep 4
+shot 3b_drawer
+adb shell input keyevent KEYCODE_BACK
+sleep 2
 adb shell am start -n tw.qel.qelapp/.MainActivity --es url /m/data
 sleep 12
 shot 4_data
