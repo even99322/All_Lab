@@ -107,14 +107,27 @@ class UsageStore:
                     "started": _num(task_in.get("started")), "cores": _num(task_in.get("cores")),
                     "tasks": _num(task_in.get("tasks")), "gpus": _num(task_in.get("gpus"))}
         now = time.time()
+        source = "qelapp" if b.get("source") == "qelapp" else "tool"
         with self.lock:
             if key not in self.items and len(self.items) >= MAX_HOSTS:
                 oldest = min(self.items, key=lambda k: self.items[k].get("seen", 0))
                 del self.items[oldest]
             prev = self.items.get(key) or {}
-            it = {"key": key, "host": host, "user": user, "name": _s(b.get("name"), 40), "version": _s(b.get("version"), 20),
-                  "ip": ip, "seen": now, "aedt": aedt, "task": task, "closed": bool(b.get("closing")),
-                  "last_aedt": now if aedt["running"] else prev.get("last_aedt")}
+            # 1.0.58：桌面版（QELApp）也回報 AEDT 有沒有開；同一台同時開著模擬工具時，工具的回報（任務、名稱）優先，
+            # 桌面版只更新「還在線上」與 AEDT
+            tool_fresh = prev.get("source", "tool") == "tool" and now - float(prev.get("seen") or 0) < OFFLINE_S \
+                and not prev.get("closed")
+            if source == "qelapp" and tool_fresh:
+                it = dict(prev, aedt=aedt, ip=ip, monitor_seen=now,
+                          last_aedt=now if aedt["running"] else prev.get("last_aedt"))
+            else:
+                it = {"key": key, "host": host, "user": user, "name": _s(b.get("name"), 40), "version": _s(b.get("version"), 20),
+                      "ip": ip, "seen": now, "aedt": aedt, "task": task, "closed": bool(b.get("closing")), "source": source,
+                      "last_aedt": now if aedt["running"] else prev.get("last_aedt")}
+                if source == "qelapp":
+                    it["monitor_seen"] = now
+                elif prev.get("monitor_seen"):
+                    it["monitor_seen"] = prev["monitor_seen"]
             changed = (not prev or prev.get("name") != it["name"] or prev.get("version") != it["version"]
                        or bool((prev.get("aedt") or {}).get("running")) != aedt["running"] or b.get("closing"))
             self.items[key] = it
@@ -186,10 +199,12 @@ class UsageStore:
         for d in lm.devices(snap):
             key = self.key_of(d["host"], d["user"])
             t = tools.get(key) or {}
+            mon = bool(t) and now - float(t.get("monitor_seen") or 0) < OFFLINE_S
             devs.append(dict(d, key=key, label=self.labels.get(key, ""), name=t.get("name") or "",
                              who=self.labels.get(key) or t.get("name") or "",
+                             monitored=bool(t.get("online")) or mon,           # 1.0.58：有模擬工具或桌面版在回報
                              tool={"online": t.get("online", False), "version": t.get("version", ""),
-                                   "task": t.get("task")} if t else None))
+                                   "task": t.get("task"), "source": t.get("source", "tool")} if t else None))
         feats = [{"name": f["name"], "label": f["label"], "issued": f["issued"], "in_use": f["in_use"],
                   "electronics": lm.is_electronics(f["name"]), "note": f["note"]} for f in snap["features"]]
         out.update(ok=True, age=age, stale=age > LM_STALE, time=snap["time"], status=snap["status"],

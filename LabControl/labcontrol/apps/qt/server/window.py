@@ -124,6 +124,8 @@ class InstrumentServerWindow(QtWidgets.QMainWindow):
         self.a_enable = tb.addAction("啟用 / 停用", self.toggle_enabled)
         self.a_rename = tb.addAction("改名…", self.rename_selected)
         self.a_rename.setToolTip("改儀器或電磁鐵組的名稱（設定檔、電磁鐵組的電源、量測電腦對應一起改；兩台量測電腦同步）")
+        self.a_label = tb.addAction("說明…", self.label_selected)
+        self.a_label.setToolTip("改說明：量測流程圖的方塊、選單顯示的名稱（括號前那段）；名稱不變，方案不用改")
         self.a_hide = tb.addAction("隱藏", self.toggle_hidden)
         self.a_hide.setToolTip("暫時不用的儀器收起來（設定保留、照常載入；兩台量測電腦同步）")
         self.show_hidden = QtWidgets.QCheckBox("顯示隱藏的儀器")
@@ -456,6 +458,7 @@ class InstrumentServerWindow(QtWidgets.QMainWindow):
         self.a_enable.setEnabled(bool(n) and not leased)
         can_edit = bool(d and (d.get("local") or d.get("pinned") or d.get("configured")))
         self.a_rename.setEnabled(can_edit and not leased and not (d or {}).get("lease"))
+        self.a_label.setEnabled(can_edit)
         self.a_hide.setEnabled(can_edit)
         self.a_hide.setText("取消隱藏" if d and d.get("hidden") else "隱藏")
 
@@ -484,11 +487,13 @@ class InstrumentServerWindow(QtWidgets.QMainWindow):
             else:
                 return
         else:
+            self.tree.setCurrentItem(it)                  # 1.0.42：右鍵選單以前用到沒定義的 d（按右鍵就出錯）
+            d = self.selected_item()
             if d and d.get("local") and d["name"] in self.station.instruments and \
                     self.station.instruments[d["name"]].options.get("group") == "magnet":
                 m.addAction("磁場校正（YIG 共振）…", lambda n=d["name"]: self.field_calibration(n))
                 m.addSeparator()
-            for a in (self.a_cfg, self.a_conn, self.a_disc, None, self.a_test, None, self.a_rename, self.a_hide,
+            for a in (self.a_cfg, self.a_conn, self.a_disc, None, self.a_test, None, self.a_rename, self.a_label, self.a_hide,
                       self.a_enable, self.a_remove):
                 if a is None:
                     m.addSeparator()
@@ -989,6 +994,47 @@ class InstrumentServerWindow(QtWidgets.QMainWindow):
             self._log(f"❌ 改名失敗：{m}")
             QtWidgets.QMessageBox.warning(self, "改名失敗", m)
         run_bg(work, ok_, fail)
+
+    def label_selected(self) -> None:
+        """1.0.42：改說明（instruments.yaml 的 label）；在別台的送到那台改。"""
+        from ....core import instedit
+
+        d, g = self.selected_item(), self.selected_group()
+        if not d:
+            return
+        kind, node = self._owner_of(d, g)
+        name = d["name"] if kind == "node" else (d.get("local_name") or d["name"])
+        old = str(d.get("label") or (d.get("options") or {}).get("label") or "")
+        label, ok = QtWidgets.QInputDialog.getText(
+            self, "說明", f"{name} 的說明：\n（量測流程圖的方塊顯示括號前那段，例如「VNA 1 (192.168.1.11)」顯示 VNA 1；"
+                         "空白 = 用名稱）", QtWidgets.QLineEdit.EchoMode.Normal, old)
+        if not ok:
+            return
+        label = " ".join(label.split())
+        if label == old:
+            return
+        local_name = self._local_entry(d)
+        online = kind == "node" and self._node_online(node)
+        if kind == "node" and not online and not local_name:
+            QtWidgets.QMessageBox.information(self, "說明", f"{name} 接在 {node or '別台電腦'}，那台目前不在線。")
+            return
+
+        def work():
+            if kind == "local":
+                instedit.set_label(self.station, self.config_path, local_name or name, label)
+                return ""
+            if online:
+                self._call_node(node, "set_label", name=name, label=label)
+            if local_name:
+                instedit.set_label(self.station, self.config_path, local_name, label)
+            return "" if online else f"（{node} 不在線：先只改這台）"
+
+        def ok_(note):
+            self._log(f"✎ {name} 的說明：{label or '（清除）'}{note or ''}")
+            self._publish()
+            self.fetch_registry(force=True)
+            self.refresh()
+        run_bg(work, ok_, lambda m: (self._log(f"❌ {m}"), QtWidgets.QMessageBox.warning(self, "改說明失敗", m)))
 
     def toggle_hidden(self) -> None:
         from ....core import instedit

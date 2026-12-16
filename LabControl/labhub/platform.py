@@ -80,7 +80,7 @@ DEFAULT_MODULES: Dict[str, Dict[str, Any]] = {
                "note": "Windows：執行安裝程式，不用管理員；Mac：打開 .dmg，把 App 拖到「應用程式」。之後程式會自己更新。"},
 }
 #: 下載頁 /get 列出、不用登入就能下載的獨立程式
-APPS = ("qelapp", "labcontrol", "lablogviewer", "hfss", "netmeter")   # 1.0.18 模擬；1.0.30 流量監看；1.0.54 桌面版
+APPS = ("qelapp", "labcontrol", "lablogviewer", "hfss")   # 1.0.18 模擬；1.0.54 桌面版；1.0.58 流量監看併進桌面版，不再列
 #: 1.0.50：內建的可發佈程式（發佈者可以被指定）；不用登入就能下載的內建代號；不能拿來登記的代號
 BUILTIN_PROGRAMS = ("qelapp", "labcontrol", "lablogviewer", "hfss", "netmeter", "setup", "llvpets")
 PUBLIC_BUILTIN = ("qelapp", "labcontrol", "lablogviewer", "setup", "llvpets", "hfss", "netmeter")
@@ -701,16 +701,12 @@ class Platform:
         return {"module": mid, "version": version, "moved_to": str(dest.relative_to(self.data_dir))}
 
     def allowed(self, user: Dict[str, Any], module: str) -> bool:
-        """站長全部可用；其他人預設可用，站長可以個別關閉；owner_only 的模塊只有站長。"""
+        """站長全部可用；owner_only 的模塊只有站長。
+        1.0.58：不再個別關閉模塊——帳號啟用就全部模塊都能用（帳號頁只剩啟用 / 停用與開發者）；以前的 perms 表留著不用。"""
         if user.get("owner"):
             return True
         m = DEFAULT_MODULES.get(module) or self.modules().get(module) or {}
-        if m.get("owner_only"):
-            return False
-        with self._con() as con:
-            row = con.execute("SELECT allowed FROM perms WHERE username=? AND module=?",
-                              (user.get("username"), module)).fetchone()
-        return True if row is None else bool(row["allowed"])
+        return not m.get("owner_only")
 
     def modules_for(self, user: Dict[str, Any]) -> List[Dict[str, Any]]:
         return [dict(m, allowed=self.allowed(user, mid)) for mid, m in self.modules().items()]

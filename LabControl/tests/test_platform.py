@@ -115,15 +115,10 @@ def test_owner_permissions_and_user_toggle(plat):
     names = {u["username"]: u for u in us["users"]}
     assert names["bob"]["disabled"] and names["admin"]["owner"] and names["alice"]["modules"]["labcontrol"]
     assert "monitor" not in {m["id"] for m in us["modules"]}
-    # 站長關掉 alice 的量測模塊 → alice 不能用量測 API，但仍可看數據目錄
+    # 1.0.58：不再個別關閉模塊——舊的 perms 設定留著但不生效，啟用的帳號全部模塊都能用
     owner.ok("PUT", "/api/platform/perms", {"username": "alice", "module": "labcontrol", "allowed": False})
-    owner.ok("PUT", "/api/platform/perms", {"username": "alice", "module": "nodes", "allowed": False})
-    st, r = alice.call("GET", "/api/state")
-    assert st == 403 and "站長" in r["error"]
-    assert alice.ok("GET", "/api/platform/catalog")["total"] == 0
-    assert not {m["id"]: m for m in alice.ok("GET", "/api/platform/me")["modules"]}["labcontrol"]["allowed"]
-    owner.ok("PUT", "/api/platform/perms", {"username": "alice", "module": "labcontrol", "allowed": True})
     assert alice.call("GET", "/api/state")[0] == 200
+    assert {m["id"]: m for m in alice.ok("GET", "/api/platform/me")["modules"]}["labcontrol"]["allowed"]
     # Hub 更新 / 重啟：裝置 token 或站長；一般使用者不行
     assert alice.call("POST", "/api/hub/restart", {})[0] == 403
     # 停用帳號（寫回論文庫）→ 立刻登出
@@ -232,7 +227,7 @@ def test_module_releases(plat):
     st, data = alice.call("GET", m["versions"][0]["files"][0]["url"])
     assert st == 200 and data == b"zip13"
     owner.ok("PUT", "/api/platform/perms", {"username": "alice", "module": "labcontrol", "allowed": False})
-    assert alice.call("GET", m["versions"][0]["files"][0]["url"])[0] == 403
+    assert alice.call("GET", m["versions"][0]["files"][0]["url"])[0] == 200     # 1.0.58：模塊權限不再生效
     owner.ok("PUT", "/api/platform/modules/labcontrol", {"name": "量測", "entry": "main.py"})
     assert {x["id"]: x for x in owner.ok("GET", "/api/platform/modules")["modules"]}["labcontrol"]["name"] == "量測"
     st = owner.ok("GET", "/api/platform/status")

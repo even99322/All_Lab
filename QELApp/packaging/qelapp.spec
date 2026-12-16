@@ -23,8 +23,11 @@ if sys.platform == "darwin":
         return names
     _os.listdir = _only_a
 
-a = Analysis([str(root / "packaging" / "qelapp_main.py")], pathex=[str(root)],
-             hiddenimports=["PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtNetwork", "PyQt6.QtSvg"],
+# 0.3.0：內嵌流量監看（repo 的 NetMeter/netmeter；qelapp/monitor.py 執行時才 import）
+nm_mods = ["netmeter." + p.stem for p in (root.parent / "NetMeter" / "netmeter").glob("*.py") if p.stem != "__main__"]
+a = Analysis([str(root / "packaging" / "qelapp_main.py")], pathex=[str(root), str(root.parent / "NetMeter")],
+             hiddenimports=["PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtNetwork", "PyQt6.QtSvg",
+                            "psutil", "netmeter"] + nm_mods,
              datas=[(str(root / "qelapp" / "assets"), "qelapp/assets")],
              excludes=["numpy", "PyQt5", "PySide6", "matplotlib", "pandas", "scipy", "pytest", "tkinter",
                        "PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.Qt3DCore", "PyQt6.QtMultimedia", "PyQt6.QtBluetooth"])

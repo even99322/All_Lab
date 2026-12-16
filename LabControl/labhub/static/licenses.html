@@ -81,11 +81,11 @@
   <div id="srv"></div>
   <div class="sum" id="sum"></div>
   <div id="lm"></div>
-  <h2>開著模擬工具的電腦 <span class="small muted">（HFSS 自動化工具回報）</span></h2>
+  <h2>有監控的電腦 <span class="small muted">（HFSS 自動化工具、量子工程平台桌面版回報）</span></h2>
   <div class="list" id="list"><div class="empty">讀取中…</div></div>
   <div class="help">
-    <b>授權伺服器</b>：站長填好位址（例如 <code>1055@192.168.x.x;1055@100.x.x.x</code>）後，Hub 每 30 秒請一台開著「模擬工具 3.5 以上」的電腦
-    用 Ansys 內附的 lmutil 查一次（跟 lmstat 一樣），所以連沒裝模擬工具的電腦在用授權也看得到。
+    <b>授權伺服器</b>：站長填好位址（例如 <code>1055@192.168.x.x;1055@100.x.x.x</code>）後，Hub 每 30 秒請一台開著「模擬工具 3.5 以上」
+    或「量子工程平台桌面版 0.3 以上」、而且裝了 Ansys 的電腦用 lmutil 查一次（跟 lmstat 一樣），所以沒裝我們程式的電腦在用授權也看得到，會標「⚠ 沒有監控」。
     <b>標註</b>：點名字那一格直接輸入是誰（例如「譯文」），按 Enter 存檔，大家都看得到——同一台電腦＋使用者在兩個表共用同一個標註。
     下面的「開著模擬工具的電腦」每 20 秒回報一次；90 秒沒回報算離線。
   </div>
@@ -128,7 +128,7 @@ function renderServer(d, owner) {
     st = `<span class="pill ${L.stale ? "old" : up ? "up" : "down"}">${L.stale ? "資料過舊" : up ? "伺服器正常" : "伺服器 DOWN"}</span>
       <span class="small muted">${owner ? "" : esc(L.server) + "　"}${L.version ? esc(L.version) + "　" : ""}${dur(L.age) || "0 秒"}前由 ${esc(L.from_host)} 查詢</span>`;
     cls = L.stale ? "warn" : up ? "" : "bad";
-  } else st = `<span class="pill old">等待查詢</span> <span class="small muted">${esc(L.server)}　要有一台電腦開著模擬工具 3.5 以上才查得到</span>`;
+  } else st = `<span class="pill old">等待查詢</span> <span class="small muted">${esc(L.server)}　要有一台裝了 Ansys 的電腦開著模擬工具 3.5 以上或桌面版 0.3 以上才查得到</span>`;
   if (L.error && (!L.ok || L.error.age < 120)) {
     st += `<div class="small" style="color:var(--err);width:100%">最近一次查詢失敗（${esc(L.error.from)}，${dur(L.error.age) || "0 秒"}前）：${esc(L.error.text)}</div>`;
     if (!L.ok) cls = "bad";
@@ -148,8 +148,9 @@ function renderLm(d) {
   const rows = devs.map(x => {
     const t = x.tool, task = t && t.task;
     const feats = x.features.filter(f => !ONLY_ELEC || /^(elec|electronics|hfss|anshpc|maxwell|q3d|siwave|icepak|nexxim|designer|ansoft|aedt|rf_|ensemble)/i.test(f.name));
-    let tool = `<span class="muted small">沒有模擬工具</span>`;
-    if (t) tool = t.online ? `<span class="small">工具 ${esc(t.version)} 開著</span>` : `<span class="muted small">工具離線</span>`;
+    // 1.0.58：桌面版（量子工程平台）也會回報；兩個都沒有 = 這台沒有監控
+    let tool = x.monitored ? `<span class="small">桌面版監控中</span>` : `<span class="warn small">⚠ 沒有監控</span>`;
+    if (t && t.source !== "qelapp") tool = t.online ? `<span class="small">工具 ${esc(t.version)} 開著</span>` : (x.monitored ? `<span class="small">桌面版監控中</span>` : `<span class="warn small">⚠ 沒有監控（工具離線）</span>`);
     if (task) tool += `<div class="small">正在跑：<b>${esc(task.name)}</b>${task.project ? "　" + esc(task.project) : ""}</div>`;
     return `<tr>
       <td class="who" style="min-width:140px">${labelInput(x.key, x.label, x.name)}</td>
@@ -196,14 +197,14 @@ function render(d) {
     const a = it.aedt || {}, t = it.task;
     let st;
     if (it.using) st = `<span class="use"><b>● 使用中</b></span>　AEDT 開了 ${dur(d.time - (a.since || it.seen))}${a.count > 1 ? `（${a.count} 個）` : ""}`;
-    else if (it.online) st = `<span class="muted">工具開著，沒有開 AEDT</span>`;
+    else if (it.online) st = `<span class="muted">${it.source === "qelapp" ? "桌面版開著" : "工具開著"}，沒有開 AEDT</span>`;
     else st = `<span class="muted">離線　最後回報 ${ago(it.seen, d.time)}${it.last_aedt ? `，上次用 AEDT ${ago(it.last_aedt, d.time)}` : ""}</span>`;
     if (t) st += `<div class="small">正在跑：<b>${esc(t.name)}</b>${t.project ? "　" + esc(t.project) : ""}${t.started ? `　${dur(d.time - t.started)}` : ""}
       ${t.cores ? `　${t.cores} 核` : ""}${t.tasks > 1 ? ` × ${t.tasks} 任務` : ""}${t.gpus ? `　${t.gpus} GPU` : ""}</div>`;
     return `<div class="row${it.using ? " using" : ""}${it.online ? "" : " off"}">
       <span class="dot${it.using ? " use" : it.online ? " on" : ""}"></span>
       <div class="who">${labelInput(it.key, it.label, it.name)}</div>
-      <div class="host"><b>${esc(it.host)}</b><div class="small muted">${esc(it.user)}${it.version ? "　工具 " + esc(it.version) : ""}${it.ip ? "　" + esc(it.ip) : ""}</div></div>
+      <div class="host"><b>${esc(it.host)}</b><div class="small muted">${esc(it.user)}${it.version ? (it.source === "qelapp" ? "　桌面版 " : "　工具 ") + esc(it.version) : ""}${it.ip ? "　" + esc(it.ip) : ""}</div></div>
       <div class="state">${st}</div>
       <div class="act">${owner ? `<button class="btn del" data-del="${esc(it.key)}" title="刪掉這台（站長）">刪除</button>` : ""}</div></div>`;
   }).join("");

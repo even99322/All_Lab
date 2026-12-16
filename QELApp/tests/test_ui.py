@@ -109,7 +109,7 @@ def test_pages_logged_in_nav_hidden_and_owner_menu(hub, tmp_path, qapp):
                                    "x.setRequestHeader('X-PL','1');x.send();x.status")
         assert st == 200
         assert "站長" in w.b_user.text() and "實驗室內網" in w.b_chan.text()
-        assert "install" in keys and not w.nav.item(1).icon().isNull()           # 選單有圖示、有「安裝程式」
+        assert "install" not in keys and not w.nav.item(1).icon().isNull()       # 選單有圖示；0.3.0 拿掉「安裝程式」
         assert w.windowTitle().startswith("論文庫")                                 # 標題放在視窗上，不重複一條
         w.toast("測試訊息", 200)
         assert not w.toast_bar.isHidden() and w.toast_text.text() == "測試訊息"

@@ -7,6 +7,10 @@
     expired   {MAC: t}                                   訪客到期 → 立刻封鎖，重新登記才解除
 
 「已登記」= 有登記、或在網路用量改過名稱（有備註）、或裝了流量監看、或是 NAS。
+
+1.0.58：強制監控（enforce.monitor）——電腦一定要有量子工程平台桌面版（或流量監看）在背景回報：
+    登記、備註都不算；最後一次回報（或開啟強制監控、或第一次出現）後 grace 分鐘還沒有回報就停網。
+    站長可以「放行一天」（mpass {MAC: 到期時間}），接上監控就自動解除。手機、平板照舊用登記。
 只管手機 / 平板與電腦（路由器回報的裝置類型、名稱、隨機 MAC 判斷）；其他（儀器、印表機…）和認不出的不封鎖。
 開啟強制登記那一刻已經在網路上出現過的設備不受影響（不會把正在量測的電腦擋掉），之後新出現的才要登記。
 
@@ -91,15 +95,64 @@ KIND_TEXT = {"phone": "手機 / 平板", "computer": "電腦", "other": "其他�
 # ---------------------------------------------------------------- 資料
 def _x(st: Any) -> Dict[str, Any]:
     e = st.extra
-    for k in ("reg", "enforce", "regblock", "expired"):
+    for k in ("reg", "enforce", "regblock", "expired", "mpass"):
         if not isinstance(e.get(k), dict):
             e[k] = {}
     return e
 
 
+MONITOR_FRESH = 15 * 60          # 1.0.58：監控最後一次回報在這段時間內 = 有監控
+
+
 def enforce_cfg(st: Any, site: str) -> Dict[str, Any]:
     c = _x(st)["enforce"].get(site) or {}
-    return {"on": bool(c.get("on")), "since": float(c.get("since") or 0), "grace": int(c.get("grace") or GRACE_DEFAULT)}
+    return {"on": bool(c.get("on")), "since": float(c.get("since") or 0), "grace": int(c.get("grace") or GRACE_DEFAULT),
+            "monitor": bool(c.get("monitor")), "msince": float(c.get("msince") or 0)}
+
+
+def pass_until(st: Any, mac: str, now: Optional[float] = None) -> float:
+    """1.0.58：站長放行到什麼時候（0 = 沒放行 / 過期）。"""
+    now = st.now() if now is None else now
+    t = float(_x(st)["mpass"].get(norm_mac(mac)) or 0)
+    return t if t > now else 0.0
+
+
+FOREVER = 4102444800.0          # 2100-01-01：「免監控」（量測儀器本身的電腦等裝不了桌面版的）
+
+
+def grant_pass(st: Any, mac: str, hours: float = 24.0) -> float:
+    """放行 hours 小時（0 = 取消；-1 = 永久免監控）。"""
+    mac = norm_mac(mac)
+    if not mac:
+        raise HubHTTPError(400, "MAC 格式不對")
+    forever = float(hours) < 0
+    hours = max(0.0, min(float(hours or 0), 24 * 7))
+    x = _x(st)
+    with st.lock:
+        if forever:
+            x["mpass"][mac] = FOREVER
+        elif hours <= 0:
+            x["mpass"].pop(mac, None)
+        else:
+            x["mpass"][mac] = st.now() + hours * 3600
+        for m in [m for m, t in x["mpass"].items() if float(t or 0) < st.now()]:
+            x["mpass"].pop(m, None)
+        st._dirty = True
+    st.save()
+    return float(x["mpass"].get(mac) or 0)
+
+
+def _monitor_state(st: Any, cfg: Dict[str, Any], d: Dict[str, Any], mac: str, now: float) -> Optional[Dict[str, Any]]:
+    """強制監控開著、這台是電腦：回這台的監控狀態；不適用 → None。"""
+    seen = float(d.get("watch_seen") or 0)
+    if d.get("watched") and now - seen < MONITOR_FRESH:
+        return {"state": "ok", "how": "watched"}
+    pu = pass_until(st, mac, now)
+    if pu:
+        return {"state": "ok", "how": "pass", "until_t": pu, "forever": pu >= FOREVER}
+    base = max(float(d.get("first") or now), cfg["msince"] or now, seen)
+    left = base + cfg["grace"] * 60 - now
+    return {"state": "pending" if left > 0 else "due", "left": max(0, int(left)), "why": "unmonitored"}
 
 
 def _today(st: Any) -> str:
@@ -143,6 +196,10 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     mac = norm_mac(d.get("mac"))
     kind = d.get("dkind") or classify(d)
     out: Dict[str, Any] = {"kind": kind, "kind_text": KIND_TEXT.get(kind, "")}
+    cfg0 = enforce_cfg(st, site)
+    if cfg0["monitor"] and mac and kind == "computer" and d.get("kind") != "nas":
+        out.update(_monitor_state(st, cfg0, d, mac, now))
+        return out
     if d.get("kind") in ("pc", "nas") or d.get("watched") is True or d.get("pc_known"):
         out["state"] = "ok"
         out["how"] = "watched"
@@ -189,8 +246,9 @@ def annotate(st: Any, site: str, devices: Iterable[Dict[str, Any]]) -> None:
 
 
 def want_blocked(st: Any, site: str, devices: Iterable[Dict[str, Any]]) -> Dict[str, str]:
-    """這間實驗室現在應該被擋的 MAC → 原因。強制登記沒開 → 空的（之前擋的都解除）。"""
-    if not enforce_cfg(st, site)["on"]:
+    """這間實驗室現在應該被擋的 MAC → 原因。強制登記、強制監控都沒開 → 空的（之前擋的都解除）。"""
+    cfg = enforce_cfg(st, site)
+    if not cfg["on"] and not cfg["monitor"]:
         return {}
     now = st.now()
     out: Dict[str, str] = {}
@@ -202,9 +260,15 @@ def want_blocked(st: Any, site: str, devices: Iterable[Dict[str, Any]]) -> Dict[
         s = state_of(st, site, d, now)
         if s["state"] in ("due", "blocked"):
             out[mac] = s.get("why") or x["regblock"].get(mac, {}).get("why") or "unregistered"
-    # 已經擋了、現在離線的：還沒登記就繼續擋著
+    # 已經擋了、現在離線的：還沒登記就繼續擋著（1.0.58：沒監控的，放行或關掉強制監控才解除）
+    seen_now = {norm_mac(d.get("mac")) for d in devices}
     for mac, b in x["regblock"].items():
-        if b.get("site") == site and mac not in out and not registered(st, mac):
+        if b.get("site") != site or mac in out or mac in seen_now:
+            continue
+        if b.get("why") == "unmonitored":
+            if cfg["monitor"] and not pass_until(st, mac, now):
+                out[mac] = "unmonitored"
+        elif cfg["on"] and not registered(st, mac):
             out[mac] = b.get("why") or "unregistered"
     return out
 
@@ -249,13 +313,15 @@ def unregister(st: Any, mac: str) -> None:
     st.save()
 
 
-def set_enforce(st: Any, site: str, on: bool, grace: int) -> Dict[str, Any]:
+def set_enforce(st: Any, site: str, on: bool, grace: int, monitor: Optional[bool] = None) -> Dict[str, Any]:
     x = _x(st)
     grace = max(1, min(int(grace or GRACE_DEFAULT), 24 * 60))
     with st.lock:
         old = x["enforce"].get(site) or {}
         since = float(old.get("since") or 0) if old.get("on") and on else (st.now() if on else 0)
-        x["enforce"][site] = {"on": bool(on), "since": since, "grace": grace}
+        mon = bool(old.get("monitor")) if monitor is None else bool(monitor)
+        msince = float(old.get("msince") or 0) if old.get("monitor") and mon else (st.now() if mon else 0)
+        x["enforce"][site] = {"on": bool(on), "since": since, "grace": grace, "monitor": mon, "msince": msince}
         st._dirty = True
     st.save()
     return enforce_cfg(st, site)
@@ -332,12 +398,17 @@ def site_devices(st: Any, sid: str) -> List[Dict[str, Any]]:
 
     c = sites(st).get(sid) or {}
     online = set(c.get("online") or [])
-    watched_ips = {ip for pc in st.pcs.values() if pc.get("site") == sid
-                   for ip in re.split(r"[,\s]+", str(pc.get("ip") or "")) if ip}
+    watched_ips: Dict[str, float] = {}
+    for pc in st.pcs.values():
+        if pc.get("site") == sid:
+            for ip in re.split(r"[,\s]+", str(pc.get("ip") or "")):
+                if ip:
+                    watched_ips[ip] = max(watched_ips.get(ip, 0.0), float(pc.get("seen") or 0))
     out = []
     for m, d in (c.get("devices") or {}).items():
         if m in online:
-            out.append(dict(d, mac=m, conn=d.get("type", ""), watched=d.get("ip") in watched_ips))
+            out.append(dict(d, mac=m, conn=d.get("type", ""), watched=d.get("ip") in watched_ips,
+                            watch_seen=watched_ips.get(d.get("ip") or "")))
     return out
 
 
@@ -393,7 +464,7 @@ def on_collector(st: Any, sid: str, b: Dict[str, Any]) -> Dict[str, Any]:
                    "name": (registered(st, m) or {}).get("name", "")}
     dh = (x.get("dhcp") or {}).get(sid) or {}
     return {"site_block": sorted(want), "regs_ack": acks, "reg_status": page,
-            "enforce": enforce_cfg(st, sid)["on"],
+            "enforce": enforce_cfg(st, sid)["on"] or enforce_cfg(st, sid)["monitor"],
             "site_dhcp": {"set": {m: {"ip": v["ip"], "name": v.get("name", "")} for m, v in dh.items()},
                           "remove": list((x.get("dhcp_rm") or {}).get(sid) or [])}}
 
@@ -717,4 +788,21 @@ def _enforce(h: Handler) -> None:
     site = str(b.get("site") or "main")
     if site != "main" and site not in sites(st):
         raise HubHTTPError(404, "沒有這間實驗室")
-    h._json({"ok": True, "enforce": set_enforce(st, site, bool(b.get("on")), int(b.get("grace") or GRACE_DEFAULT))})
+    mon = b.get("monitor")
+    h._json({"ok": True, "enforce": set_enforce(st, site, bool(b.get("on")), int(b.get("grace") or GRACE_DEFAULT),
+                                                None if mon is None else bool(mon))})
+
+
+@route("POST", r"/api/netreg/pass", auth="owner")
+def _pass(h: Handler) -> None:
+    """1.0.58：沒監控被停網的電腦放行一天（hours 預設 24；0 = 取消放行；-1 = 永久免監控）。"""
+    b = h._json_body() or {}
+    st = _st(h)
+    mac = norm_mac(b.get("mac"))
+    t = grant_pass(st, mac, float(b.get("hours") if b.get("hours") is not None else 24))
+    unblock_soon(st, mac)
+    try:
+        st.audit((h.user() or {}).get("username", ""), "netreg-pass", f"{mac} {b.get('hours', 24)}h")
+    except Exception:  # noqa: BLE001
+        pass
+    h._json({"ok": True, "mac": mac, "until": t})

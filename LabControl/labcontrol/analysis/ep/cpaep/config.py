@@ -78,6 +78,8 @@ class CPAEPConfig:
     map_bootstrap: int = 30              # 2-D residual bootstrap repeats
     map_g_max_kappa: float = 3.0         # g ∈ [0, 3 κ1]
     map_aic_pass: float = 10.0
+    map_aic_scale_by_reduced_chi2: bool = True   # 2026-12-13: ΔAIC ÷ max(1, χ²_red) before the 10 threshold
+    map_offnode_reading: bool = True             # 2026-12-13: LA won narrowly but φ2 sits near a node → off-node LR
     zero_im_ratio: float = 0.1           # |Im f_z| < 0.1 Γ_p
     pole_merge_ratio: float = 0.1        # |p1 − p2| < 0.1 Γ_p
     sqrt_range_kappa: float = 0.5        # |Δ21 − Δ*| < 0.5 κ1 for the α fit
@@ -117,6 +119,8 @@ LABELS = BiDict({
     "dip_prominence_db": ("凹陷偵測最小深度 (dB)", "Minimum dip depth for detection (dB)"),
     "pole_model": ("§4 極點模型 general / double", "§4 pole model general / double"),
     "expected_geometry": ("預期配置 auto / LR / LA", "Expected geometry auto / LR / LA"),
+    "map_aic_scale_by_reduced_chi2": ("§5 ΔAIC 先除以 χ²_red 再比門檻（保守）", "§5 ΔAIC divided by χ²_red before the threshold (cautious)"),
+    "map_offnode_reading": ("§5 φ2 靠近 node 且 LA 勉強勝出時判讀為偏離 node 的 LR", "§5 read a narrow LA win with φ2 near a node as off-node LR"),
     "select_window_db": ("自動選掃描：與最深差距 (dB)", "Automatic sweep choice: gap from the deepest (dB)"),
     "zero_merge_ratio": ("複數檢定：z2 合併門檻（× Γ）", "Complex test: z2 merge threshold (× Γ)"),
     "pole_q_max": ("§4 極點不對稱上限 |q|（防止極點與零點相消）", "§4 pole asymmetry limit |q| (prevents pole–zero cancellation)"),

@@ -26,7 +26,6 @@ GROUPS: List[tuple] = [
     ("網路與授權", [Section("network", "網路用量", "/network"),
                    Section("licenses", "HFSS 授權", "/licenses")]),
     ("平台", [Section("home", "模塊下載", "/portal#/"),
-              Section("install", "安裝程式", "/get"),
               Section("versions", "版本紀錄", "/versions"),
               Section("publish", "發佈程式", "/publish"),
               Section("console", "控制台", "/portal#/console", "owner"),
