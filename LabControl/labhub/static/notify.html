@@ -92,7 +92,10 @@ const api = (url, opt = {}) => fetch(url, Object.assign({credentials: "same-orig
   });
 let info = null, sub = null, reg = null, browserSub = null;
 // 1.0.60：在量子工程平台桌面版裡打開 → 不用瀏覽器推播，由桌面版每幾秒來拿、用系統通知顯示
-const DESK = window.qelDesktop && window.qelDesktop.device ? window.qelDesktop : null;
+// 1.0.61：Android 版（qelAndroid）一樣：App 每 8 秒來拿（App 關著時每 15 分鐘）
+const DESK = window.qelDesktop && window.qelDesktop.device ? window.qelDesktop :
+  (window.qelAndroid ? (() => { try { return JSON.parse(window.qelAndroid.info()); } catch (e) { return null; } })() : null);
+const ANDROID = !!(DESK && DESK.platform === "android");
 const deskBody = extra => JSON.stringify(Object.assign({device: DESK.device, name: DESK.name || "桌面版"}, extra || {}));
 
 function setMsg(el, text, ok) { el.textContent = text || ""; el.className = "msg" + (text ? (ok ? " ok" : " err") : ""); }
@@ -192,7 +195,8 @@ async function enable() {
   setMsg($("#msg"), "");
   if (DESK) {
     sub = (await api("/api/notify/desktop", {method: "POST", body: deskBody({enabled: true})})).sub;
-    setMsg($("#msg"), "已開啟：桌面版開著（系統匣也算）就會跳通知。可以按「送一則測試通知」試試看。", true);
+    setMsg($("#msg"), ANDROID ? "已開啟：App 開著時幾秒內跳通知，關掉時每 15 分鐘檢查一次。可以按「送一則測試通知」試試看。"
+                              : "已開啟：桌面版開著（系統匣也算）就會跳通知。可以按「送一則測試通知」試試看。", true);
     return true;
   }
   const perm = await Notification.requestPermission();
@@ -240,7 +244,8 @@ $("#test").addEventListener("click", async () => {
   setMsg($("#msg2"), "送出中…", true);
   try {
     const r = await api("/api/notify/sub/" + sub.id + "/test", {method: "POST", body: "{}"});
-    setMsg($("#msg2"), r.ok ? (DESK ? "已送出，10 秒內桌面版會跳出通知（沒有的話看 Windows 的通知設定 / 專注模式）。"
+    setMsg($("#msg2"), r.ok ? (ANDROID ? "已送出，10 秒內會跳出通知（沒有的話到手機設定允許「量子工程平台」的通知）。" :
+                                DESK ? "已送出，10 秒內桌面版會跳出通知（沒有的話看 Windows 的通知設定 / 專注模式）。"
                                      : "已送出，幾秒內會跳出通知（沒有的話看手機的通知設定 / 勿擾模式）。") : "送不出去：" + r.error, r.ok);
   } catch (err) { setMsg($("#msg2"), "送不出去：" + err.message); }
 });

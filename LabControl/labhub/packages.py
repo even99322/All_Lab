@@ -48,9 +48,9 @@ MANIFEST = "qel-module.json"
 BINARY_PREFIX = {"qellauncher": "launcher", "labcontrol": "labcontrol", "labcontrolmonitor": "monitor",
                  "labmonitor": "monitor", "lablogviewer": "lablogviewer", "qelsetup": "setup",
                  "hfsstool": "hfss", "qelnetmeter": "netmeter", "qelapp": "qelapp"}
-BINARY_EXT = (".exe", ".msi", ".dmg", ".pkg")
-_BIN = re.compile(r"^(?P<name>[A-Za-z]+)[_-]v?(?P<ver>\d+(?:\.\d+){1,3})[_-](?P<plat>windows|win64|win|macos|mac|osx)"
-                  r"(?:[_-][A-Za-z0-9]+)*\.(?:exe|msi|dmg|pkg|zip)$", re.I)
+BINARY_EXT = (".exe", ".msi", ".dmg", ".pkg", ".apk")     # 1.0.61：Android（QELApp_v<版本>_android.apk）
+_BIN = re.compile(r"^(?P<name>[A-Za-z]+)[_-]v?(?P<ver>\d+(?:\.\d+){1,3})[_-](?P<plat>windows|win64|win|macos|mac|osx|android)"
+                  r"(?:[_-][A-Za-z0-9]+)*\.(?:exe|msi|dmg|pkg|zip|apk)$", re.I)
 _VER = re.compile(r"""__version__\s*=\s*["']([^"']+)["']""")
 #: 沒有版本號的安裝檔名（LabLogViewer 的 GitHub Actions：LabLogViewer-Windows-setup.exe、LabLogViewer-macOS-universal.dmg）
 _BIN_NOVER = re.compile(r"^(?P<name>[A-Za-z]+)[_-](?P<plat>windows|win64|win|macos|mac|osx)(?:[_-][A-Za-z0-9]+)*"
@@ -178,8 +178,9 @@ def identify_binary(filename: str, data: Optional[bytes] = None, version: str = 
     if m.group("name").lower() not in known:
         return None
     tid = known[m.group("name").lower()]
-    plat = "windows" if m.group("plat").lower().startswith("win") else "macos"
-    label = {"windows": "Windows 執行檔", "macos": "macOS 安裝檔"}[plat]
+    p0 = m.group("plat").lower()
+    plat = "windows" if p0.startswith("win") else "android" if p0 == "android" else "macos"
+    label = {"windows": "Windows 執行檔", "macos": "macOS 安裝檔", "android": "Android 安裝檔"}[plat]
     if not ver and data is not None and plat == "windows":
         ver = pe_version(data) or ""
     if not ver:
