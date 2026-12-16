@@ -265,3 +265,17 @@ def test_server_window_rename_and_hide(tmp_path, monkeypatch):
     w.toggle_hidden()
     assert _pump(app, lambda: dict(labfile.configured(p))["VNA1"]["hidden"] is False)
     w.close()
+
+
+def test_set_label_changes_flowchart_name_not_the_reference(tmp_path):
+    """1.0.42：改說明 → 流程圖方塊、選單顯示說明（括號前那段）；名稱（方案引用的代號）不變。"""
+    from labcontrol.scheme.catalog import build_catalog
+
+    p = _write(tmp_path / "instruments.yaml", LAB1)
+    st = Station.from_file(p, simulate=True)
+    instedit.set_label(st, p, "VNA1", "主腔 VNA (192.168.1.11)")
+    assert dict(labfile.configured(p))["VNA1"]["label"] == "主腔 VNA (192.168.1.11)"
+    m = next(x for x in build_catalog(st).measurers if x.ref == "VNA1")
+    assert m.short == "主腔 VNA" and m.ref == "VNA1"
+    instedit.set_label(st, p, "VNA1", "")
+    assert "label" not in dict(labfile.configured(p))["VNA1"] and "label" not in st.instruments["VNA1"].options

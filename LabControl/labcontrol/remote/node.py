@@ -904,6 +904,19 @@ class NodeService:
         self._publish_soon()
         return res
 
+    def cmd_set_label(self, sender, name: str, label: str = "") -> Dict[str, Any]:
+        """1.0.42：Hub「量測設置」頁、別台的儀器伺服器改這台儀器的說明（流程圖方塊顯示的名稱）。"""
+        from ..core import instedit
+
+        try:
+            instedit.set_label(self.station, self._instruments_path(), name, label)
+        except Exception as e:  # noqa: BLE001
+            raise CommandError(str(e))
+        self.station.bus.log(f"🛰 {sender.get('user')} 把 {name} 的說明改成「{label}」")
+        self._status_now.set()
+        self._publish_soon()
+        return {"name": name, "label": label}
+
     def cmd_set_hidden(self, sender, name: str, hidden: bool = True) -> Dict[str, Any]:
         """1.0.27：隱藏 / 取消隱藏這台的儀器（只影響儀器伺服器的顯示）。"""
         from ..core import instedit

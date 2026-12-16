@@ -153,6 +153,31 @@ def _readd(station, opts: Dict[str, Dict[str, Any]], foreign: Dict[str, str]) ->
     return out
 
 
+def set_label(station, path: Optional[Path], name: str, label: str) -> bool:
+    """1.0.42：改儀器 / 電磁鐵組的說明（instruments.yaml 的 label）。量測流程圖的方塊、選單顯示說明（括號前那段）。
+    回傳是否在設定檔裡。名稱（量測方案引用的代號）不變。"""
+    label = " ".join(str(label or "").split())[:80]
+    in_file = path is not None and Path(path).exists() and any(n == name for n, _ in labfile.configured(path))
+    if in_file:
+        if label:
+            labfile.update_instrument(path, name, {"label": label})
+        else:
+            labfile.update_instrument(path, name, {}, remove=("label",))
+    inst = station.instruments.get(name)
+    if inst is not None:
+        if label:
+            inst.options["label"] = label
+        else:
+            inst.options.pop("label", None)
+    if not in_file and inst is None:
+        raise ConfigError(f"找不到儀器 {name}")
+    try:
+        station.bus.publish("station.changed", action="label", name=name)
+    except Exception:  # noqa: BLE001
+        pass
+    return in_file
+
+
 def set_hidden(station, path: Optional[Path], name: str, hidden: bool) -> bool:
     """設定 hidden（寫 hidden: true / false，讓跨電腦同步知道是刻意改的）。回傳是否在設定檔裡。"""
     in_file = path is not None and Path(path).exists() and any(n == name for n, _ in labfile.configured(path))
