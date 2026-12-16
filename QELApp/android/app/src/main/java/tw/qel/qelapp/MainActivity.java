@@ -406,7 +406,7 @@ public class MainActivity extends Activity {
     }
 
     void drawerItem(String text, boolean selected, Runnable action) {
-        TextView t = drawerText(text, 16, selected ? accent() : fg, selected);
+        TextView t = drawerText(text, 15, selected ? accent() : fg, selected);
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setPadding(dp(16), 0, dp(16), 0);
         android.graphics.drawable.GradientDrawable bgd = new android.graphics.drawable.GradientDrawable();
@@ -417,7 +417,7 @@ public class MainActivity extends Activity {
             closeDrawer();
             ui.postDelayed(action, 120);
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         lp.setMargins(dp(10), dp(1), dp(10), dp(1));
         drawerList.addView(t, lp);
     }
@@ -446,7 +446,8 @@ public class MainActivity extends Activity {
         JSONObject u = store.user();
         String name = u.optString("display_name", "");
         if (name.isEmpty()) name = store.username();
-        head.addView(drawerText(name + (store.owner() ? "　站長" : "") + "　·　" + shortName(base)
+        String tag = store.owner() && !name.contains("站長") ? "（站長）" : "";
+        head.addView(drawerText(name + tag + "　·　" + shortName(base)
                 + "　·　" + BuildConfig.VERSION_NAME, 13, muted, false));
         drawerList.addView(head);
         boolean owner = store.owner();

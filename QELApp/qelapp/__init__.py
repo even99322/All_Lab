@@ -9,7 +9,7 @@
 
 網頁 Hub 照舊保留；這個程式只是另一個用戶端，不需要改 Hub。
 """
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 APP_ID = "qelapp"                 # Hub「發佈程式」登記的代號
 APP_NAME = "量子工程平台"
 FILE_PREFIX = "QELApp"            # 安裝檔檔名前綴：QELApp_v<版本>_windows-setup.exe
