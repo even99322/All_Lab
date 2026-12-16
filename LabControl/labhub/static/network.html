@@ -780,6 +780,7 @@ function regCell(x) {
   }
   if (r.state === "ok" && r.how === "pass" && r.forever) return `<span class="rg ok" title="站長設定這台不用桌面版監控">✔ 免監控</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
   if (r.state === "ok" && r.how === "pass") return `<span class="rg ok" title="站長放行；接上監控就不用放行">✔ 放行到 ${new Date(r.until_t * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})}</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
+  if (r.state === "ok" && r.how === "allow") return `<span class="rg ok" title="白名單：${esc(r.allow || "")}">✔ 白名單</span>`;
   if (r.state === "ok") return r.how === "watched" ? `<span class="rg ok" title="桌面版或流量監看在背景回報">✔ 監控中</span>` :
     `<span class="rg ok" title="${esc(r.until ? "到 " + r.until : "")}">✔ ${esc(r.role_text || "已備註")}</span>${r.how === "reg" ? btn : ""}`;
   if (r.state === "pending") return `<span class="rg wait" title="${esc(r.kind_text || "")}">⏳ 未登記 · 剩 ${Math.ceil((r.left || 0) / 60)} 分</span>${btn}`;
@@ -824,6 +825,13 @@ function renderReg() {
   $("#regcfg").innerHTML = `<details open style="margin-top:14px"><summary>設備登記（沒備註的手機 / 電腦）</summary><div style="margin-top:8px">
     <div class="wrap"><table><tbody>${rows}</tbody></table></div>
     <div class="row" style="display:flex;gap:8px;margin:8px 0"><button class="btn pri" id="en-save">儲存</button><a class="btn" href="/reg/poster" target="_blank" style="text-decoration:none">🖨 列印登記 QR 碼</a><span class="res" id="en-res"></span></div>
+    <h3 style="margin:14px 0 6px;font-size:14px">白名單 IP <span class="small muted">（不受強制登記、強制監控影響）</span></h3>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${Object.keys(R.enforce).map(sid => `<div style="flex:1 1 260px">
+      <div class="small"><b>${esc(names[sid] || sid)}</b></div>
+      <textarea data-allow="${esc(sid)}" rows="4" style="width:100%;font-family:ui-monospace,monospace;font-size:12px"${owner() ? "" : " disabled"}
+        placeholder="一行一個，# 後面是備註&#10;192.168.50.30  # VNA 內建電腦&#10;192.168.50.200-192.168.50.220&#10;192.168.50.0/28">${esc(((R.allow || {})[sid] || []).join("\n"))}</textarea></div>`).join("")}</div>
+    ${owner() ? `<div class="row" style="display:flex;gap:8px;margin:6px 0"><button class="btn" id="al-save">儲存白名單</button><span class="res" id="al-res"></span></div>` : ""}
+    <div class="help">IP 會變的設備，先在設備表按「📌 固定 IP」再加進白名單。只有站長能改。</div>
     <div class="help">新連上的手機 / 平板 / 電腦（路由器回報的類型、名稱或隨機 MAC 判斷；儀器、印表機與認不出的不管）在寬限時間內沒登記就停網：
       本實驗室用 Netgear 的「存取控制」（要先開），其他實驗室由代讀電腦用華碩的家長電腦控制（只擋上網）。
       已經在網路用量改過名稱、裝了流量監看的都算已登記。登記頁：本實驗室 ${esc(R.main_url)}；其他實驗室開在代讀電腦（流量監看 1.0.9 以上）。</div>
@@ -842,6 +850,13 @@ function renderReg() {
             if (mon && !R.enforce[sid].monitor && !confirm(`開啟「${names[sid] || sid}」的強制監控？\n${gr} 分鐘後，沒有開著量子工程平台桌面版（或流量監看）的電腦都會被停網——包括現在已經在網路上的。\n要先確認量測電腦都裝好、開著桌面版。被停網的電腦可以在設備表按「放行一天」。`)) continue;
             await api("/api/netreg/enforce", {method: "PUT", json: {site: sid, on: cb.checked, grace: gr, monitor: mon}}); }
           await loadReg(); const e2 = $("#en-res"); e2.className = "res ok"; e2.textContent = "✔ 已儲存"; }
+    catch (e) { el.className = "res bad"; el.textContent = "✖ " + e.message; }
+  };
+  if ($("#al-save")) $("#al-save").onclick = async () => {        // 1.0.59：白名單 IP
+    const el = $("#al-res"); el.className = "res"; el.textContent = "儲存中…";
+    try { for (const ta of document.querySelectorAll("[data-allow]"))
+            await api("/api/netreg/allow", {method: "PUT", json: {site: ta.dataset.allow, text: ta.value}});
+          await loadReg(); const e2 = $("#al-res"); e2.className = "res ok"; e2.textContent = "✔ 已儲存（被停網的會在下一次讀路由器時解除）"; }
     catch (e) { el.className = "res bad"; el.textContent = "✖ " + e.message; }
   };
   document.querySelectorAll("[data-unreg]").forEach(b => b.onclick = async () => {

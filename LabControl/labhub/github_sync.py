@@ -132,17 +132,18 @@ class GithubSync:
             extra = self.console.hub.platform.github_prefixes()
         except Exception:  # noqa: BLE001
             pass
+        picked = []
         for prefix in tuple(PREFIXES) + tuple(p for p in extra if p not in PREFIXES):
             rels = [r for r in raw if str(r.get("tag_name", "")).startswith(prefix)]
-            if not rels:
-                continue
-            rel = max(rels, key=lambda r: _vkey(r["tag_name"][len(prefix):]))
+            if rels:
+                rel = max(rels, key=lambda r: _vkey(r["tag_name"][len(prefix):]))
+                picked.append((rel, [(a, g) for a in rel.get("assets") or [] for g in [guess(a.get("name", ""))] if g]))
+        # 1.0.59：一次比對全部檔案（以前每個檔各掃一次 NAS 上所有程式的所有版本，檔案一多頁面和按鈕都要等好幾秒）
+        decorated = iter(self.console.decorate([dict(g) for _, ag in picked for _, g in ag]))
+        for rel, ag in picked:
             files = []
-            for a in rel.get("assets") or []:
-                g = guess(a.get("name", ""))
-                if g is None:
-                    continue
-                item = self.console.decorate([dict(g)])[0]
+            for a, g in ag:
+                item = next(decorated)
                 files.append({"name": a["name"], "size": a.get("size", 0), "url": a.get("browser_download_url", ""),
                               "target": g["target"], "version": g["version"], "platform": g.get("platform"),
                               "online": bool(item.get("online")), "older": bool(item.get("older")),
@@ -179,14 +180,29 @@ class GithubSync:
         with self.lock:
             if self.job and not self.job.get("done"):
                 return json.loads(json.dumps(self.job))
-            self.job = {"id": "starting", "by": by, "done": False, "files": [], "started": time.time(),
+            starting = {"id": "starting", "by": by, "done": False, "files": [], "started": time.time(),
                         "message": "查 GitHub 上的新版…"}
+            self.job = starting
+        if wait:
+            return self._prepare(starting, by, publish, names, auto, raise_errors=True)
+        # 1.0.59：按鈕馬上回應——查 GitHub、比對線上版本都在背景做（以前要等這些做完才回應，按下去好幾秒沒反應）
+        threading.Thread(target=self._prepare, args=(starting, by, publish, names, auto), name="github-fetch",
+                         daemon=True).start()
+        return self.job_view() or starting
+
+    def _prepare(self, starting: Dict[str, Any], by: str, publish: bool, names: Optional[List[str]], auto: bool,
+                 raise_errors: bool = False) -> Dict[str, Any]:
         try:
             files = self.wanted(self.latest(force=True))
-        except Exception:
+        except Exception as e:  # noqa: BLE001
             with self.lock:
-                self.job = None
-            raise
+                if raise_errors:
+                    self.job = None
+                else:
+                    self.job = dict(starting, done=True, finished=time.time(), message=f"❌ {e}")
+            if raise_errors:
+                raise
+            return self.job_view() or {}
         if names:
             files = [f for f in files if f["name"] in names]
         if auto:
@@ -198,10 +214,7 @@ class GithubSync:
         with self.lock:
             self.job = job
         if files:
-            th = threading.Thread(target=self._run, args=(job, files), name="github-fetch", daemon=True)
-            th.start()
-            if wait:
-                th.join()
+            self._run(job, files)                          # 已經在背景執行緒（或 wait=True 的呼叫者）裡
         return self.job_view() or job
 
     def _set(self, job: Dict[str, Any], i: int, **kw: Any) -> None:

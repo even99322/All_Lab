@@ -219,7 +219,7 @@ class Console:
 
     # ---- 線上版本 ------------------------------------------------------------
     def current(self) -> Dict[str, Optional[str]]:
-        if time.time() - getattr(self, "_cur_at", 0) < 5:
+        if time.time() - getattr(self, "_cur_at", 0) < 20:      # 1.0.59：5 → 20 秒（發佈時會清掉）
             return dict(self._cur)
         cur: Dict[str, Optional[str]] = {"hub": __version__}
         for mid, m in self.hub.platform.modules().items():
@@ -239,13 +239,16 @@ class Console:
         """每一項加上線上目前的版本，與「已經在線上」的判斷。"""
         cur = self.current() if items else {}
         files = {}
+        mods = None
         for it in items:
             c = cur.get(it["target"])
             it["current"] = c
             if it.get("platform"):
                 if it["target"] not in files:
+                    if mods is None:                       # 1.0.59：整批只讀一次（以前每個程式各讀一次全部）
+                        mods = self.hub.platform.modules()
                     files[it["target"]] = {f"{v['version']}/{f['name']}" for v in
-                                           (self.hub.platform.modules().get(it["target"]) or {}).get("versions", [])
+                                           (mods.get(it["target"]) or {}).get("versions", [])
                                            for f in v["files"]}
                 it["online"] = f"{it['version']}/{it['file']}" in files[it["target"]]
             else:
