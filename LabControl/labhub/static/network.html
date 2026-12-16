@@ -141,7 +141,7 @@
     <div id="devs"></div>
   </section>
 
-  <nav class="tabs" id="tabs"><button data-t="ana">📊 流量分析</button><button data-t="daily">📅 每日紀錄</button><button data-t="nas">🗄 NAS 分析</button><button data-t="hub">🚦 Hub 流量與限流</button><button data-t="cfg" class="own">⚙ 設定</button></nav>
+  <nav class="tabs" id="tabs"><button data-t="ana">📊 流量分析</button><button data-t="daily">📅 每日紀錄</button><button data-t="nas">🗄 NAS 分析</button><button data-t="hub">🚦 Hub 流量與限流</button><button data-t="alert">⚠ 流量異常</button><button data-t="cfg" class="own">⚙ 設定</button></nav>
 
   <section class="tab" data-tab="ana">
     <div class="rowsel"><b id="anaName"></b><span>統計類別：</span><span class="seg" id="anaKind" style="margin:0"><button data-k="dev">裝置</button><button data-k="app">Apps</button></span><span class="small muted" id="anaNote"></span></div>
@@ -154,6 +154,13 @@
     <div class="anagrid"><div class="card"><svg id="pie" viewBox="-110 -110 220 220"></svg></div><div class="card"><ul class="alist" id="anaList"></ul></div><div class="card" id="anaDetail"></div></div>
   </section>
 
+  <section class="tab" data-tab="alert">
+    <div class="card"><h2>流量異常紀錄 <span class="small muted" id="alSum"></span></h2>
+      <div class="help">路由器對外的速率超過門檻時，Hub 當下記下誰在用（每分鐘明細只留 25 小時、NAS 的連線明細只留 1 小時，事後就查不到了）。
+        「看不出是哪一台」= 路由器的量比各台加起來多很多：多半是沒有裝桌面版的電腦、手機，或別的實驗室經校內路由連 NAS。</div>
+      <div id="alCfg" style="margin:8px 0"></div>
+      <div id="alList"></div></div>
+  </section>
   <section class="tab" data-tab="daily">
     <div class="rowsel"><select id="range"><option value="14">最近 14 天</option><option value="31" selected>最近 31 天</option><option value="92">最近 3 個月</option><option value="366">最近一年</option></select></div>
     <div class="sum" id="sum"></div>
@@ -780,6 +787,7 @@ function regCell(x) {
   }
   if (r.state === "ok" && r.how === "pass" && r.forever) return `<span class="rg ok" title="站長設定這台不用桌面版監控">✔ 免監控</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
   if (r.state === "ok" && r.how === "pass") return `<span class="rg ok" title="站長放行；接上監控就不用放行">✔ 放行到 ${new Date(r.until_t * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})}</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
+  if (r.state === "ok" && r.how === "protected") return `<span class="rg ok" title="NAS 與路由器永遠不會被停網">🛡 不會停網</span>`;
   if (r.state === "ok" && r.how === "allow") return `<span class="rg ok" title="白名單：${esc(r.allow || "")}">✔ 白名單</span>`;
   if (r.state === "ok") return r.how === "watched" ? `<span class="rg ok" title="桌面版或流量監看在背景回報">✔ 監控中</span>` :
     `<span class="rg ok" title="${esc(r.until ? "到 " + r.until : "")}">✔ ${esc(r.role_text || "已備註")}</span>${r.how === "reg" ? btn : ""}`;
@@ -970,6 +978,26 @@ function showTab(t) {
   if (t === "nas") loadTop();
   if (t === "cfg") { loadSites(); loadReg(); }
   if (t === "ana") loadAna();
+  if (t === "alert") loadAlerts();
+}
+// ---- 1.0.62：流量異常紀錄 ----
+const mbps = b => (b * 8 / 1e6).toFixed(b * 8 / 1e6 < 10 ? 1 : 0) + " Mbps";
+async function loadAlerts() {
+  let A;
+  try { A = await api("/api/netusage/alerts"); } catch (e) { $("#alList").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  $("#alSum").textContent = `門檻 ${A.mbps} Mbps · ${A.events.length} 筆`;
+  $("#alCfg").innerHTML = owner() ? `<label class="small">門檻 <input id="alMbps" type="number" min="10" max="10000" value="${A.mbps}" style="width:80px"> Mbps</label> <button class="btn sm" id="alSave">存</button>` : "";
+  if ($("#alSave")) $("#alSave").onclick = async () => {
+    try { await api("/api/netusage/alerts", {method: "PUT", json: {mbps: +$("#alMbps").value}}); loadAlerts(); } catch (e) { alert(e.message); } };
+  const when = t => new Date(t * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  $("#alList").innerHTML = !A.events.length ? `<div class="empty">還沒有超過門檻的時候</div>` : A.events.map(e => {
+    const last = e.snaps[e.snaps.length - 1] || {}, first = e.snaps[0] || {};
+    const rows = s => `<div class="small" style="margin:6px 0 2px"><b>${when(s.time)}</b>　路由器 ↓ ${mbps(s.router.down)} ↑ ${mbps(s.router.up)}${s.unknown_down > 0 ? `　<span style="color:var(--warn)">看不到的 ↓ ${mbps(s.unknown_down)}</span>` : ""}</div>` +
+      `<table><tbody>${s.rates.filter(r => r.kind !== "router").map(r => `<tr><td>${esc(r.name)}${r.ip ? ` <span class="muted small">${esc(r.ip)}</span>` : ""}${r.user ? ` <span class="muted small">${esc(r.user)}</span>` : ""}</td><td class="n">↓ ${mbps(r.down)}</td><td class="n">↑ ${mbps(r.up)}</td></tr>`).join("") || `<tr><td class="muted">沒有看到在傳的來源</td></tr>`}</tbody></table>` +
+      (s.nas_flows && s.nas_flows.length ? `<div class="small muted" style="margin-top:4px">NAS 上最大的連線：${s.nas_flows.slice(0, 5).map(f => `${esc(f.who)} ⇄ ${esc(f.remote)}:${f.rport}（${fmt(f.rx + f.tx)}）`).join("；")}</div>` : "");
+    return `<details class="card" style="margin:8px 0"${e.ongoing ? " open" : ""}><summary><b>${when(e.start)}</b>　持續 ${Math.max(1, Math.round(e.duration / 60))} 分　下載 ${fmt(e.down)}　上傳 ${fmt(e.up)}　尖峰 ↓ ${mbps(e.peak_down)}${e.ongoing ? "　<b style=\"color:var(--err)\">進行中</b>" : ""}</summary>
+      ${rows(first)}${e.snaps.length > 1 ? rows(last) : ""}</details>`;
+  }).join("");
 }
 $("#tabs").querySelectorAll("button").forEach(b => b.onclick = () => showTab(b.dataset.t));
 

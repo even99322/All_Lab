@@ -22,6 +22,7 @@
   .stat .k { color:var(--muted); font-size:12px; }
   .stat.full .v { color:var(--err); }
   .muted { color:var(--muted); } .small { font-size:12px; }
+  span.ok { color:var(--ok, #2f9e44); font-weight:600; } span.warn { color:var(--warn); font-weight:600; }
   .list { display:flex; flex-direction:column; gap:8px; }
   .row { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px;
          display:grid; grid-template-columns:14px minmax(150px,1.2fr) minmax(160px,1.3fr) minmax(200px,2fr) auto; gap:10px; align-items:center; }
@@ -81,6 +82,7 @@
   <div id="srv"></div>
   <div class="sum" id="sum"></div>
   <div id="lm"></div>
+  <div id="lmlog"></div>
   <h2>有監控的電腦 <span class="small muted">（HFSS 自動化工具、量子工程平台桌面版回報）</span></h2>
   <div class="list" id="list"><div class="empty">讀取中…</div></div>
   <div class="help">
@@ -226,12 +228,40 @@ async function save(inp) {
   catch (e) { alert("存不了：" + e.message); }
   load();
 }
+// ---- 1.0.62：授權伺服器那台的紀錄檔（誰借、誰還、誰沒借到）----
+const LKIND = {OUT: ["借出", "ok"], IN: ["還回", "muted"], DENIED: ["沒借到", "warn"], QUEUED: ["排隊", "warn"],
+               UNSUPPORTED: ["不支援", "warn"], RESTART: ["伺服器重開", "muted"]};
+let LOGALL = false;
+function renderLmLog(L) {
+  const el = $("#lmlog");
+  if (!L.server || !L.server.host) {
+    el.innerHTML = `<div class="card small muted" style="margin:12px 0">授權伺服器紀錄：在<b>授權伺服器那台電腦</b>裝、開著量子工程平台桌面版 0.3.5 以上，
+      這裡就會即時列出每一次借出、還回、沒借到（從 Ansys License Manager 的紀錄檔，不用 lmstat）。</div>`;
+    return;
+  }
+  const now = Date.now() / 1000, S = L.server;
+  const who = x => `<b>${esc(x.label || x.user)}</b> <span class="muted small">${esc(x.label ? x.user + "@" : "")}${esc(x.host)}</span>`;
+  const t = x => new Date(x.t * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  const evs = (L.events || []).filter(e => LOGALL || e.kind !== "IN");
+  el.innerHTML = `<div class="card" style="margin:12px 0"><h2>授權伺服器紀錄 <span class="small muted">${esc(S.host)} · ${S.online ? "回報中" : "⚠ " + ago(S.seen, now) + "沒有回報"}</span></h2>
+    <div class="small" style="margin:6px 0"><b>目前借出</b>（從紀錄檔算的）：${(L.current || []).length ? "" : '<span class="muted">沒有</span>'}</div>
+    ${(L.current || []).map(c => `<div class="small">${who(c)}　${esc(c.feature)}${c.count > 1 ? " × " + c.count : ""}　<span class="muted">${ago(c.since, now)}開始</span></div>`).join("")}
+    <div class="small" style="margin:10px 0 4px"><b>最近的紀錄</b>　<label class="tg"><input type="checkbox" id="logall" ${LOGALL ? "checked" : ""}> 也列「還回」</label></div>
+    <div class="tw"><table><tbody>${evs.slice(0, 80).map(e => `<tr><td class="small">${t(e)}</td><td><span class="${LKIND[e.kind][1]}">${LKIND[e.kind][0]}</span></td>
+      <td>${who(e)}</td><td class="small">${esc(e.feature)}${e.count > 1 ? " × " + e.count : ""}</td><td class="small muted">${esc(e.msg)}</td></tr>`).join("") || '<tr><td class="muted">還沒有紀錄</td></tr>'}</tbody></table></div>
+    <div class="help">「沒借到」= 授權用完了或版本不對（看最右邊的原因）。名字可以在上面的電腦清單標註（同一組 使用者@電腦）。</div></div>`;
+  $("#logall").onchange = e => { LOGALL = e.target.checked; renderLmLog(L); };
+}
+let tick = 0;
 async function load() {
   clearTimeout(timer);
+  if (document.hidden) { timer = setTimeout(load, 5000); return; }      // 1.0.62：看不到這頁（背景分頁、App 縮小）就不更新
   try { if (!editing) render(await api("/api/hfss/usage")); }
   catch (e) { $("#list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  try { if (!editing && tick++ % 3 === 0) renderLmLog(await api("/api/hfss/lmlog?limit=120")); } catch (e) { /* 舊的 Hub */ }
   timer = setTimeout(load, 5000);
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick = 0; load(); } });
 (async () => {
   try { ME = await api("/api/platform/me"); } catch (e) { ME = null; }
   load();

@@ -434,9 +434,10 @@ def block(st: Any, mac: str, on: bool, requester_ip: str, enable_ok: bool = Fals
     rd = next((r for r in st.rdev.values() if r.get("mac") == mac), None)
     if rd is None:
         raise HubHTTPError(404, "路由器的裝置清單裡沒有這個 MAC（只能封鎖路由器看過的裝置）")
-    nas_ip = str(st.cfg["nas"].get("host") or "")
-    if on and rd.get("ip") and rd["ip"] in (nas_ip, "192.168.50.2"):
-        raise HubHTTPError(400, "NAS 不能封鎖（Hub、論文庫、資料都在上面）")
+    if on:                                              # 1.0.62：NAS（含記下來的 MAC）、路由器
+        from . import netreg
+
+        netreg.check_block_allowed(st, mac, str(rd.get("ip") or ""))
     if on and rd.get("ip") == requester_ip and not self_ok:
         raise HubHTTPError(409, "這是你現在用來開 Hub 的裝置，封鎖後你會連不上；確定要封鎖請再確認")
     rc = st.cfg["router"]
