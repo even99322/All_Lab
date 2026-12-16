@@ -21,7 +21,6 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -39,7 +38,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -60,21 +58,21 @@ import java.util.concurrent.Executors;
  * 有新版從 Hub 下載安裝。
  */
 public class MainActivity extends Activity {
-    /** 選單：{代號, 名稱, 路徑, 只有站長}。路徑 @paperlib = 論文庫。 */
+    /** 選單：{代號, 名稱, 路徑, 只有站長, 分組}。路徑 @paperlib = 論文庫。分組跟桌面版的左側選單一樣。 */
     static final String[][] SECTIONS = {
-            {"live", "量測查看", "/m", ""},
-            {"magnet", "電磁鐵", "/magnet", ""},
-            {"setup", "量測設置", "/setup", ""},
-            {"data", "數據查看", "/m/data", ""},
-            {"notebook", "實驗記錄", "/notebook", ""},
-            {"papers", "論文庫", "@paperlib", ""},
-            {"network", "網路用量", "/network", ""},
-            {"licenses", "HFSS 授權", "/licenses", ""},
-            {"notify", "通知", "/notify", ""},
-            {"home", "模塊下載", "/portal#/", ""},
-            {"versions", "版本紀錄", "/versions", ""},
-            {"console", "控制台", "/portal#/console", "owner"},
-            {"admin", "帳號與權限", "/portal#/admin", "owner"},
+            {"live", "量測查看", "/m", "", "量測"},
+            {"magnet", "電磁鐵", "/magnet", "", "量測"},
+            {"setup", "量測設置", "/setup", "", "量測"},
+            {"data", "數據查看", "/m/data", "", "數據與論文"},
+            {"notebook", "實驗記錄", "/notebook", "", "數據與論文"},
+            {"papers", "論文庫", "@paperlib", "", "數據與論文"},
+            {"network", "網路用量", "/network", "", "網路與授權"},
+            {"licenses", "HFSS 授權", "/licenses", "", "網路與授權"},
+            {"notify", "通知", "/notify", "", "平台"},
+            {"home", "模塊下載", "/portal#/", "", "平台"},
+            {"versions", "版本紀錄", "/versions", "", "平台"},
+            {"console", "控制台", "/portal#/console", "owner", "平台"},
+            {"admin", "帳號與權限", "/portal#/admin", "owner", "平台"},
     };
     static final int CHECK_MS = 10_000, FEED_MS = 8_000, UPDATE_MS = 60 * 60_000;
     static final int REQ_FILE = 11, REQ_NOTIFY = 12;
@@ -122,7 +120,7 @@ public class MainActivity extends Activity {
         top.setBackgroundColor(dark ? 0xff151a21 : 0xffffffff);
         top.setPadding(dp(4), dp(4), dp(10), dp(4));
         TextView menu = button("☰", 22);
-        menu.setOnClickListener(this::showMenu);
+        menu.setOnClickListener(v -> openDrawer());
         top.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         title = new TextView(this);
         title.setTextColor(fg);
@@ -155,7 +153,11 @@ public class MainActivity extends Activity {
         setupWeb();
         body.addView(web);
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(root);
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(root);
+        drawer = buildDrawerShell();
+        frame.addView(drawer);
+        setContentView(frame);
 
         Notifier.ensureChannel(this);
         registerDownloads();
@@ -339,30 +341,129 @@ public class MainActivity extends Activity {
         web.loadUrl(base + path);
     }
 
-    void showMenu(View anchor) {
-        if (store.token().isEmpty()) return;
-        PopupMenu pm = new PopupMenu(this, anchor);
-        Menu m = pm.getMenu();
-        boolean owner = store.owner();
-        for (int i = 0; i < SECTIONS.length; i++) {
-            String[] s = SECTIONS[i];
-            if (s[3].equals("owner") && !owner) continue;
-            m.add(0, i, i, s[1]);
-        }
-        m.add(1, 100, 100, "通道與位址…");
-        m.add(1, 101, 101, "檢查更新");
-        m.add(1, 102, 102, "登出（" + store.username() + "）");
-        m.add(1, 103, 103, "關於（" + BuildConfig.VERSION_NAME + "）");
-        pm.setOnMenuItemClickListener(it -> {
-            int id = it.getItemId();
-            if (id < SECTIONS.length) open(SECTIONS[id][0]);
-            else if (id == 100) showChannels();
-            else if (id == 101) bg.execute(() -> checkUpdate(true));
-            else if (id == 102) confirmLogout();
-            else if (id == 103) about();
-            return true;
+    // ---- 側邊選單（分組，像桌面版的左側選單）----
+    FrameLayout drawer;
+    LinearLayout drawerPanel, drawerList;
+    View scrim;
+    boolean drawerOpen = false;
+
+    int cardColor() { return dark ? 0xff151a21 : 0xffffffff; }
+
+    int accent() { return dark ? 0xff4dabf7 : 0xff1971c2; }
+
+    FrameLayout buildDrawerShell() {
+        FrameLayout d = new FrameLayout(this);
+        d.setVisibility(View.GONE);
+        scrim = new View(this);
+        scrim.setBackgroundColor(0x88000000);
+        scrim.setOnClickListener(v -> closeDrawer());
+        d.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        drawerPanel = new LinearLayout(this);
+        drawerPanel.setOrientation(LinearLayout.VERTICAL);
+        drawerPanel.setBackgroundColor(cardColor());
+        drawerPanel.setElevation(dp(16));
+        drawerPanel.setFitsSystemWindows(true);
+        drawerPanel.setClickable(true);
+        ScrollView sv = new ScrollView(this);
+        drawerList = new LinearLayout(this);
+        drawerList.setOrientation(LinearLayout.VERTICAL);
+        drawerList.setPadding(0, dp(8), 0, dp(16));
+        sv.addView(drawerList);
+        drawerPanel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        int w = Math.min(dp(300), (int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
+        d.addView(drawerPanel, new FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
+        return d;
+    }
+
+    void openDrawer() {
+        if (store.token().isEmpty() || drawerOpen) return;
+        fillDrawer();
+        drawerOpen = true;
+        drawer.setVisibility(View.VISIBLE);
+        drawer.bringToFront();
+        scrim.setAlpha(0f);
+        scrim.animate().alpha(1f).setDuration(180).start();
+        drawerPanel.setTranslationX(-drawerPanel.getLayoutParams().width);
+        drawerPanel.animate().translationX(0).setDuration(200).start();
+    }
+
+    void closeDrawer() {
+        if (!drawerOpen) return;
+        drawerOpen = false;
+        scrim.animate().alpha(0f).setDuration(160).start();
+        drawerPanel.animate().translationX(-drawerPanel.getWidth()).setDuration(180)
+                .withEndAction(() -> drawer.setVisibility(View.GONE)).start();
+    }
+
+    TextView drawerText(String text, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setSingleLine(true);
+        return t;
+    }
+
+    void drawerItem(String text, boolean selected, Runnable action) {
+        TextView t = drawerText(text, 16, selected ? accent() : fg, selected);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(dp(16), 0, dp(16), 0);
+        android.graphics.drawable.GradientDrawable bgd = new android.graphics.drawable.GradientDrawable();
+        bgd.setCornerRadius(dp(10));
+        bgd.setColor(selected ? (dark ? 0x334dabf7 : 0x1a1971c2) : 0x00000000);
+        t.setBackground(bgd);
+        t.setOnClickListener(v -> {
+            closeDrawer();
+            ui.postDelayed(action, 120);
         });
-        pm.show();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        lp.setMargins(dp(10), dp(1), dp(10), dp(1));
+        drawerList.addView(t, lp);
+    }
+
+    void drawerHeader(String text) {
+        TextView h = drawerText(text, 12, muted, true);
+        h.setPadding(dp(26), dp(14), dp(16), dp(4));
+        drawerList.addView(h);
+    }
+
+    void drawerLine() {
+        View v = new View(this);
+        v.setBackgroundColor(line);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        lp.setMargins(dp(16), dp(12), dp(16), dp(4));
+        drawerList.addView(v, lp);
+    }
+
+    void fillDrawer() {
+        drawerList.removeAllViews();
+        // 頂端：程式名稱＋帳號＋連線
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(26), dp(12), dp(16), dp(6));
+        head.addView(drawerText("量子工程平台", 19, fg, true));
+        JSONObject u = store.user();
+        String name = u.optString("display_name", "");
+        if (name.isEmpty()) name = store.username();
+        head.addView(drawerText(name + (store.owner() ? "　站長" : "") + "　·　" + shortName(base)
+                + "　·　" + BuildConfig.VERSION_NAME, 13, muted, false));
+        drawerList.addView(head);
+        boolean owner = store.owner();
+        String group = "";
+        for (String[] sct : SECTIONS) {
+            if (sct[3].equals("owner") && !owner) continue;
+            if (!sct[4].equals(group)) {
+                group = sct[4];
+                drawerHeader(group);
+            }
+            final String key = sct[0];
+            drawerItem(sct[1], key.equals(section), () -> open(key));
+        }
+        drawerLine();
+        drawerItem("通道與位址", false, this::showChannels);
+        drawerItem("檢查更新", false, () -> bg.execute(() -> checkUpdate(true)));
+        drawerItem("登出", false, this::confirmLogout);
     }
 
     void about() {
@@ -881,6 +982,10 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ 生命週期
     void handleIntent(Intent i) {
+        if (BuildConfig.DEBUG && i != null && i.getBooleanExtra("drawer", false)) {   // CI 截圖用
+            ui.postDelayed(this::openDrawer, 800);
+            return;
+        }
         String url = i == null ? null : i.getStringExtra("url");
         if (url == null || url.isEmpty()) return;
         if (!base.isEmpty() && !store.token().isEmpty() && loginView == null) openPath(url);
@@ -922,7 +1027,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.getParent() != null && web.canGoBack()) web.goBack();
+        if (drawerOpen) closeDrawer();
+        else if (web.getParent() != null && web.canGoBack()) web.goBack();
         else moveTaskToBack(true);
     }
 
