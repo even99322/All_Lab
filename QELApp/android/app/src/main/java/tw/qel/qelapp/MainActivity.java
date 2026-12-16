@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
     String pendingUrl = null;
     boolean dark;
     int fg, muted, bgc, line;
+    String autoUser = null, autoPw = null;      // 只有 debug 版（CI 模擬器測試）：啟動時直接登入
 
     // ------------------------------------------------------------------ 畫面
     @Override
@@ -158,7 +159,14 @@ public class MainActivity extends Activity {
 
         Notifier.ensureChannel(this);
         registerDownloads();
-        handleIntent(getIntent());
+        Intent it = getIntent();
+        if (BuildConfig.DEBUG && it != null && it.hasExtra("lan")) {      // CI：測試用的 Hub 位址與帳號
+            String lan = it.getStringExtra("lan"), vpn = it.getStringExtra("vpn");
+            store.p.edit().putString("lan", lan).putString("vpn", vpn == null ? lan : vpn).apply();
+            autoUser = it.getStringExtra("user");
+            autoPw = it.getStringExtra("pw");
+        }
+        handleIntent(it);
         setStatus("偵測連線中…", muted);
         bg.execute(this::start);
     }
@@ -372,6 +380,14 @@ public class MainActivity extends Activity {
             return;
         }
         setBase(b);
+        if (store.token().isEmpty() && autoUser != null) {
+            String err = doLogin(autoUser, autoPw, "");
+            autoUser = null;
+            if (err == null) {
+                ui.post(this::afterLogin);
+                return;
+            }
+        }
         if (store.token().isEmpty()) {
             ui.post(() -> showLogin(""));
             return;
