@@ -7,7 +7,7 @@
 
 | 模組 | 版本 |
 | --- | --- |
-| Hub | 1.0.55 |
+| Hub | 1.0.56 |
 | Lab Control | 1.0.40 |
 | LabLogViewer | 1.1.0 |
 | HFSS 自動化工具 | 3.9.5 |
@@ -20,6 +20,7 @@
 
 ## 最近完成
 
+- [Hub] 1.0.56：NAS 流量分流記帳一直重開（Synology filter 表沒有 INPUT 鏈 → 改用 mangle）；找不到 iptables 不再結束 — @even99322
 - [QELApp] 0.2.3：連不到 Hub 時顯示原因、偵測重試、`--diagnose` 連線診斷 — @even99322
 - [Hub] 1.0.55：修正 Hub 每分鐘重開（GitHub 自動取得把整個 .dmg 讀進記憶體被砍）、中斷過的檔先跳過、traffic.json 暫存檔競爭 — @even99322
 - [QELApp] 0.2.2：程式內更新後打不開（Failed to start embedded python interpreter）：安裝程式等程式真的結束才換檔案 — @even99322

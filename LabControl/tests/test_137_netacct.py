@@ -206,3 +206,27 @@ def test_peer_subnets_counted_as_lan_but_not_used_for_ifaces(tmp_path):
     assert st["lan"] == ["192.168.50.0/24"] and st["peers"] == ["192.168.10.0/24"] and st["ifaces"] == ["eth0"]
     lan_rules = [a for n, a in acc.seen[4][na.CHAIN_IN] if n == "lan"]
     assert ["-i", "eth0", "-s", "192.168.10.0/24"] in lan_rules and ["-i", "eth0", "-s", "192.168.50.0/24"] in lan_rules
+
+
+def test_find_iptables_falls_back_to_mangle_when_filter_has_no_input():
+    """1.0.56：Synology 關掉防火牆時 filter 表沒有 INPUT 鏈（No chain/target/match by that name）→ 改用 mangle 表。"""
+    calls = []
+
+    def run(cmd):
+        calls.append(cmd)
+        if "filter" in cmd:
+            return 1, "iptables: No chain/target/match by that name."
+        return 0, "Chain INPUT (policy ACCEPT)"
+    ipt, ip6t, mode = na.find_iptables(run)
+    assert ipt == ["nsenter", "-t", "1", "-m", "--", "iptables", "-w", "-t", "mangle"]
+    assert ip6t[-3:] == ["-w", "-t", "mangle"] and mode == "nsenter/mangle"
+
+
+def test_find_iptables_error_says_why():
+    def run(cmd):
+        return 1, "iptables: No chain/target/match by that name."
+    import pytest
+
+    with pytest.raises(RuntimeError) as e:
+        na.find_iptables(run)
+    assert "No chain/target/match" in str(e.value) and "mangle" in str(e.value)
