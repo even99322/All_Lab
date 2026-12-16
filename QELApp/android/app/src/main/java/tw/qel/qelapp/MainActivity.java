@@ -417,13 +417,18 @@ public class MainActivity extends Activity {
             for (int t = 0; t < 2; t++) {
                 try {
                     long ms = Hub.ping(c, 3000);
-                    setStatus("● " + Store.channelName(c, store) + " " + ms + " ms", 0xff2f9e44);
+                    setStatus("● " + shortName(c) + " " + ms + "ms", 0xff2f9e44);
                     return c;
                 } catch (IOException ignored) {
                 }
             }
         }
         return null;
+    }
+
+    /** 上方狀態用的短名稱（標題才放得下）。 */
+    String shortName(String b) {
+        return Hub.trim(b).equals(Hub.trim(store.lan())) ? "內網" : "VPN";
     }
 
     void setBase(String b) {
@@ -444,7 +449,7 @@ public class MainActivity extends Activity {
         try {
             long ms = Hub.ping(base, 3000);
             fails = 0;
-            setStatus("● " + Store.channelName(base, store) + " " + ms + " ms", 0xff2f9e44);
+            setStatus("● " + shortName(base) + " " + ms + "ms", 0xff2f9e44);
             if (force) return;
             String lan = Hub.trim(store.lan());
             if (!base.equals(lan)) {                         // 在 VPN 上、內網又連得到 → 換回內網
@@ -470,7 +475,7 @@ public class MainActivity extends Activity {
         String old = base;
         setBase(b);
         fails = 0;
-        setStatus("● " + Store.channelName(b, store), 0xff2f9e44);
+        setStatus("● " + shortName(b), 0xff2f9e44);
         ui.post(() -> {
             setCookies();
             String cur = web.getUrl();
