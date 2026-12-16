@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import ipaddress
 import re
 import threading
 import time
@@ -95,7 +96,7 @@ KIND_TEXT = {"phone": "手機 / 平板", "computer": "電腦", "other": "其他�
 # ---------------------------------------------------------------- 資料
 def _x(st: Any) -> Dict[str, Any]:
     e = st.extra
-    for k in ("reg", "enforce", "regblock", "expired", "mpass"):
+    for k in ("reg", "enforce", "regblock", "expired", "mpass", "allow"):
         if not isinstance(e.get(k), dict):
             e[k] = {}
     return e
@@ -115,6 +116,72 @@ def pass_until(st: Any, mac: str, now: Optional[float] = None) -> float:
     now = st.now() if now is None else now
     t = float(_x(st)["mpass"].get(norm_mac(mac)) or 0)
     return t if t > now else 0.0
+
+
+# ---------------------------------------------------------------- 1.0.59：白名單 IP（每間實驗室各自一份）
+MAX_ALLOW = 200
+
+
+def _allow_entry(line: str) -> Optional[tuple]:
+    """一行 → (起, 迄) 整數位址；可以是 192.168.50.20、192.168.50.0/28、192.168.50.200-192.168.50.220
+    （後面 # 開始是備註）。格式不對丟 ValueError。"""
+    t = line.split("#", 1)[0].strip()
+    if not t:
+        return None
+    if "-" in t:
+        a, b = (ipaddress.ip_address(x.strip()) for x in t.split("-", 1))
+        if a.version != b.version or int(b) < int(a):
+            raise ValueError(t)
+        return int(a), int(b), a.version
+    n = ipaddress.ip_network(t, strict=False)
+    return int(n.network_address), int(n.broadcast_address), n.version
+
+
+def allow_lines(st: Any, site: str) -> List[str]:
+    v = _x(st)["allow"].get(site)
+    return [str(x) for x in v] if isinstance(v, list) else []
+
+
+def set_allow(st: Any, site: str, text: Any) -> List[str]:
+    lines = [ln.strip() for ln in (text if isinstance(text, list) else str(text or "").splitlines())]
+    lines = [ln[:120] for ln in lines if ln.split("#", 1)[0].strip()]
+    if len(lines) > MAX_ALLOW:
+        raise HubHTTPError(400, f"白名單最多 {MAX_ALLOW} 行")
+    for ln in lines:
+        try:
+            _allow_entry(ln)
+        except ValueError:
+            raise HubHTTPError(400, f"看不懂這一行：{ln}（填 IP、192.168.50.0/28 或 起-迄）") from None
+    with st.lock:
+        if lines:
+            _x(st)["allow"][site] = lines
+        else:
+            _x(st)["allow"].pop(site, None)
+        st._dirty = True
+    st.save()
+    return lines
+
+
+def allowed_ip(st: Any, site: str, ip: Any) -> str:
+    """這個（或這些，逗號分開）IP 在白名單裡 → 對到的那一行；不在 → ""。"""
+    lines = allow_lines(st, site)
+    if not lines or not ip:
+        return ""
+    addrs = []
+    for x in re.split(r"[,\s]+", str(ip)):
+        try:
+            a = ipaddress.ip_address(x.split("%", 1)[0])
+            addrs.append((int(a), a.version))
+        except ValueError:
+            continue
+    for ln in lines:
+        try:
+            e = _allow_entry(ln)
+        except ValueError:
+            continue
+        if e and any(v == e[2] and e[0] <= n <= e[1] for n, v in addrs):
+            return ln
+    return ""
 
 
 FOREVER = 4102444800.0          # 2100-01-01：「免監控」（量測儀器本身的電腦等裝不了桌面版的）
@@ -196,6 +263,10 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     mac = norm_mac(d.get("mac"))
     kind = d.get("dkind") or classify(d)
     out: Dict[str, Any] = {"kind": kind, "kind_text": KIND_TEXT.get(kind, "")}
+    wl = allowed_ip(st, site, d.get("ip"))
+    if wl:                                              # 1.0.59：白名單 IP：不受強制登記與強制監控影響
+        out.update(state="ok", how="allow", allow=wl)
+        return out
     cfg0 = enforce_cfg(st, site)
     if cfg0["monitor"] and mac and kind == "computer" and d.get("kind") != "nas":
         out.update(_monitor_state(st, cfg0, d, mac, now))
@@ -263,7 +334,7 @@ def want_blocked(st: Any, site: str, devices: Iterable[Dict[str, Any]]) -> Dict[
     # 已經擋了、現在離線的：還沒登記就繼續擋著（1.0.58：沒監控的，放行或關掉強制監控才解除）
     seen_now = {norm_mac(d.get("mac")) for d in devices}
     for mac, b in x["regblock"].items():
-        if b.get("site") != site or mac in out or mac in seen_now:
+        if b.get("site") != site or mac in out or mac in seen_now or allowed_ip(st, site, b.get("ip")):
             continue
         if b.get("why") == "unmonitored":
             if cfg["monitor"] and not pass_until(st, mac, now):
@@ -332,6 +403,7 @@ def enforce_main(st: Any, cl: Any, devices: List[Dict[str, Any]]) -> Dict[str, A
     """Hub 讀路由器時呼叫（背景執行緒）：把該擋的擋掉、登記了的解除。"""
     expire_guests(st)
     x = _x(st)
+    ips = {norm_mac(d.get("mac")): str(d.get("ip") or "") for d in devices}
     want = want_blocked(st, "main", devices)
     have = {m for m, b in x["regblock"].items() if b.get("site") == "main"}
     res: Dict[str, Any] = {"time": st.now(), "blocked": sorted(want), "ok": True}
@@ -343,7 +415,7 @@ def enforce_main(st: Any, cl: Any, devices: List[Dict[str, Any]]) -> Dict[str, A
         for m in sorted(set(want) - have):
             cl.set_block(m, True)
             with st.lock:
-                x["regblock"][m] = {"site": "main", "t": st.now(), "why": want[m]}
+                x["regblock"][m] = {"site": "main", "t": st.now(), "why": want[m], "ip": ips.get(m, "")}
                 st._dirty = True
             _audit(st, "netreg-block", m)
         for m in sorted(have - set(want)):
@@ -759,7 +831,8 @@ def _list(h: Handler) -> None:
     from . import DEFAULT_PORT
 
     main_url = f"http://{host}:{DEFAULT_PORT}/reg" if host else "/reg"
-    h._json({"regs": regs, "enforce": en, "roles": ROLES, "collector_pages": col, "status": st_, "main_url": main_url,
+    allow = {sid: allow_lines(st, sid) for sid in en}
+    h._json({"regs": regs, "enforce": en, "allow": allow, "roles": ROLES, "collector_pages": col, "status": st_, "main_url": main_url,
              "main_name": st.extra.get("main_name") or "本實驗室", "port": REG_PORT})
 
 
@@ -791,6 +864,28 @@ def _enforce(h: Handler) -> None:
     mon = b.get("monitor")
     h._json({"ok": True, "enforce": set_enforce(st, site, bool(b.get("on")), int(b.get("grace") or GRACE_DEFAULT),
                                                 None if mon is None else bool(mon))})
+
+
+@route("PUT", r"/api/netreg/allow", auth="owner")
+def _allow(h: Handler) -> None:
+    """1.0.59：白名單 IP {site, text}（一行一個：IP、CIDR 或 起-迄；# 後面是備註）。"""
+    from .netsites import sites
+
+    b = h._json_body() or {}
+    st = _st(h)
+    site = str(b.get("site") or "main")
+    if site != "main" and site not in sites(st):
+        raise HubHTTPError(404, "沒有這間實驗室")
+    lines = set_allow(st, site, b.get("text"))
+    x = _x(st)
+    blocked = [m for m, bl in x["regblock"].items() if bl.get("site") == "main"]
+    if site == "main" and blocked:                       # 已經被停網、在白名單裡的 → 馬上重新讀路由器、解除
+        unblock_soon(st, blocked[0])
+    try:
+        st.audit((h.user() or {}).get("username", ""), "netreg-allow", f"{site} {len(lines)} 行")
+    except Exception:  # noqa: BLE001
+        pass
+    h._json({"ok": True, "site": site, "allow": lines})
 
 
 @route("POST", r"/api/netreg/pass", auth="owner")

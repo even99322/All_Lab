@@ -508,15 +508,18 @@ async function viewConsole() {
 }
 // ---- 1.0.13：從 GitHub 取得新版（Hub 自己下載雲端打包好的檔案）------------------------------------------
 const GH = {timer: null, data: null};
-async function loadGithub(refresh) {
+async function loadGithub(refresh, jobOnly) {
   const el = $("#gh"); if (!el) return;
-  try { GH.data = await api("/api/platform/console/github" + (refresh ? "?refresh=1" : "")); }
-  catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  clearTimeout(GH.timer);
+  try {
+    if (jobOnly && GH.data) GH.data.job = (await api("/api/platform/console/github?job=1")).job;   // 1.0.59：下載中只問進度
+    else GH.data = await api("/api/platform/console/github" + (refresh ? "?refresh=1" : ""));
+  } catch (e) { if (jobOnly) { GH.timer = setTimeout(() => loadGithub(false, true), 3000); return; }
+    el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   renderGithub();
   const j = GH.data.job;
-  clearTimeout(GH.timer);
-  if (j && !j.done) GH.timer = setTimeout(() => loadGithub(), 1500);
-  else if (j && j.done && GH.wasRunning) { GH.wasRunning = false; loadItems(); loadStatus();
+  if (j && !j.done) { GH.wasRunning = true; GH.timer = setTimeout(() => loadGithub(false, true), 1500); }
+  else if (j && j.done && GH.wasRunning) { GH.wasRunning = false; loadItems(); loadStatus(); loadGithub();
     if (GH.publishAfter) { GH.publishAfter = false; publishAll(); } }
 }
 function renderGithub() {
@@ -527,7 +530,7 @@ function renderGithub() {
       <div class="small">${r.files.map(f => `<span style="display:inline-block;margin:2px 10px 2px 0">${f.online ? "✔" : f.staged ? "⏳" : f.older ? "↩" : "●"}
         ${esc(f.name)} <span class="muted">${size(f.size)}${f.online ? "（線上已有）" : f.staged ? "（已在下面待發佈）" : f.older ? "（比線上舊，略過）" : ""}</span></span>`).join("")}</div></div>`).join("");
   const prog = j ? `<div class="small" style="margin-top:6px">${j.files.map(f => `<div>${esc(f.name)}：${esc(f.status)}${f.size && f.status === "下載中" ? ` ${(100 * f.got / f.size).toFixed(0)}%` : ""}</div>`).join("")}
-      ${j.done ? `<div class="muted">${esc(j.message || "")}</div>` : ""}</div>` : "";
+      ${j.done || !j.files.length ? `<div class="muted">${esc(j.message || "")}</div>` : ""}</div>` : "";
   const n = (d.wanted || []).length;
   el.innerHTML = `${d.error ? `<div class="err">${esc(d.error)}</div>` : rows || '<div class="small muted">GitHub 上還沒有發佈</div>'}
     <div class="bar" style="margin-top:8px">
@@ -536,14 +539,22 @@ function renderGithub() {
       <button class="btn small" id="ghcheck"${running ? " disabled" : ""}>重新檢查</button>
       <label class="small"><input type="checkbox" id="ghauto"${d.auto ? " checked" : ""}> 自動：每 30 分鐘檢查，有新版就下載並發佈</label>
       ${d.last_auto ? `<span class="small muted">上次自動檢查 ${when(d.last_auto)}：${esc(d.last_auto_result || "")}</span>` : ""}</div>${prog}`;
+  const busy = text => {                    // 1.0.59：按下去馬上有反應（不等伺服器）
+    el.querySelectorAll("#ghgo,#ghonly,#ghcheck").forEach(b => b.disabled = true);
+    const m = document.createElement("div"); m.className = "small muted"; m.style.marginTop = "6px"; m.textContent = text;
+    el.appendChild(m);
+  };
   const go = async publish => {
+    busy("開始中：查 GitHub 上的新版…");
     try { GH.wasRunning = true; GH.publishAfter = publish;
-      await api("/api/platform/console/github/fetch", {method: "POST", json: {publish: false}}); loadGithub(); }
-    catch (e) { toast(e.message); }
+      const r = await api("/api/platform/console/github/fetch", {method: "POST", json: {publish: false}});
+      if (r.job) { GH.data.job = r.job; renderGithub(); }
+      loadGithub(false, true); }
+    catch (e) { toast(e.message); loadGithub(); }
   };
   $("#ghgo").onclick = () => go(true);
   $("#ghonly").onclick = () => go(false);
-  $("#ghcheck").onclick = () => loadGithub(true);
+  $("#ghcheck").onclick = () => { busy("重新檢查中…"); loadGithub(true); };
   $("#ghauto").onchange = async e => {
     try { await api("/api/platform/console/github/auto", {method: "PUT", json: {auto: e.target.checked}});
       toast(e.target.checked ? "已開啟自動更新：有新版會自動下載並發佈到各電腦" : "已關閉自動更新"); }

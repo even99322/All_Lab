@@ -437,7 +437,11 @@ def _console_clear(h: Handler) -> None:
 @route("GET", C + r"/github", auth="owner")
 def _console_github(h: Handler) -> None:
     """1.0.13：GitHub 上最新的發佈、線上缺哪些檔、下載工作進度。"""
-    h._json(h.hub.console.github.view(force=h._query().get("refresh") == "1"))
+    q = h._query()
+    if q.get("job") == "1":                       # 1.0.59：下載中每 1.5 秒問一次進度，只回進度（不重新比對全部檔案）
+        h._json({"ok": True, "job": h.hub.console.github.job_view()})
+        return
+    h._json(h.hub.console.github.view(force=q.get("refresh") == "1"))
 
 
 @route("POST", C + r"/github/fetch", auth="owner")

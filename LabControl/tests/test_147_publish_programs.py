@@ -291,3 +291,37 @@ def test_github_fetch_twice_at_once_runs_one_job(tmp_path):
     for t in ts:
         t.join()
     assert len(runs) == 1
+
+
+def test_github_fetch_button_returns_before_github_answers(tmp_path):
+    """1.0.59：按「下載並發佈」馬上回應；查 GitHub、比對都在背景做，錯誤寫在工作訊息裡。"""
+    import threading
+    import time as _t
+
+    from labhub.github_sync import GithubError, GithubSync
+
+    class C:
+        dir = tmp_path / "staging"
+    C.dir.mkdir()
+    g = GithubSync.__new__(GithubSync)
+    g.console, g.lock, g.job, g.cfg_path = C, threading.Lock(), None, tmp_path / "github.json"
+    g.on_bytes = None
+    g.latest = lambda force=False: (_t.sleep(0.5), {})[1]
+    g.wanted = lambda rel: [{"name": "QELApp_v0.3.0_macos-arm64.dmg", "size": 3, "url": "u"}]
+    g._run = lambda job, files: job.update(done=True, message="1 / 1 個檔案完成")
+    t0 = _t.time()
+    j = g.fetch("x")
+    assert _t.time() - t0 < 0.3 and j["id"] == "starting" and not j["done"]
+    t0 = _t.time()
+    while not g.job_view()["done"] and _t.time() - t0 < 5:
+        _t.sleep(0.05)
+    assert g.job_view()["message"] == "1 / 1 個檔案完成"
+
+    def boom(force=False):
+        raise GithubError("連不到 GitHub")
+    g.latest = boom
+    g.fetch("x")
+    t0 = _t.time()
+    while not g.job_view()["done"] and _t.time() - t0 < 5:
+        _t.sleep(0.05)
+    assert g.job_view()["message"] == "❌ 連不到 GitHub"

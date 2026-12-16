@@ -383,3 +383,29 @@ def test_monitor_exempt_forever_for_instrument_pcs(tmp_path):
     assert r["state"] == "ok" and r["how"] == "pass" and r["forever"]
     nr.grant_pass(st, mac, 0)
     assert nr.state_of(st, "main", d)["state"] == "due"
+
+
+def test_allow_list_ips_are_never_blocked(tmp_path):
+    """1.0.59：白名單 IP（單一、CIDR、起-迄；每間實驗室各一份）不受強制登記與強制監控影響。"""
+    import pytest
+
+    from labhub.server import HubHTTPError
+
+    clk = Clock()
+    st = nu.NetUsage(tmp_path, now=clk)
+    nr.set_enforce(st, "main", True, 15, monitor=True)
+    assert nr.set_allow(st, "main", "192.168.50.30  # VNA 內建電腦\n\n192.168.50.200-192.168.50.220\n10.0.0.0/30") == \
+        ["192.168.50.30  # VNA 內建電腦", "192.168.50.200-192.168.50.220", "10.0.0.0/30"]
+    pc = {"mac": "10:00:00:00:00:32", "name": "DESKTOP-ZZ8", "ip": "192.168.50.30", "first": clk.t - 99999}
+    clk.t += 3600
+    r = nr.state_of(st, "main", pc)
+    assert r["state"] == "ok" and r["how"] == "allow" and r["allow"].startswith("192.168.50.30")
+    assert nr.state_of(st, "main", dict(pc, ip="192.168.50.210"))["how"] == "allow"
+    assert nr.state_of(st, "main", dict(pc, ip="10.0.0.3, 192.168.50.99"))["how"] == "allow"
+    assert nr.state_of(st, "main", dict(pc, ip="192.168.50.31"))["state"] == "due"
+    assert nr.state_of(st, "lab2", pc).get("how") != "allow"                 # 別間實驗室的白名單分開
+    assert nr.want_blocked(st, "main", [pc, dict(pc, mac="10:00:00:00:00:33", ip="192.168.50.31")]) == \
+        {"10:00:00:00:00:33": "unmonitored"}
+    with pytest.raises(HubHTTPError):
+        nr.set_allow(st, "main", "192.168.50.300")
+    assert nr.set_allow(st, "main", "") == [] and nr.allow_lines(st, "main") == []
