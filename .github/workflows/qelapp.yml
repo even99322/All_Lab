@@ -296,7 +296,11 @@ jobs:
   release:
     name: GitHub release
     needs: [windows, mac, android, android-e2e]
-    if: github.event_name == 'workflow_dispatch' && inputs.release
+    # 0.3.4：GitHub 的 macOS 打包機排不到時（capacity）不要卡住整個發佈：Windows、Android 成功就先發，
+    # Mac 的 .dmg 之後重跑這個流程補上（release 已經在 → 只上傳檔案）
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' && inputs.release &&
+      needs.windows.result == 'success' && needs.android.result == 'success' && needs.android-e2e.result == 'success'
     runs-on: ubuntu-latest
     defaults:
       run:
