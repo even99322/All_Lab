@@ -35,7 +35,9 @@ sleep 12
 shot 5_network
 adb logcat -d > "$OUT/logcat.txt"
 ok=0
-if grep -E "FATAL EXCEPTION|Process: tw\.qel\.qelapp" "$OUT/logcat.txt"; then echo "::error::App 當掉了（logcat.txt）"; ok=1; fi
+if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt"; then
+  echo "::error::App 當掉了"; grep -A40 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep "AndroidRuntime" | head -60; ok=1
+fi
 if grep -q "S 參數模擬完成" "$OUT/notifications.txt"; then echo "::notice title=Android::收到 Hub 的通知"
 else echo "::error::沒有跳出 Hub 的通知（notifications.txt）"; grep -n "tw.qel.qelapp" "$OUT/notifications.txt" | head; ok=1; fi
 grep -E "chromium|qelapp|WebView" "$OUT/logcat.txt" | grep -iE "error|uncaught" | head -20 || true
