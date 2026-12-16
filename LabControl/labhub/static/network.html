@@ -168,8 +168,8 @@
     <div class="card"><svg class="chart" id="ch-ts"></svg>
       <div class="legend"><span><i style="background:var(--down)"></i>NAS 收到</span><span><i style="background:var(--up)"></i>NAS 送出</span><span>外網直連＋DERP 中繼</span><span id="tnote"></span></div></div>
     <div id="tspeers" style="margin-top:10px"></div>
-    <h2>各台電腦 <span class="small muted">（流量監看程式；只算連在實驗室網段時）</span>
-      <a class="btn" href="/get" style="text-decoration:none;font-weight:400">⬇ 下載流量監看</a></h2>
+    <h2>各台電腦 <span class="small muted">（桌面版在背景監看；只算連在實驗室網段時）</span>
+      <a class="btn" href="/get" style="text-decoration:none;font-weight:400">⬇ 下載桌面版</a></h2>
     <div id="pcs"></div>
     <p class="help">日期以台北時間切。路由器的數字是路由器 Traffic Meter 自己算的（1 MB = 1024² byte）；
       NAS 是網卡計數的差值；各台電腦的數字是電腦上的流量監看自己累計的（離開實驗室網段時不算）。</p>
@@ -339,7 +339,7 @@ function render() {
   const owner = ME && ME.user && ME.user.owner;
   if (!editing) {
     const w7 = d.dates[Math.max(0, d.dates.length - 7)];
-    $("#pcs").innerHTML = !d.pcs.length ? `<div class="empty">還沒有裝置回報。在每台電腦裝「流量監看」程式（上面的下載按鈕；Windows 雙擊一次就在背景執行），連到實驗室網段後就會出現。</div>` :
+    $("#pcs").innerHTML = !d.pcs.length ? `<div class="empty">還沒有裝置回報。在每台電腦裝「量子工程平台」桌面版 0.3 以上（上面的下載按鈕；開機自動在系統匣背景監看），連到實驗室網段後就會出現。</div>` :
       `<div class="wrap"><table><thead><tr><th>裝置</th><th class="hide-sm">IP / 使用者</th><th class="n hide-sm">目前速率</th><th class="n">今天</th><th class="n">昨天</th><th class="n hide-sm">近 7 天</th><th class="n">本月</th><th class="n" title="流量監看 1.0.4 起：本月 內網（實驗室網段內）／外網（經路由器出去）／VPN（Tailscale 加密封包）；滑過看今天。&#10;舊版：跟 NAS 之間／其中經 VPN／其餘">本月：內網／<b>外網</b>／VPN</th><th class="hide-sm">近 14 天</th><th class="hide-sm">最後回報</th>${owner ? "<th></th>" : ""}</tr></thead><tbody>` +
       d.pcs.map(p => `<tr><td class="who"><span class="dot${p.online ? " on" : ""}"></span><input data-host="${esc(p.key)}" value="${esc(p.label)}" placeholder="${esc(p.host)}" maxlength="40" title="標註（Enter 存檔）">${p.label ? `<div class="small muted" style="padding-left:21px">${esc(p.host)}</div>` : ""}</td>
         <td class="small muted hide-sm">${esc(p.ip)}<br>${esc(p.user)}${p.os ? "　" + esc(p.os) : ""}</td>
@@ -688,7 +688,7 @@ function renderDevs(wn) {
     const kindPill = x => x.kind === "nas" ? `<span class="ty vpn">NAS</span>` : x.kind === "device" && x.pc_known
       ? `<span class="ty off" title="${esc(x.pc_known)}：這台有裝流量監看，但不在這間回報（在別間實驗室，或關機）">監看中（不在這裡回報）</span>`
       : x.kind === "pc"
-      ? `<span class="ty ${x.pc_online === false && x.online ? "wan" : "lan"}" title="${x.pc_online === false && x.online ? "路由器看得到這台，但流量監看沒在回報：沒開機登入、背景程式停了、或還沒更新到新版" : ""}">${x.pc_online === false && x.online ? "⚠ 監看沒回報" : "監看中"}</span>${x.version ? `<div class="small ${r.nm_latest && older(x.version, r.nm_latest) ? "" : "muted"}" style="margin-top:2px${r.nm_latest && older(x.version, r.nm_latest) ? ";color:var(--warn)" : ""}" title="${r.nm_latest && older(x.version, r.nm_latest) ? "不是最新版（" + esc(r.nm_latest) + "）：會自己更新；1.0.7 以前的要手動裝一次" : "流量監看版本"}">v${esc(x.version)}${r.nm_latest && older(x.version, r.nm_latest) ? " ⬆" : ""}</div>` : ""}`
+      ? `<span class="ty ${x.pc_online === false && x.online ? "wan" : "lan"}" title="${x.pc_online === false && x.online ? "路由器看得到這台，但流量監看沒在回報：沒開機登入、背景程式停了、或還沒更新到新版" : ""}">${x.pc_online === false && x.online ? "⚠ 監看沒回報" : "監看中"}</span>${x.version && /^QELApp /.test(x.version) ? `<div class="small muted" style="margin-top:2px" title="量子工程平台桌面版在背景監看">桌面版 v${esc(x.version.slice(7))}</div>` : x.version ? `<div class="small ${r.nm_latest && older(x.version, r.nm_latest) ? "" : "muted"}" style="margin-top:2px${r.nm_latest && older(x.version, r.nm_latest) ? ";color:var(--warn)" : ""}" title="${r.nm_latest && older(x.version, r.nm_latest) ? "不是最新版（" + esc(r.nm_latest) + "）：會自己更新；1.0.7 以前的要手動裝一次" : "流量監看版本"}">v${esc(x.version)}${r.nm_latest && older(x.version, r.nm_latest) ? " ⬆" : ""}</div>` : ""}`
       : `<span class="ty wan">⚠ 沒監看</span>`;
     box.innerHTML = !list.length ? `<div class="empty">${all.length ? "沒有符合的設備" : "還沒有設備：要先在「設定」填好路由器（讀「附加裝置」），或在電腦裝流量監看"}</div>` :
       `<div class="wrap" data-k="devs"><table><thead><tr><th>設備</th><th class="hide-sm">連線</th><th>監看</th><th class="n">${esc(wn)}合計</th><th class="n hide-sm">↓</th><th class="n hide-sm">↑</th><th class="n">目前</th><th title="流量監看 1.0.4 起：內網（實驗室網段內）／外網（經路由器出去）／VPN（Tailscale 加密封包；其中經外網）">使用類型</th><th>登記</th>${canBlock || canFix ? "<th></th>" : ""}</tr></thead><tbody>` +
@@ -755,13 +755,32 @@ async function doBlock(mac, on, name) {
 }
 
 
+
+document.addEventListener("click", async e => {        // 1.0.58：放行一天 / 取消放行（設備表、流量分析都有這個按鈕）
+  const b = e.target.closest("[data-pass],[data-unpass]");
+  if (!b) return;
+  const mac = b.dataset.pass || b.dataset.unpass, give = !!b.dataset.pass, forever = b.dataset.hours === "-1";
+  if (give && !confirm(forever ? `「${b.dataset.name || mac}」以後都不用桌面版監控？\n只給裝不了桌面版的電腦（量測儀器本身的電腦、Linux 主機…）；可以再按「取消」恢復。`
+                                : `放行 ${mac} 24 小時？\n（接上量子工程平台桌面版的監控就不用放行；24 小時後還沒有監控會再停網）`)) return;
+  b.disabled = true;
+  try { await api("/api/netreg/pass", {method: "POST", json: {mac, hours: give ? (forever ? -1 : 24) : 0}}); b.textContent = give ? (forever ? "已免監控" : "已放行") : "已取消"; }
+  catch (err) { alert(err.message); b.disabled = false; }
+});
 // ---- 1.0.46：設備登記 ----
 const ROLE_T = {student: "學生", teacher: "老師", guest: "訪客"};
 function regCell(x) {
   const r = x.reg;
   if (!r) return "";
   const btn = x.mac ? ` <button class="btn sm" data-reg="${esc(x.mac)}" data-name="${esc(x.name || "")}">${r.state === "ok" ? "改" : "登記"}</button>` : "";
-  if (r.state === "ok") return r.how === "watched" ? `<span class="rg ok" title="裝了流量監看的電腦不用另外登記">✔ 流量監看</span>` :
+  // 1.0.58：強制監控（電腦要有桌面版在背景回報）
+  const pass = x.mac && owner() ? ` <button class="btn sm" data-pass="${esc(x.mac)}" title="放行 24 小時；接上監控就自動解除">放行一天</button> <button class="btn sm" data-pass="${esc(x.mac)}" data-hours="-1" data-name="${esc(x.name || x.mac)}" title="裝不了桌面版的電腦（量測儀器本身的電腦、Linux 主機…）：一直放行，直到取消">免監控</button>` : "";
+  if (r.why === "unmonitored") {
+    if (r.state === "pending") return `<span class="rg wait" title="這台電腦沒有桌面版（或流量監看）在背景回報">⏳ 沒有監控 · 剩 ${Math.ceil((r.left || 0) / 60)} 分</span>${pass}`;
+    return `<span class="rg bad" title="這台電腦沒有桌面版（或流量監看）在背景回報；裝好、開著桌面版就會自動恢復">⛔ 沒有監控 · 已停網</span>${pass}`;
+  }
+  if (r.state === "ok" && r.how === "pass" && r.forever) return `<span class="rg ok" title="站長設定這台不用桌面版監控">✔ 免監控</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
+  if (r.state === "ok" && r.how === "pass") return `<span class="rg ok" title="站長放行；接上監控就不用放行">✔ 放行到 ${new Date(r.until_t * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})}</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
+  if (r.state === "ok") return r.how === "watched" ? `<span class="rg ok" title="桌面版或流量監看在背景回報">✔ 監控中</span>` :
     `<span class="rg ok" title="${esc(r.until ? "到 " + r.until : "")}">✔ ${esc(r.role_text || "已備註")}</span>${r.how === "reg" ? btn : ""}`;
   if (r.state === "pending") return `<span class="rg wait" title="${esc(r.kind_text || "")}">⏳ 未登記 · 剩 ${Math.ceil((r.left || 0) / 60)} 分</span>${btn}`;
   if (r.state === "due" || r.state === "blocked") return `<span class="rg bad" title="${esc(r.why === "expired" ? "訪客到期" : "寬限時間過了還沒登記")}">⛔ ${r.why === "expired" ? "到期" : "未登記"} · 已停網</span>${btn}`;
@@ -796,9 +815,11 @@ function renderReg() {
   const R = REG, names = {main: R.main_name || "本實驗室"};
   for (const [sid, c] of Object.entries(R.collector_pages || {})) names[sid] = c.name;
   const rows = Object.entries(R.enforce).map(([sid, e]) => { const st = (R.status || {})["netreg_" + sid] || {};
-    return `<tr><td><b>${esc(names[sid] || sid)}</b></td><td><label><input type="checkbox" data-en="${esc(sid)}"${e.on ? " checked" : ""}> 強制登記</label></td>
+    return `<tr><td><b>${esc(names[sid] || sid)}</b></td><td><label><input type="checkbox" data-en="${esc(sid)}"${e.on ? " checked" : ""}> 強制登記</label>
+      <br><label title="電腦一定要開著量子工程平台桌面版（或流量監看）在背景回報；沒有就停網，站長可以放行一天"><input type="checkbox" data-mon="${esc(sid)}"${e.monitor ? " checked" : ""}> 強制監控（電腦）</label></td>
       <td>寬限 <input type="number" min="1" max="1440" value="${e.grace}" data-gr="${esc(sid)}" style="width:64px"> 分鐘</td>
-      <td class="small">${e.on ? (e.since ? `${new Date(e.since * 1000).toLocaleString()} 開啟；之前就在的設備不受影響` : "") : "關閉"}
+      <td class="small">${e.on ? (e.since ? `登記：${new Date(e.since * 1000).toLocaleString()} 開啟；之前就在的設備不受影響` : "") : "登記：關閉"}
+        <br>${e.monitor ? `監控：${new Date(e.msince * 1000).toLocaleString()} 開啟；電腦沒有監控回報 ${e.grace} 分鐘就停網` : "監控：關閉"}
         ${st.time ? (st.ok === false ? `<br><span style="color:var(--err)">✖ ${esc(st.error || "")}</span>` : `<br>目前停網 ${(st.blocked || []).length} 台`) : ""}</td></tr>`; }).join("");
   $("#regcfg").innerHTML = `<details open style="margin-top:14px"><summary>設備登記（沒備註的手機 / 電腦）</summary><div style="margin-top:8px">
     <div class="wrap"><table><tbody>${rows}</tbody></table></div>
@@ -816,8 +837,10 @@ function renderReg() {
     const el = $("#en-res"); el.className = "res"; el.textContent = "儲存中…";
     try { for (const cb of document.querySelectorAll("[data-en]")) { const sid = cb.dataset.en;
             const gr = +document.querySelector(`[data-gr="${sid}"]`).value || 15;
+            const mon = document.querySelector(`[data-mon="${sid}"]`).checked;
             if (cb.checked && !R.enforce[sid].on && !confirm(`開啟「${names[sid] || sid}」的強制登記？\n從現在起新連上的手機 / 電腦 ${gr} 分鐘內沒登記就會被停網（現在已經在網路上的不受影響）。`)) continue;
-            await api("/api/netreg/enforce", {method: "PUT", json: {site: sid, on: cb.checked, grace: gr}}); }
+            if (mon && !R.enforce[sid].monitor && !confirm(`開啟「${names[sid] || sid}」的強制監控？\n${gr} 分鐘後，沒有開著量子工程平台桌面版（或流量監看）的電腦都會被停網——包括現在已經在網路上的。\n要先確認量測電腦都裝好、開著桌面版。被停網的電腦可以在設備表按「放行一天」。`)) continue;
+            await api("/api/netreg/enforce", {method: "PUT", json: {site: sid, on: cb.checked, grace: gr, monitor: mon}}); }
           await loadReg(); const e2 = $("#en-res"); e2.className = "res ok"; e2.textContent = "✔ 已儲存"; }
     catch (e) { el.className = "res bad"; el.textContent = "✖ " + e.message; }
   };

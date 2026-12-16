@@ -287,9 +287,10 @@ def _merge_devices(st: Any, rdevs: List[Dict[str, Any]], pcs: List[Dict[str, Any
              "kind": "device", "watched": False, "pc_known": str(r.get("watched") or ""),
              "last": r.get("last"), "first": r.get("first"),
              "dtype": r.get("dtype", ""), "model": r.get("model", ""), "vendor": r.get("vendor", ""),
-             "router_name": r.get("router_name", "")}
+             "router_name": r.get("router_name", ""), "watch_seen": r.get("watch_seen")}
         if p is not None:
             used.add(p["key"])
+            d["watch_seen"] = max(float(r.get("watch_seen") or 0), float(p.get("seen") or 0)) or None   # 1.0.58：強制監控
             d.update(kind="pc", source=p["key"], alias_key=f"pc:{p.get('id')}", name=p["name"], up=p["up"],
                      version=p.get("version", ""),
                      down=p["down"], rate=p.get("rate"), split=_pc_split(p), watched=True,
@@ -352,7 +353,7 @@ def site_recent(st: Any, sid: str, window: int, chart: str = "") -> Dict[str, An
             pw = rc.window(f"pc:{did}", window, now=now)
             o = {"key": f"pc:{did}", "id": did, "name": pc.get("label") or pc.get("host") or did, "kind": "pc",
                  "up": pw["up"], "down": pw["down"], "rate": pw.get("rate"), "ip": pc.get("ip", ""),
-                 "online": now - float(pc.get("seen") or 0) < 180, "host": pc.get("host", ""),
+                 "online": now - float(pc.get("seen") or 0) < 180, "host": pc.get("host", ""), "seen": pc.get("seen"),
                  "version": pc.get("version", ""),
                  "sub": " ".join(x for x in (pc.get("ip", ""), pc.get("user", "")) if x)}
             if any(f"pcx:{did}:{k}" in rc.data for k in ("lan", "wan", "tun", "tunw")):

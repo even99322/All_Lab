@@ -751,13 +751,19 @@ class NetUsage:
         nas_ip = str(self.cfg["nas"].get("host") or "")
         pc_ip: Dict[str, str] = {}
         pc_name: Dict[str, str] = {}
+        seen_ip: Dict[str, float] = {}                   # 1.0.58：監控最後一次回報（強制監控用）
+        seen_name: Dict[str, float] = {}
         for pc in self.pcs.values():
             label = pc.get("label") or pc.get("host") or ""
+            seen = float(pc.get("seen") or 0)
             for ip in re.split(r"[,\s]+", str(pc.get("ip") or "")):
                 if ip:
                     pc_ip[ip] = label
+                    seen_ip[ip] = max(seen_ip.get(ip, 0.0), seen)
             if pc.get("host"):
-                pc_name[str(pc["host"]).lower().rstrip("$")] = label
+                hn = str(pc["host"]).lower().rstrip("$")
+                pc_name[hn] = label
+                seen_name[hn] = max(seen_name.get(hn, 0.0), seen)
         out = []
         for key, r in self.rdev.items():
             watched = ""
@@ -768,8 +774,10 @@ class NetUsage:
             elif (r.get("name") or "").lower() in pc_name:
                 watched = f"流量監看：{pc_name[r['name'].lower()]}"
             ak = f"mac:{r.get('mac')}" if r.get("mac") else f"ip:{r.get('ip')}"
+            ws = max(seen_ip.get(r.get("ip") or "", 0.0), seen_name.get((r.get("name") or "").lower(), 0.0))
             out.append(dict(r, key=key, online=key in self._rdev_online, watched=watched, alias_key=ak,
-                            router_name=r.get("name") or "", name=self.alias(ak, r.get("name") or "")))
+                            router_name=r.get("name") or "", name=self.alias(ak, r.get("name") or ""),
+                            watch_seen=ws or None))
         out.sort(key=lambda r: (not r["online"], bool(r["watched"]), -(float(r.get("last") or 0))))
         return {"devices": out, "status": self.status.get("router_devices") or {}}
 
@@ -1408,7 +1416,7 @@ class NetUsage:
                 online = now - float(pc.get("seen") or 0) < PC_OFFLINE_S
                 src(f"pc:{did}", pc.get("label") or pc.get("host") or did, "pc", online=online,
                     sub=" ".join(x for x in (pc.get("ip", ""), pc.get("user", "")) if x), id=did, ip=pc.get("ip", ""),
-                    version=pc.get("version", ""), host=pc.get("host", ""))
+                    version=pc.get("version", ""), host=pc.get("host", ""), seen=pc.get("seen"))
                 if any(f"pcx:{did}:{c}" in rc.data for c in SPLIT_CATS):     # 1.0.38：內網 / 外網 / VPN 通道
                     out[-1]["split"] = {c: {k: v for k, v in rc.window(f"pcx:{did}:{c}", window, now=now).items()
                                             if k in ("up", "down")} for c in SPLIT_CATS}

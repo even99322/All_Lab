@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.58 — 2026-12-16
+
+量測查看熱圖電流改成 y 軸；量測設置只改儀器名稱與說明；HFSS 授權標出沒有監控的電腦；帳號權限只剩啟用與開發者；網路用量新增「強制監控」（電腦沒有桌面版在背景回報就停網，站長可放行一天）；下載頁不再列流量監看。詳見 [docs/releases/hub/v1.0.58.md](docs/releases/hub/v1.0.58.md)。
+
 ## 1.0.57 — 2026-12-16
 
 修正 GitHub 取得新版時兩個下載同時跑、搶同一個暫存檔（`.part -> … No such file`）。詳見 [docs/releases/hub/v1.0.57.md](docs/releases/hub/v1.0.57.md)。

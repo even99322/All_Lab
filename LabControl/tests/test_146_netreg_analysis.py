@@ -320,3 +320,66 @@ def test_gateway_outside_lab_not_learned_and_pc_known(tmp_path):
     e = devs["F4:A4:75:E7:14:EF"]
     assert e["kind"] == "device" and e["pc_known"] and e["reg"]["state"] == "ok"
     assert devs["2C:7B:A0:40:33:28"]["kind"] == "pc" and devs["2C:7B:A0:40:33:28"]["pc_online"] is True
+
+
+def test_monitor_enforcement_blocks_pcs_without_qelapp_and_pass_one_day(tmp_path):
+    """1.0.58：強制監控——電腦一定要有桌面版（或流量監看）在背景回報；沒有 → 寬限後停網；站長放行一天；接上監控自動解除。"""
+    xml = XML2.replace("</NewAttachDevice>", """<Device><IP>192.168.50.30</IP><Name>DESKTOP-ABC123</Name><MAC>10:00:00:00:00:30</MAC>
+<ConnectionType>wired</ConnectionType><AllowOrBlock>Allow</AllowOrBlock><DeviceTypeNameV2>Desktop</DeviceTypeNameV2></Device>
+</NewAttachDevice>""")
+    clk = Clock()
+    st = nu.NetUsage(tmp_path, now=clk)
+    st.cfg["router"].update(host="192.0.2.1", enabled=True)
+    st.cfg["nas"]["host"] = "192.168.50.2"
+    ng = NG(xml)
+    st.poll_router(ng)
+    nr.register(st, "10:00:00:00:00:30", {"name": "某人的電腦", "role": "student"}, "x")      # 登記了也不算
+    nr.set_enforce(st, "main", False, 15, monitor=True)
+    pc = "10:00:00:00:00:30"
+
+    def state():
+        return {d["mac"]: d for d in st.recent_view(600)["devices"] if d.get("mac")}[pc]["reg"]
+
+    clk.t += 60
+    st.poll_router(ng)
+    assert state()["state"] == "pending" and state()["why"] == "unmonitored" and ng.calls == []
+    clk.t += 15 * 60
+    st.poll_router(ng)
+    assert ng.calls == [("block", pc)] and st.extra["regblock"][pc]["why"] == "unmonitored"
+    # 裝好桌面版、開始回報 → 下一次讀路由器解除
+    st.report_device({"id": "nm-0123456789abcdef", "host": "DESKTOP-ABC123", "ip": "192.168.50.30", "days": {}})
+    st.poll_router(ng)
+    assert ng.calls[-1] == ("allow", pc) and state()["state"] == "ok" and state()["how"] == "watched"
+    # 桌面版關掉 → 最後一次回報後 15 分鐘再停網
+    clk.t += 10 * 60
+    st.poll_router(ng)
+    assert ng.calls[-1] == ("allow", pc)
+    clk.t += 21 * 60
+    st.poll_router(ng)
+    assert ng.calls[-1] == ("block", pc)
+    # 站長放行一天
+    nr.grant_pass(st, pc, 24)
+    st.poll_router(ng)
+    assert ng.calls[-1] == ("allow", pc) and state()["how"] == "pass"
+    clk.t += 25 * 3600
+    st.poll_router(ng)
+    assert ng.calls[-1] == ("block", pc)
+    # 關掉強制監控 → 解除
+    nr.set_enforce(st, "main", False, 15, monitor=False)
+    st.poll_router(ng)
+    assert ng.calls[-1] == ("allow", pc) and not st.extra["regblock"]
+
+
+def test_monitor_exempt_forever_for_instrument_pcs(tmp_path):
+    """1.0.58：裝不了桌面版的電腦（儀器本身的電腦）可以「免監控」：一直放行，取消後照常。"""
+    clk = Clock()
+    st = nu.NetUsage(tmp_path, now=clk)
+    mac = "10:00:00:00:00:31"
+    nr.set_enforce(st, "main", False, 15, monitor=True)
+    nr.grant_pass(st, mac, -1)
+    d = {"mac": mac, "dtype": "", "name": "DESKTOP-ZZ9", "first": clk.t - 99999}
+    clk.t += 400 * 86400
+    r = nr.state_of(st, "main", d)
+    assert r["state"] == "ok" and r["how"] == "pass" and r["forever"]
+    nr.grant_pass(st, mac, 0)
+    assert nr.state_of(st, "main", d)["state"] == "due"

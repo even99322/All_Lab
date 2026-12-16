@@ -85,3 +85,22 @@ def test_usage_offline_after_silence(tmp_path, monkeypatch):
     assert st.view()["used"] == 1
     monkeypatch.setattr(hfss_usage, "OFFLINE_S", 0.0)
     assert st.view()["used"] == 0 and not st.view()["items"][0]["online"]
+
+
+def test_desktop_app_report_does_not_override_the_tool(tmp_path):
+    """1.0.58：桌面版（source=qelapp）也回報；同一台同時開著模擬工具時，工具的任務與名稱留著，桌面版只更新 AEDT。"""
+    from labhub.hfss_usage import UsageStore
+
+    st = UsageStore(tmp_path)
+    st.report({"host": "LAB-PC1", "user": "qel", "name": "小明", "version": "3.9", "aedt": {"running": True, "count": 1},
+               "task": {"name": "SIM_S", "project": "p"}}, "192.168.50.11")
+    st.report({"host": "LAB-PC1", "user": "qel", "version": "QELApp 0.3.0", "aedt": {"running": True, "count": 2},
+               "source": "qelapp"}, "192.168.50.11")
+    it = st.view()["items"][0]
+    assert it["name"] == "小明" and it["task"]["name"] == "SIM_S" and it["version"] == "3.9"
+    assert it["aedt"]["count"] == 2 and it["monitor_seen"] and it["source"] == "tool"
+    # 只有桌面版的電腦（沒用模擬工具）
+    st.report({"host": "LAB-PC2", "user": "stu", "version": "QELApp 0.3.0", "aedt": {"running": True, "count": 1},
+               "source": "qelapp"}, "192.168.50.12")
+    it2 = next(x for x in st.view()["items"] if x["host"] == "LAB-PC2")
+    assert it2["online"] and it2["using"] and it2["source"] == "qelapp" and it2["task"] is None

@@ -426,7 +426,7 @@ async function viewTags(params) {
 async function viewAdmin() {
   if (!(ME.user && ME.user.owner)) { $("#main").innerHTML = `<div class="empty">只有站長可以使用</div>`; return; }
   $("#main").innerHTML = `<h2>平台狀態</h2><div class="cards" id="st"></div>
-    <h2>使用者與模塊權限 <span class="n">帳號來自論文庫；停用會同時停用論文庫帳號</span></h2><div class="scroll" id="users">載入中…</div>
+    <h2>帳號與權限 <span class="n">帳號來自論文庫；停用會同時停用論文庫帳號。啟用的帳號可以用全部模塊；開發者可以在「發佈程式」頁登記與發佈程式</span></h2><div class="scroll" id="users">載入中…</div>
     <p class="small muted">程式更新、系統狀態、量測電腦在「<a href="#/console">控制台</a>」。</p>
     <h2>最近的操作</h2><div class="scroll" id="audit"></div>`;
   api("/api/platform/status").then(s => {
@@ -439,17 +439,23 @@ async function viewAdmin() {
     ].map(([k, v, sub]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="k">${sub}</div></div>`).join("");
   }).catch(e => $("#st").innerHTML = `<div class="err">${esc(e.message)}</div>`);
   try {
-    const r = await api("/api/platform/users");
-    const mods = r.modules;
-    $("#users").innerHTML = `<table><tr><th>使用者</th><th>帳號</th>${mods.map(m => `<th>${esc(m.name)}</th>`).join("")}</tr>
+    // 1.0.58：只剩「啟用」與「開發者」（開發者 = 發佈者，全部程式都能發佈、可以登記新程式）
+    const [r, pb] = await Promise.all([api("/api/platform/users"), api("/api/platform/publishers").catch(() => ({publishers: []}))]);
+    const dev = new Set((pb.publishers || []).map(p => p.username));
+    $("#users").innerHTML = `<table><tr><th>使用者</th><th>啟用</th><th>開發者</th></tr>
       ${r.users.map(u => `<tr><td><b>${esc(u.display_name || u.username)}</b> ${u.owner ? '<span class="badge">站長</span>' : ""}<div class="small muted">${esc(u.username)} · ${esc(u.role || "")}</div></td>
         <td><label class="sw"><input type="checkbox" data-uid="${u.id}" ${u.disabled ? "" : "checked"} ${u.owner ? "disabled" : ""}><span></span></label></td>
-        ${mods.map(m => `<td><label class="sw"><input type="checkbox" data-user="${esc(u.username)}" data-mod="${esc(m.id)}" ${u.modules[m.id] ? "checked" : ""} ${u.owner || u.disabled ? "disabled" : ""}><span></span></label></td>`).join("")}</tr>`).join("")}</table>`;
+        <td><label class="sw"><input type="checkbox" data-dev="${esc(u.username)}" ${u.owner || dev.has(u.username) ? "checked" : ""} ${u.owner || u.disabled ? "disabled" : ""}><span></span></label></td></tr>`).join("")}</table>`;
     $("#users").onchange = async e => {
       const i = e.target;
       try {
         if (i.dataset.uid) { await api("/api/platform/users/" + i.dataset.uid, {method:"PATCH", json:{enabled: i.checked}}); toast(i.checked ? "已啟用" : "已停用（已登出）"); viewAdmin(); }
-        else { await api("/api/platform/perms", {method:"PUT", json:{username: i.dataset.user, module: i.dataset.mod, allowed: i.checked}}); toast("已更新權限"); }
+        else if (i.dataset.dev) {
+          const path = "/api/platform/publishers/" + encodeURIComponent(i.dataset.dev);
+          if (i.checked) await api(path, {method:"PUT", json:{programs: "*", can_register: true}});
+          else await api(path, {method:"DELETE"});
+          toast(i.checked ? "已設為開發者" : "已取消開發者");
+        }
       } catch (err) { i.checked = !i.checked; toast(err.message); }
     };
   } catch (e) { $("#users").innerHTML = `<div class="err">${esc(e.message)}</div>`; }

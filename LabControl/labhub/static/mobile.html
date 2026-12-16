@@ -293,10 +293,10 @@ let heatGeom = null, traceGeom = null;
 function axes(g, w, h, xr, yr, xlab, ylab, xt, yt) {
   const pw = w - M.l - M.r, ph = h - M.t - M.b;
   g.strokeStyle = css("--grid"); g.fillStyle = css("--axis"); g.lineWidth = 1;
-  for (const v of yt) {
-    const y = M.t + ph * (1 - (v - yr[0]) / (yr[1] - yr[0] || 1));
+  for (const v of yt) {        // 數值，或 [比例, 標籤]（1.0.58：熱圖的 y 軸是電流欄）
+    const y = Array.isArray(v) ? M.t + ph * (1 - v[0]) : M.t + ph * (1 - (v - yr[0]) / (yr[1] - yr[0] || 1));
     g.beginPath(); g.moveTo(M.l, y); g.lineTo(M.l + pw, y); g.stroke();
-    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(fmtNum(v, 4), M.l - 4, y);
+    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(Array.isArray(v) ? v[1] : fmtNum(v, 4), M.l - 4, y);
   }
   for (const [x, label] of xt) {
     const px = M.l + pw * x;
@@ -341,20 +341,23 @@ function drawHeat(d) {
   const lo = percentile(vals, .001), hi = percentile(vals, .995);
   $("cLo").textContent = isFinite(lo) ? `${fmtNum(lo, 3)} ${d.chan.unit}` : "–";
   $("cHi").textContent = isFinite(hi) ? `${fmtNum(hi, 3)} ${d.chan.unit}` : "–";
+  // 1.0.58：x 軸 = 頻率（trace 的軸）、y 軸 = 掃的欄（電流）；一條 trace 是一橫列，由下往上長
   const y0 = frame.y0 != null ? frame.y0 : 0, y1 = frame.y1 != null ? frame.y1 : ny;
-  const [pw, ph] = axes(g, w, h, [0, 1], [Math.min(y0, y1), Math.max(y0, y1)],
-                        `${frame.col_name || ""} [${frame.col_unit || "-"}]`, frame.y_label || "",
-                        colTicks(cols, w < 380 ? 3 : 5), ticks(Math.min(y0, y1), Math.max(y0, y1), 4));
+  const f0 = Math.min(y0, y1), f1 = Math.max(y0, y1);
+  const xt = ticks(f0, f1, w < 380 ? 3 : 5).filter(v => v >= f0 && v <= f1).map(v => [(v - f0) / ((f1 - f0) || 1), fmtNum(v, 4)]);
+  const [pw, ph] = axes(g, w, h, [f0, f1], [0, 1], frame.y_label || "",
+                        `${frame.col_name || ""} [${frame.col_unit || "-"}]`, xt, colTicks(cols, h < 260 ? 4 : 5));
   heatGeom = { pw, ph, N, ny, y0, y1, lo, hi };
   if (!N || !ny) return;
-  const off = document.createElement("canvas"); off.width = N; off.height = ny;
-  const og = off.getContext("2d"), img = og.createImageData(N, ny), px = img.data, span = (hi - lo) || 1;
-  const flip = y1 >= y0;
+  const off = document.createElement("canvas"); off.width = ny; off.height = N;
+  const og = off.getContext("2d"), img = og.createImageData(ny, N), px = img.data, span = (hi - lo) || 1;
+  const up = y1 >= y0;
   for (const [c, v] of entries) {
     const col = +c; if (col < 0 || col >= N || !v) continue;
+    const row = N - 1 - col;
     for (let i = 0; i < ny; i++) {
       const val = v[i]; if (val == null) continue;
-      const [r, gg, b] = cmap((val - lo) / span), row = flip ? ny - 1 - i : i, k = 4 * (row * N + col);
+      const [r, gg, b] = cmap((val - lo) / span), x = up ? i : ny - 1 - i, k = 4 * (row * ny + x);
       px[k] = r; px[k + 1] = gg; px[k + 2] = b; px[k + 3] = 255;
     }
   }
@@ -362,9 +365,9 @@ function drawHeat(d) {
   g.imageSmoothingEnabled = false;
   g.drawImage(off, M.l, M.t, pw, ph);
   if (lastCol != null && N > 1) {
-    const x = M.l + pw * (lastCol + .5) / N;
+    const y = M.t + ph * (1 - (lastCol + .5) / N);
     g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 1.5; g.setLineDash([4, 3]);
-    g.beginPath(); g.moveTo(x, M.t); g.lineTo(x, M.t + ph); g.stroke(); g.setLineDash([]);
+    g.beginPath(); g.moveTo(M.l, y); g.lineTo(M.l + pw, y); g.stroke(); g.setLineDash([]);
   }
 }
 
@@ -418,8 +421,8 @@ $("heat").addEventListener("click", ev => {
     return;
   }
   const { pw, ph, N, ny, y0, y1 } = heatGeom; if (x < 0 || y < 0 || x > pw || y > ph || !N || !ny) return;
-  const c = Math.min(N - 1, Math.floor(x / pw * N)), fy = 1 - y / ph;
-  const i = Math.min(ny - 1, Math.floor((y1 >= y0 ? fy : 1 - fy) * ny));
+  const c = Math.min(N - 1, Math.floor((1 - y / ph) * N)), fx = x / pw;       // 1.0.58：y = 欄、x = 頻率
+  const i = Math.min(ny - 1, Math.floor((y1 >= y0 ? fx : 1 - fx) * ny));
   const freq = y0 + (y1 - y0) * (i + .5) / ny, row = (frame.rows || {})[c], v = row ? row[i] : null;
   $("heatProbe").textContent = `${frame.col_name} = ${fmtNum(cols[c], 6)} ${frame.col_unit} · ${fmtNum(freq, 6)} ${d.chan.x_unit || ""} · ` +
     (v == null ? "還沒量" : `${fmtNum(v, 4)} ${d.chan.unit}`);
