@@ -213,3 +213,32 @@ def test_new_folder_from_the_browser(qapp, tmp_path, monkeypatch):
     assert ("made_elsewhere",) in browser._folder_items
     assert sorted(p.name for p in (root / "Data_0928").iterdir()) == ["a.hdf5", "calibration"]   # data untouched
     browser.close()
+
+
+def test_running_measurement_on_a_network_drive_refreshes_its_preview_slowly(monkeypatch):
+    """2026-12：網路磁碟上正在量的檔（每 2 秒都在變）預覽最多 30 秒更新一次、大檔更慢——以前每次都經網路重讀整個檔。"""
+    from types import SimpleNamespace
+
+    from app.core import net_cache
+    from app.gui.browser_window import BrowserWindow
+
+    monkeypatch.setenv("LABLOGVIEWER_NET_CACHE", "force")
+    started = []
+    stub = SimpleNamespace(scan_result=SimpleNamespace(root_path="/share/data"),
+                           _sync_star_button=lambda: None, _sync_tag_button=lambda: None,
+                           _sync_selected_tags=lambda: None, _refresh_browser_comment_softly=lambda e: None,
+                           _start_preview=lambda e: started.append(e.relative_path), _clear_preview=lambda m: None,
+                           NET_PREVIEW_EVERY=BrowserWindow.NET_PREVIEW_EVERY, NET_PREVIEW_BUDGET=BrowserWindow.NET_PREVIEW_BUDGET)
+    entry = SimpleNamespace(relative_path="run/a.hdf5", size_bytes=10 << 20, status="ok", error_message=None)
+    assert net_cache.is_network_path("/share/data")
+    for _ in range(5):
+        BrowserWindow._on_selected_file_changed(stub, entry)
+    assert started == ["run/a.hdf5"]                                   # 5 次變動只重讀 1 次
+    stub._net_preview_at["run/a.hdf5"] -= 31
+    BrowserWindow._on_selected_file_changed(stub, entry)
+    assert len(started) == 2
+    big = SimpleNamespace(relative_path="run/big.hdf5", size_bytes=600 << 20, status="ok", error_message=None)
+    BrowserWindow._on_selected_file_changed(stub, big)
+    stub._net_preview_at["run/big.hdf5"] -= 31
+    BrowserWindow._on_selected_file_changed(stub, big)
+    assert started.count("run/big.hdf5") == 1                          # 600 MB：要等 300 秒
