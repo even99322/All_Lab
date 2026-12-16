@@ -1,6 +1,7 @@
 """主視窗：左側選單＋內嵌的 Hub / 論文庫網頁＋狀態列（通道、使用者、更新）＋系統匣（量測結束通知）。"""
 from __future__ import annotations
 
+import os
 import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -38,7 +39,7 @@ def app_icon() -> QIcon:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, s: Settings, parent: QWidget = None) -> None:
+    def __init__(self, s: Settings, parent: QWidget = None, monitor_text: str = "") -> None:
         super().__init__(parent)
         self.s = s
         self.setWindowTitle("設定")
@@ -66,6 +67,12 @@ class SettingsDialog(QDialog):
         self.soft.setChecked(bool(s["software_render"]))
         for w in (self.notify, self.tray, self.soft):
             v.addWidget(w)
+        if monitor_text:                                  # 0.3.0：背景監控（網路、HFSS）的狀態
+            mon = QLabel(monitor_text)
+            mon.setWordWrap(True)
+            mon.setObjectName("monitorStatus")
+            mon.setStyleSheet("padding:8px;border-radius:6px;background:rgba(127,127,127,0.12)")
+            v.addWidget(mon)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
@@ -105,6 +112,13 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._tray_told = False
         self._checking = False
+        # 0.3.0：背景監控（取代單獨的流量監看）；QELAPP_NO_MONITOR=1 不開（測試用）
+        self.netmon = self.hfssmon = None
+        if not os.environ.get("QELAPP_NO_MONITOR"):
+            from ..monitor import HfssMonitor, NetMonitor
+
+            self.netmon = NetMonitor(self._monitor_hubs)
+            self.hfssmon = HfssMonitor(self._monitor_hubs)
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
@@ -255,7 +269,7 @@ class MainWindow(QMainWindow):
             self.a_notify.setChecked(bool(self.s["notify_measure"]))
             self.a_notify.toggled.connect(self._toggle_notify)
             tm.addSeparator()
-            tm.addAction("結束", self.quit)
+            tm.addAction("結束", self.ask_quit)
             self.tray.setContextMenu(tm)
             self.tray.activated.connect(lambda r: self.show_front()
                                         if r != QSystemTrayIcon.ActivationReason.Context else None)
@@ -275,6 +289,9 @@ class MainWindow(QMainWindow):
     def start(self) -> None:
         """偵測通道 → 有記住的登入就確認還有效 → 不然跳登入。"""
         self._render_status("偵測連線中…")
+        for m in (self.netmon, self.hfssmon):
+            if m is not None:
+                m.start()
 
         def done(ch: Change, e) -> None:
             self._render_status()
@@ -717,7 +734,7 @@ class MainWindow(QMainWindow):
         um.addAction("設定…", self._settings)
         um.addAction(f"關於（{APP_NAME} {__version__}）", self._about)
         um.addSeparator()
-        um.addAction("結束程式", self.quit)
+        um.addAction("結束程式", self.ask_quit)
         if cur and self.login:
             self.offline.hide()
 
@@ -811,8 +828,19 @@ class MainWindow(QMainWindow):
         run_bg(work, done)
 
     # ---- 其他 ------------------------------------------------------------------------------
+    def _monitor_hubs(self) -> List[str]:
+        """背景監控回報到哪：目前連得到的通道優先，其他通道照順序。（背景執行緒呼叫：只讀）"""
+        cur = self.cm.base if self.cm.current else ""
+        return ([cur] if cur else []) + [c["url"] for c in self.s["channels"] if c["url"] != cur]
+
+    def monitor_text(self) -> str:
+        if self.netmon is None:
+            return ""
+        return (f"背景監控（開著桌面版就會在背景回報，實驗室網路要求）\n"
+                f"網路：{self.netmon.describe()}\nHFSS：{self.hfssmon.describe()}")
+
     def _settings(self) -> None:
-        dlg = SettingsDialog(self.s, self)
+        dlg = SettingsDialog(self.s, self, self.monitor_text())
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         old = [c.url for c in self.cm.channels]
@@ -823,6 +851,8 @@ class MainWindow(QMainWindow):
             self._check_channels()
         else:
             self.cm.set_prefer(self.s["prefer"])
+        if self.netmon is not None:
+            self.netmon.set_hubs()
         if self.tray is not None:
             self.a_notify.setChecked(bool(self.s["notify_measure"]))
         self._render_status()
@@ -843,6 +873,9 @@ class MainWindow(QMainWindow):
         self._quitting = True
         for t in (self.t_check, self.t_measure, self.t_update):
             t.stop()
+        for m in (self.hfssmon, self.netmon):
+            if m is not None:
+                m.stop()
         if self.tray is not None:
             self.tray.hide()
         for v in self.views.values():
@@ -857,6 +890,17 @@ class MainWindow(QMainWindow):
     def quit(self) -> None:
         self.shutdown()
         QApplication.quit()
+
+    def ask_quit(self) -> None:
+        """使用者按「結束」：背景監控也會停，先說清楚（實驗室網路開了強制監控時會被停網）。"""
+        if self.netmon is not None:
+            r = QMessageBox.question(self, "結束量子工程平台",
+                                     "結束後背景監控（網路、HFSS）也會停止。\n實驗室網路開了「強制監控」時，"
+                                     "這台電腦約 15 分鐘後會被停網，重新開啟桌面版就會恢復。\n\n"
+                                     "只是不想看到視窗的話，按右上角 ✕ 縮到系統匣就好。確定要結束？")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        self.quit()
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         if not self._quitting and self.s["close_to_tray"] and self.tray is not None:

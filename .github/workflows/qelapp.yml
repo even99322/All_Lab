@@ -13,7 +13,7 @@ on:
         default: true
   push:
     branches: [main]
-    paths: ["QELApp/**", ".github/workflows/qelapp.yml", "LabControl/labhub/appupdates.py"]
+    paths: ["QELApp/**", "NetMeter/netmeter/**", ".github/workflows/qelapp.yml", "LabControl/labhub/appupdates.py"]
 
 permissions:
   contents: write

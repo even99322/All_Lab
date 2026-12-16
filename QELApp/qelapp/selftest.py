@@ -59,6 +59,21 @@ def run(out: str = "") -> int:
         return "自動選擇與切換"
     step("通道邏輯", channels)
 
+    def monitor() -> str:                               # 0.3.0：打包版要收進流量監看與 psutil
+        import psutil
+
+        from .monitor import _netmeter_path, aedt_status
+
+        _netmeter_path()
+        from netmeter import __version__ as nmv
+        from netmeter import agent, counters, flows
+
+        assert agent.Agent and flows.make
+        s = counters.read()
+        aedt_status()
+        return f"流量監看 {nmv}；psutil {psutil.__version__}；網卡 {len(s.get('ifaces') or {})} 張"
+    step("背景監控", monitor)
+
     def web() -> str:
         from PyQt6.QtCore import QEventLoop, QTimer
         from PyQt6.QtWidgets import QApplication

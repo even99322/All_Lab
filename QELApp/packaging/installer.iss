@@ -44,7 +44,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "在桌面建立捷徑"; GroupDescription: "捷徑："
-Name: "autostart"; Description: "開機後自動在系統匣執行（收量測結束通知）"; GroupDescription: "其他："
+Name: "autostart"; Description: "開機後自動在系統匣執行（量測結束通知；背景監控網路與 HFSS——實驗室網路要求）"; GroupDescription: "其他："
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
