@@ -1,0 +1,56 @@
+// 量子工程平台 Android 版：版本號跟桌面版同一個（QELApp/qelapp/__init__.py），檔名 QELApp_v<版本>_android.apk
+plugins {
+    id "com.android.application"
+}
+
+def pyInit = file("../../qelapp/__init__.py").getText("UTF-8")
+def ver = (pyInit =~ /__version__ = "([0-9.]+)"/)[0][1]
+def parts = (ver.tokenize(".") + ["0", "0", "0"]).take(3).collect { it as int }
+def code = parts[0] * 10000 + parts[1] * 100 + parts[2]
+
+android {
+    namespace "tw.qel.qelapp"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "tw.qel.qelapp"
+        minSdk 26
+        targetSdk 35
+        versionCode code
+        versionName ver
+    }
+
+    signingConfigs {
+        release {
+            // 金鑰只在 GitHub Actions secrets（QELAPP_ANDROID_KEYSTORE 是 base64）；本機沒有就用 debug 簽章
+            def ks = System.getenv("QELAPP_KEYSTORE_FILE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("QELAPP_KEY_PASSWORD")
+                keyAlias "qelapp"
+                keyPassword System.getenv("QELAPP_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv("QELAPP_KEYSTORE_FILE") ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

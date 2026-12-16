@@ -188,9 +188,66 @@ jobs:
           path: QELApp/dist/QELApp_v*_macos-*.dmg
           retention-days: 14
 
+  # 0.3.2：Android 版（QELApp/android，Java WebView，不用 AndroidX）→ QELApp_v<版本>_android.apk
+  # 簽章金鑰在 repo 的 Actions secrets：QELAPP_ANDROID_KEYSTORE（.jks 的 base64）、QELAPP_ANDROID_KEY_PASSWORD。
+  # 沒有金鑰 → 只做 debug 簽章的預覽（不放進發佈：之後換正式金鑰時手機會裝不上更新）
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: QELApp/android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Signing key
+        id: key
+        env:
+          KS: ${{ secrets.QELAPP_ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/qelapp.jks"
+            echo "QELAPP_KEYSTORE_FILE=$RUNNER_TEMP/qelapp.jks" >> "$GITHUB_ENV"
+            echo "signed=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Android::沒有 QELAPP_ANDROID_KEYSTORE secret：只做 debug 簽章的預覽 APK，不會放進發佈"
+            echo "signed=0" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        env:
+          QELAPP_KEY_PASSWORD: ${{ secrets.QELAPP_ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle --no-daemon --stacktrace assembleRelease
+          v=$(python3 -c "import re;print(re.search(r'__version__ = \"([^\"]+)\"', open('../qelapp/__init__.py').read()).group(1))")
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/QELApp_v${v}_android.apk"
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs "dist/QELApp_v${v}_android.apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          "$bt/aapt2" dump badging "dist/QELApp_v${v}_android.apk" | grep -E "^package:|^sdkVersion|^targetSdkVersion"
+          "$bt/aapt2" dump badging "dist/QELApp_v${v}_android.apk" | grep -q "versionName='${v}'"
+          ls -l dist
+      - uses: actions/upload-artifact@v5
+        if: steps.key.outputs.signed == '1'
+        with:
+          name: QELApp-android
+          path: QELApp/android/dist/QELApp_v*_android.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v5
+        if: steps.key.outputs.signed != '1'
+        with:
+          name: preview-android-debug
+          path: QELApp/android/dist/QELApp_v*_android.apk
+          retention-days: 7
+
   release:
     name: GitHub release
-    needs: [windows, mac]
+    needs: [windows, mac, android]
     if: github.event_name == 'workflow_dispatch' && inputs.release
     runs-on: ubuntu-latest
     defaults:
@@ -201,6 +258,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           path: out
+          pattern: QELApp-*
           merge-multiple: true
       - name: Create / update release qelapp-v${{ needs.windows.outputs.version }}
         env:
@@ -209,7 +267,7 @@ jobs:
           v="${{ needs.windows.outputs.version }}"
           tag="qelapp-v$v"
           notes=$(awk -v v="$v" '$0 ~ "^### v"v"$"{f=1;next} /^##/{f=0} f' QELApp/README.md)
-          printf '量子工程平台（桌面版）%s（Windows 安裝程式、macOS .dmg）\n\n%s\n' "$v" "$notes" > notes.md
+          printf '量子工程平台 %s（Windows 安裝程式、macOS .dmg、Android .apk）\n\n%s\n' "$v" "$notes" > notes.md
           ls -l out
           if gh release view "$tag" >/dev/null 2>&1; then gh release upload "$tag" out/* --clobber
           else gh release create "$tag" out/* --title "量子工程平台（桌面版）$v" --notes-file notes.md --target "$GITHUB_SHA"; fi
