@@ -407,3 +407,189 @@ class HfssMonitor:
         if not self.last.get("ok"):
             return "⚠ 連不到 Hub"
         return "✔ 回報中（AEDT " + ("開著" if self.last.get("aedt") else "沒開") + "）"
+
+
+# ---------------------------------------------------------------------------------------------- 授權伺服器
+LM_EVERY = 15.0
+LM_BACKLOG = 512 * 1024             # 第一次讀檔尾端這麼多（之前的紀錄）
+LM_LINE = re.compile(r"^\s*(?P<h>\d{1,2}):(?P<m>\d\d):(?P<s>\d\d)\s+\((?P<daemon>[^)]+)\)\s+"
+                     r"(?P<kind>OUT|IN|DENIED|QUEUED|UNSUPPORTED):\s+\"(?P<feature>[^\"]+)\"\s+"
+                     r"(?P<user>[^@\s]+)@(?P<host>\S+)(?P<rest>.*)$")
+LM_TS = re.compile(r"TIMESTAMP\s+(?P<mo>\d{1,2})/(?P<d>\d{1,2})/(?P<y>\d{4})")
+LM_RESTART = re.compile(r"\(lmgrd\).*(?:FlexNet Licensing.*started|Started ansyslmd|Done rereading)", re.I)
+LM_COUNT = re.compile(r"\((\d+)\s+licenses?\)")
+SERVER_PROCS = ("lmgrd.exe", "ansyslmd.exe", "lmgrd", "ansyslmd")
+
+
+def lm_log_candidates() -> List[str]:
+    """Ansys License Manager 的紀錄檔：環境變數 QEL_LMLOG → 預設位置。"""
+    out = [os.environ.get("QEL_LMLOG", "")]
+    for root in {os.environ.get("ProgramFiles", r"C:\Program Files"), r"C:\Program Files"}:
+        base = os.path.join(root, "ANSYS Inc", "Shared Files", "Licensing")
+        out += [os.path.join(base, n) for n in ("license.log", "ansyslmd.log", "lmgrd.log")]
+        out += glob.glob(os.path.join(base, "*.log"))
+    return [p for p in dict.fromkeys(out) if p and os.path.isfile(p)]
+
+
+def is_license_server() -> bool:
+    try:
+        import psutil
+    except ImportError:
+        return False
+    for p in psutil.process_iter(["name"]):
+        try:
+            if (p.info.get("name") or "").lower() in SERVER_PROCS:
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return False
+
+
+class LmLogParser:
+    """FlexNet 紀錄檔的行 → 事件 {t, kind, feature, user, host, count, msg}。行裡只有時間：日期看 TIMESTAMP 行，
+    沒有就用今天；時間往回跳（過午夜）→ 日期加一天。"""
+
+    def __init__(self, today: Optional[time.struct_time] = None) -> None:
+        lt = today or time.localtime()
+        self.date = (lt.tm_year, lt.tm_mon, lt.tm_mday)
+        self.last_sec = -1
+
+    def _epoch(self, h: int, m: int, s: int) -> float:
+        sec = h * 3600 + m * 60 + s
+        if self.last_sec >= 0 and sec + 3600 < self.last_sec:          # 過了午夜
+            y, mo, d = self.date
+            t = time.mktime((y, mo, d, 12, 0, 0, 0, 0, -1)) + 86400
+            lt = time.localtime(t)
+            self.date = (lt.tm_year, lt.tm_mon, lt.tm_mday)
+        self.last_sec = sec
+        y, mo, d = self.date
+        return time.mktime((y, mo, d, h, m, s, 0, 0, -1))
+
+    def feed(self, text: str) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for line in text.splitlines():
+            ts = LM_TS.search(line)
+            if ts:
+                self.date = (int(ts.group("y")), int(ts.group("mo")), int(ts.group("d")))
+                self.last_sec = -1
+                continue
+            m = LM_LINE.match(line)
+            if m:
+                cm = LM_COUNT.search(m.group("rest") or "")
+                rest = (m.group("rest") or "").strip()
+                out.append({"t": self._epoch(int(m.group("h")), int(m.group("m")), int(m.group("s"))),
+                            "kind": m.group("kind"), "feature": m.group("feature"), "user": m.group("user"),
+                            "host": m.group("host"), "count": int(cm.group(1)) if cm else 1,
+                            "msg": rest.strip("() ")[:160] if m.group("kind") != "OUT" and m.group("kind") != "IN" else ""})
+                continue
+            if LM_RESTART.search(line):
+                hm = re.match(r"^\s*(\d{1,2}):(\d\d):(\d\d)", line)
+                t = self._epoch(*map(int, hm.groups())) if hm else time.time()
+                out.append({"t": t, "kind": "RESTART", "feature": "", "user": "", "host": "", "count": 1,
+                            "msg": "授權伺服器啟動 / 重新讀設定"})
+        return out
+
+
+class LmLogWatcher:
+    """授權伺服器那台：每 15 秒把紀錄檔新增的行（解析成事件）送到 Hub /api/hfss/lmlog。不是授權伺服器就不做事。"""
+
+    def __init__(self, hubs: Callable[[], List[str]], every: float = LM_EVERY,
+                 find: Callable[[], List[str]] = None, server: Callable[[], bool] = None) -> None:
+        self.hubs = hubs
+        self.every = every
+        self.find = find or lm_log_candidates
+        self.server = server or is_license_server
+        self.path = ""
+        self.pos = -1
+        self.parser = LmLogParser()
+        self.pending: List[Dict[str, Any]] = []
+        self.last: Dict[str, Any] = {}
+        self._checked = 0.0
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._main, name="qel-lmlog", daemon=True)
+            self._thread.start()
+
+    def stop(self, wait: float = 2.0) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(wait)
+
+    def _locate(self) -> None:
+        now = time.time()
+        if self.path or now - self._checked < HFSS_RECHECK:
+            return
+        self._checked = now
+        cands = self.find()
+        if not cands:
+            return
+        if not self.server() and not os.environ.get("QEL_LMLOG"):
+            return
+        # 有 ansyslmd 的那個（最近改過的優先）
+        def score(p: str) -> tuple:
+            try:
+                with open(p, "rb") as f:
+                    f.seek(max(0, os.path.getsize(p) - 65536))
+                    data = f.read()
+                has = b"ansyslmd" in data or b"lmgrd" in data
+            except OSError:
+                has = False
+            return (has, os.path.getmtime(p))
+        self.path = max(cands, key=score)
+
+    def read_new(self) -> List[Dict[str, Any]]:
+        try:
+            size = os.path.getsize(self.path)
+        except OSError:
+            self.path = ""
+            return []
+        if self.pos < 0 or size < self.pos:                 # 第一次 / 紀錄檔換新了
+            self.pos = max(0, size - LM_BACKLOG) if self.pos < 0 else 0
+            self.parser = LmLogParser()
+        if size == self.pos:
+            return []
+        with open(self.path, "rb") as f:
+            f.seek(self.pos)
+            data = f.read(min(size - self.pos, 4 * 1024 * 1024))
+        cut = data.rfind(b"\n")
+        if cut < 0:
+            return []
+        self.pos += cut + 1
+        return self.parser.feed(data[:cut + 1].decode("utf-8", "replace"))
+
+    def once(self) -> Optional[int]:
+        self._locate()
+        if not self.path:
+            return None
+        self.pending += self.read_new()
+        self.pending = self.pending[-2000:]
+        body = {"host": socket.gethostname(), "version": version_tag(), "file": self.path, "events": self.pending[:500]}
+        for h in [x for x in self.hubs() if x]:
+            try:
+                r = _post(h.rstrip("/") + "/api/hfss/lmlog", body, 10.0)
+            except Exception:  # noqa: BLE001
+                continue
+            self.pending = self.pending[500:]
+            self.last = {"time": time.time(), "ok": True, "added": r.get("added", 0)}
+            return int(r.get("added") or 0)
+        self.last = {"time": time.time(), "ok": False}
+        return None
+
+    def _main(self) -> None:
+        self._stop.wait(8)
+        while not self._stop.is_set():
+            try:
+                self.once()
+            except Exception:  # noqa: BLE001
+                log.exception("授權伺服器紀錄")
+            self._stop.wait(self.every)
+
+    def describe(self) -> str:
+        if not self.path:
+            return ""
+        if not self.last:
+            return "授權伺服器紀錄：啟動中…"
+        return ("授權伺服器紀錄：✔ 回報中" if self.last.get("ok") else "授權伺服器紀錄：⚠ 連不到 Hub") + f"（{self.path}）"

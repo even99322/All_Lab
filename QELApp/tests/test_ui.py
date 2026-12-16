@@ -243,3 +243,31 @@ def test_desktop_notifications_from_hub(hub, tmp_path, qapp):
         assert until(lambda: (w._poll_measure() or True) and wait(300) is None and not w.s["notify_measure"], 10)
     finally:
         close(w)
+
+
+def test_switch_between_remembered_accounts(hub, tmp_path, qapp):
+    """0.3.5：記住登入過的帳號，像 Google 帳號一樣一鍵切換（不用再輸入密碼），網頁跟著換人。"""
+    from qelapp.ui.login import do_login
+
+    w, _ = make_window(hub, tmp_path)
+    try:
+        w.store.save(w.login["user"], w.login["token"], w.login.get("paperlib") or {})
+        alice = do_login(w.cm.base, "alice", "alicepw")
+        w.store.save(alice["user"], alice["token"], alice.get("paperlib") or {})
+        w.store.switch("admin")
+        w._render_status()
+        names = [a.text() for a in w.user_menu.actions()]
+        assert any("alice" in n or "小" in n for n in names) and any("新增帳號" in n for n in names)
+        w.switch_account("alice")
+        assert until(lambda: (w.login.get("user") or {}).get("username") == "alice")
+        assert w.store.current() == "alice" and not w._section_visible("console")        # 成員看不到控制台
+        w.open_section("home")
+        v = w.views["home"]
+        assert loaded(v, "/portal")
+        me = "var x=new XMLHttpRequest();x.open('GET','/api/platform/me',false);x.send();x.responseText"
+        assert '"username": "alice"' in (js(v, me) or "")                                  # 網頁的 cookie 也換成 alice
+        w.switch_account("admin")
+        assert until(lambda: (w.login.get("user") or {}).get("username") == "admin")
+        assert w._section_visible("console")
+    finally:
+        close(w)
