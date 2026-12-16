@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.55 — 2026-12-16
+
+修正 Hub 每分鐘重開一次：GitHub 自動取得時把整個安裝檔讀進記憶體被系統砍掉；中斷過的檔下次先跳過；traffic.json 存檔搶暫存檔。詳見 [docs/releases/hub/v1.0.55.md](docs/releases/hub/v1.0.55.md)。
+
 ## 1.0.54 — 2026-12-15
 
 量子工程平台桌面版（QELApp）變成內建程式：NAS 從 GitHub 自動抓、電腦從 NAS 安裝與更新；下載頁拿掉「改從 GitHub 下載」。詳見 [docs/releases/hub/v1.0.54.md](docs/releases/hub/v1.0.54.md)。

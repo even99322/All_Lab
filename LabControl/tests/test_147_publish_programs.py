@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -238,3 +239,29 @@ def test_github_auto_never_publishes_hub(tmp_path, monkeypatch):
         srv.shutdown()
         psrv.shutdown()
         gsrv.shutdown()
+
+
+def test_identify_big_installer_does_not_read_whole_file(tmp_path, monkeypatch):
+    """1.0.55：檔名有版本號的安裝檔不整個讀進記憶體（以前 .dmg 180 MB 讀進來，NAS 上的 Hub 被砍掉一直重開）。"""
+    from labhub import packages
+
+    f = tmp_path / "QELApp_v0.2.2_macos-x86_64.dmg"
+    f.write_bytes(b"x" * 1024)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: (_ for _ in ()).throw(AssertionError("read whole file")))
+    info = packages.identify(f, f.name)
+    assert (info["target"], info["version"], info["platform"]) == ("qelapp", "0.2.2", "macos")
+
+
+def test_github_auto_skips_file_that_killed_the_hub(tmp_path):
+    """1.0.55：處理某個檔時 Hub 被砍掉（inflight 留著）→ 下次自動模式先跳過那個檔，不會一直重開。"""
+    from labhub.github_sync import GithubSync
+
+    class C:
+        dir = tmp_path
+    g = GithubSync.__new__(GithubSync)
+    g.cfg_path = tmp_path / "github.json"
+    g._save_cfg(inflight={"name": "QELApp_v0.2.2_macos-x86_64.dmg", "t": 1.0}, auto=True)
+    g._skip_crashed()
+    cfg = g.config()
+    assert cfg.get("inflight") is None and "QELApp_v0.2.2_macos-x86_64.dmg" in cfg["failed"]
+    assert "中斷" in cfg["last_auto_result"]

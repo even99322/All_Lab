@@ -158,6 +158,9 @@ def _notes(z: zipfile.ZipFile, names: List[str], version: str) -> str:
     return m.group(1).strip()[:4000] if m else ""
 
 
+MAX_PE_READ = 64 * 1024 * 1024          # 1.0.55：檔名沒版本號時，最多讀這麼大的執行檔來找版本資源
+
+
 def identify_binary(filename: str, data: Optional[bytes] = None, version: str = "") -> Optional[Dict[str, Any]]:
     """Windows / macOS 安裝檔（看檔名）→ {target, kind, name, version, platform}；不是就 None。
 
@@ -192,8 +195,21 @@ def identify(src: Union[str, Path, bytes], filename: str = "", version: str = ""
     """→ {target, kind, name, version, notes, root, platform?}；認不出來丟 PackageError（缺版本號丟 NeedVersion）。"""
     fname = filename or (Path(src).name if isinstance(src, (str, Path)) else "")
     if fname.lower().endswith(BINARY_EXT):
-        data = src if isinstance(src, bytes) else (Path(src).read_bytes() if Path(str(src)).is_file() else None)
-        b = identify_binary(fname, data, version)
+        # 1.0.55：檔名有版本號就不讀檔。以前整個安裝檔（.dmg 180 MB）讀進記憶體，NAS 上的 Hub 被系統砍掉、一直重開
+        data = src if isinstance(src, bytes) else None
+        b = None
+        if data is None:
+            try:
+                b = identify_binary(fname, None, version)
+            except NeedVersion:
+                b = None
+        if b is None or not b.get("version"):
+            if data is None and isinstance(src, (str, Path)) and Path(str(src)).is_file():
+                p = Path(str(src))
+                if p.stat().st_size > MAX_PE_READ:
+                    raise NeedVersion(f"需要版本號：{fname} 的檔名裡沒有版本，檔案太大不讀版本資源，請輸入這個安裝檔的版本號")
+                data = p.read_bytes()                     # 只有檔名沒版本時才讀（看 Windows 執行檔的版本資源）
+            b = identify_binary(fname, data, version)
         if b is None:
             raise PackageError("認不出這個安裝檔：檔名要是「<登記的檔名前綴>_v<版本>_<windows|macos>…」，"
                                "例如 LabControl_v0.0.26_windows.exe、LabLogViewer_v2.1.1_macos-universal.dmg；"
