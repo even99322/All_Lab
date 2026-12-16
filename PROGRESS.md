@@ -7,7 +7,7 @@
 
 | 模組 | 版本 |
 | --- | --- |
-| Hub | 1.0.54 |
+| Hub | 1.0.55 |
 | Lab Control | 1.0.40 |
 | LabLogViewer | 1.1.0 |
 | HFSS 自動化工具 | 3.9.5 |
@@ -20,6 +20,7 @@
 
 ## 最近完成
 
+- [Hub] 1.0.55：修正 Hub 每分鐘重開（GitHub 自動取得把整個 .dmg 讀進記憶體被砍）、中斷過的檔先跳過、traffic.json 暫存檔競爭 — @even99322
 - [QELApp] 0.2.2：程式內更新後打不開（Failed to start embedded python interpreter）：安裝程式等程式真的結束才換檔案 — @even99322
 - [QELApp] 0.2.1：換頁空白（載入條、主題底色、換回時強制重畫、網頁處理程序當掉自動重載）— @even99322
 - [Hub] 1.0.54：QELApp 變內建程式（NAS 從 GitHub `qelapp-v` 自動抓、電腦從 NAS 裝與更新）；下載頁拿掉「改從 GitHub 下載」— @even99322

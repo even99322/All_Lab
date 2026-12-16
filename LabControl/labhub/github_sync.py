@@ -13,6 +13,7 @@ GitHub repo 是公開的，不需要 token（每小時 60 次 API 查詢；結�
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -24,6 +25,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .packages import PackageError, binary_prefixes, identify_binary
+
+log = logging.getLogger(__name__)
 
 PREFIXES = ("labcontrol-v", "hub-v", "lablogviewer-v", "hfss-v", "netmeter-v",   # 1.0.17 模擬；1.0.30 流量監看；1.0.36 Hub
             "qelapp-v")                                                           # 1.0.54：量子工程平台桌面版
@@ -221,6 +224,7 @@ class GithubSync:
         for i, f in enumerate(files):
             self._set(job, i, status="下載中")
             dst = tmpdir / f["name"]
+            self._save_cfg(inflight={"name": f["name"], "t": time.time()})   # 1.0.55：處理到一半 Hub 被砍掉 → 下次跳過
             try:
                 self._download(f["url"], dst, lambda got, i=i: self._set(job, i, got=got))
                 if f["size"] and dst.stat().st_size != f["size"]:
@@ -238,6 +242,7 @@ class GithubSync:
                     dst.unlink()
                 except OSError:
                     pass
+        self._save_cfg(inflight=None)
         if job["publish"]:
             # Hub 最後才更新（它會重新啟動）
             for it in sorted(staged, key=lambda x: x.get("target") == "hub"):
@@ -274,7 +279,20 @@ class GithubSync:
         self._save_cfg(last_auto=time.time(), last_auto_result=result)
         return {"result": result}
 
+    def _skip_crashed(self) -> None:
+        """1.0.55：上次下載 / 處理某個檔案時 Hub 整個不見了（記憶體不夠被系統砍掉、NAS 重開）：把那個檔當成失敗，
+        自動模式 RETRY_FAILED_S 內不再試，免得每次重開 60 秒又抓同一個檔、又被砍、一直重開。"""
+        inf = self.config().get("inflight")
+        if not isinstance(inf, dict) or not inf.get("name"):
+            return
+        failed = dict(self.config().get("failed") or {})
+        failed[str(inf["name"])] = time.time()
+        self._save_cfg(inflight=None, failed=failed,
+                       last_auto_result=f"❌ 上次處理 {inf['name']} 時 Hub 中斷了，自動模式先跳過這個檔（可以在控制台手動取得）")
+        log.warning("GitHub 自動取得：上次處理 %s 時 Hub 中斷，先跳過", inf["name"])
+
     def _auto_loop(self) -> None:
+        self._skip_crashed()
         time.sleep(60)
         while self.config().get("auto"):
             self.auto_once()
