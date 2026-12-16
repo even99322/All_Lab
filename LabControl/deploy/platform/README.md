@@ -129,5 +129,6 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 | 建置失敗 `Bind mount failed … does not exist` | compose 裡的路徑不存在：確認 docker 共用資料夾在 `/volume1`（File Station → 內容），或改成實際路徑 |
 | `container name "/paperlib" is already in use` | 舊專案沒清除乾淨：到「容器」頁刪除舊的 `paperlib` 容器（資料在資料夾裡，不會刪掉） |
 | `qel-indexer` 一直重新啟動、紀錄有 `Bind mount failed …/.qel` | 數據集散地裡還沒有 `.qel` 資料夾，或數據集散地路徑不同 |
+| `qel-indexer` 一直重新啟動、紀錄一直出現「上次解析 … 時中斷」 | NAS 記憶體不夠，解析大的 HDF5 時被系統砍掉。Hub 1.0.63 起只換解析程序、容器不重開；仍然常出現時到「資源監控 → 記憶體」看誰用掉記憶體，或把 `LABHUB_INDEX_WORKER_MB` 調小 |
 | `/api/index/status` 回「NAS 上還沒有數據索引」 | `qel-indexer` 沒在執行或還在安裝套件：看容器紀錄 |
 | Hub 登入顯示「連不到論文庫」 | `paperlib` 容器沒在執行，或不在同一個專案 |

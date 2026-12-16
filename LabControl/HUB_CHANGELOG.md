@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.63 — 2026-12-17
+
+數據索引不再一直重新啟動：每個檔交給另一個解析程序（有記憶體上限、超時），被砍掉時只換解析程序；同一個檔停掉兩次才記為錯誤；Hub 更新時不再把正在解析的檔記成錯誤；以前中斷記成錯誤的檔重新解析一次。詳見 [docs/releases/hub/v1.0.63.md](docs/releases/hub/v1.0.63.md)。
+
 ## 1.0.62 — 2026-12-16
 
 流量異常紀錄（超過門檻時記下誰在用、推播站長）；NAS 與路由器永遠不會被停網；GitHub 下載次數與每日上限；數據索引不重複安裝套件；每分鐘紀錄在長間隔後攤平；HFSS 授權頁顯示授權伺服器紀錄（誰借、誰還、誰沒借到）。詳見 [docs/releases/hub/v1.0.62.md](docs/releases/hub/v1.0.62.md)。
