@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
             {"licenses", "HFSS 授權", "/licenses", "", "網路與授權"},
             {"printer", "3D 列印", "/printer", "", "網路與授權"},
             {"notify", "通知", "/notify", "", "平台"},
+            {"website", "網站", "/website", "", "平台"},
             {"home", "模塊下載", "/portal#/", "", "平台"},
             {"versions", "版本紀錄", "/versions", "", "平台"},
             {"console", "控制台", "/portal#/console", "owner", "平台"},

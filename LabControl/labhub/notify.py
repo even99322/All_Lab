@@ -46,7 +46,10 @@ CATS = {
     "netmeter": {"label": "監看提醒", "desc": "你用來開 Hub 的電腦沒有桌面版在背景監看（每天最多一次）", "default": True},
     # 1.0.62：路由器對外流量超過門檻（只有站長能開）
     "netalert": {"label": "流量異常", "desc": "實驗室對外流量超過門檻時（附上當時誰在用；站長）", "default": True},
+    # 1.0.70：實驗室網站外面連不到 / 恢復、網域可續約與快到期（只有站長能開）
+    "website": {"label": "實驗室網站", "desc": "網站外面連不到、恢復，網域可以續約或快到期時（站長）", "default": True},
 }
+OWNER_CATS = ("netalert", "website")
 MAX_SUBS = 500
 MAX_FAILS = 30                     # 連續失敗這麼多次（例如很久沒開的裝置）→ 自動停用
 EVENT_GAP_S = 5.0                  # 同一台電腦同一種事件，這麼短時間內只送一次
@@ -238,7 +241,7 @@ class Notifier:
     def _wants(s: Dict[str, Any], cat: str, source: str) -> bool:
         if not s.get("enabled") or cat in (s.get("denied") or []):
             return False
-        if cat == "netalert" and not s.get("owner"):
+        if cat in OWNER_CATS and not s.get("owner"):
             return False
         if not (s.get("cats") or {}).get(cat, (CATS.get(cat) or {}).get("default", False)):
             return False
@@ -410,7 +413,8 @@ def for_hub(hub: Any) -> Notifier:
 
 
 def _allowed(h: Handler) -> Dict[str, bool]:
-    return {"measure": h.check(True) is None, "hfss": True, "netmeter": True, "netalert": bool(h.user().get("owner"))}
+    return {"measure": h.check(True) is None, "hfss": True, "netmeter": True, "netalert": bool(h.user().get("owner")),
+            "website": bool(h.user().get("owner"))}
 
 
 def _user(h: Handler) -> str:

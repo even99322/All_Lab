@@ -1,0 +1,271 @@
+"""1.0.70：實驗室網站的狀態分頁——qel-web 的訪問統計、Hub 的檢查、通知、到期日、Cloudflare、控制代理自動再啟動。"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import urllib.request
+
+import pytest
+
+from labhub import webgate
+from labhub import website as ws
+from labhub.server import HubHTTPError
+from tests.test_150_webgate import _open, env  # noqa: F401  （共用 qel-web 的測試環境）
+from tests.test_151_printer import _call, hub  # noqa: F401
+
+
+def _get(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=10) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+def test_gate_counts_visits_and_gives_stats_only_to_the_hub(env):  # noqa: F811
+    g = env["gate"]
+    for p in ("/", "/", "/people/x"):
+        assert _open(g + p)[0] == 200
+    _open(g + "/api/v1/health")                                    # Hub 的健康檢查不算
+    sec = webgate.gate_secret(env["tmp"] / "hub")
+    assert _get(g + "/api/web/_stats")[0] == 404
+    assert _get(g + "/api/web/_stats", {"X-QEL-Gate-Stats": "wrong" * 10})[0] == 404
+    assert _get(g + "/api/web/_stats", {"X-QEL-Gate-Stats": sec, "CF-Ray": "abc"})[0] == 404   # 經 Cloudflare 來的不給
+    st, d = _get(g + "/api/web/_stats", {"X-QEL-Gate-Stats": sec})
+    assert st == 200 and d["boot"]
+    today = d["days"][webgate.time.strftime("%Y-%m-%d")]
+    assert today["pages"] == 3 and today["visitors"] == 1 and today["bytes"] > 0
+    assert "ip" not in json.dumps(d).lower().replace("ext_requests", "")    # 不回傳 IP
+    # Hub 拿來存起來
+    store = ws.WebsiteStore(env["tmp"] / "hub", web_url=g, gate_secret=lambda: sec)
+    assert store._pull_stats() is None
+    assert store.stats_days(3)[-1]["pages"] == 3
+    # 健康檢查帶網站版本
+    assert store._health(g, True)["site"] == "0.1.0"
+
+
+def test_stats_from_two_runs_of_qel_web_add_up(tmp_path):
+    now = [1_800_000_000.0]
+    day = ws._day(now[0])
+    replies = [{"boot": "a", "days": {day: {"pages": 5, "visitors": 2, "bytes": 100}}},
+               {"boot": "a", "days": {day: {"pages": 7, "visitors": 3, "bytes": 150}}},     # 同一次啟動：取最新
+               {"boot": "b", "days": {day: {"pages": 1, "visitors": 1, "bytes": 10}}}]       # 重新啟動：加上去
+
+    def fetch(method, url, headers, body, timeout, direct):
+        return 200, {}, json.dumps(replies.pop(0)).encode()
+    st = ws.WebsiteStore(tmp_path, now=lambda: now[0], fetch=fetch, web_url="http://w", gate_secret=lambda: "s" * 40)
+    for _ in range(3):
+        assert st._pull_stats() is None
+    t = st.stats_days(1)[0]
+    assert (t["pages"], t["visitors"], t["bytes"]) == (8, 4, 160)
+    # 存檔後重新開也在
+    st._write("state.json", st.state)
+    assert ws.WebsiteStore(tmp_path, now=lambda: now[0]).stats_days(1)[0]["pages"] == 8
+
+
+class FakeNet:
+    def __init__(self):
+        self.internal_ok = True
+        self.external = "ok"
+        self.calls = []
+
+    def __call__(self, method, url, headers, body, timeout, direct):
+        self.calls.append(url)
+        if url.startswith("http://w/api/v1/health"):
+            if not self.internal_ok:
+                raise OSError("refused")
+            return 200, {}, b'{"status":"ok","site":"0.1.0"}'
+        if url.startswith("http://w/api/web/_stats"):
+            return 200, {}, b'{"boot":"x","days":{}}'
+        if url.startswith("https://www.example.org/api/v1/health"):
+            if self.external == "ok":
+                return 200, {}, b'{"status":"ok"}'
+            if self.external == "challenge":
+                return 403, {"cf-mitigated": "challenge"}, b"<html>challenge</html>"
+            return 530, {}, b"error 1033"
+        if url.endswith("/zones?name=example.org"):
+            assert headers["Authorization"] == "Bearer " + "t" * 40
+            return 200, {}, json.dumps({"success": True, "result": [{
+                "id": "zone1", "name": "example.org", "status": "active", "plan": {"name": "Free Website"},
+                "name_servers": ["a.ns.cloudflare.com", "b.ns.cloudflare.com"], "account": {"id": "acc1"}}]}).encode()
+        if url.endswith("/graphql"):
+            q = json.loads(body)
+            assert q["variables"]["z"] == "zone1"
+            return 200, {}, json.dumps({"data": {"viewer": {"zones": [{"httpRequests1dGroups": [
+                {"dimensions": {"date": "2027-01-14"}, "sum": {"requests": 900, "bytes": 5_000_000,
+                                                               "cachedBytes": 4_000_000, "pageViews": 120, "threats": 2},
+                 "uniq": {"uniques": 40}}]}]}}}).encode()
+        if url.endswith("/accounts/acc1/cfd_tunnel?is_deleted=false"):
+            return 200, {}, json.dumps({"success": True, "result": [{"name": "qel-web", "status": "healthy"}]}).encode()
+        raise AssertionError(url)
+
+
+def _store(tmp_path, net, now, sent):
+    return ws.WebsiteStore(tmp_path, now=lambda: now[0], fetch=net, web_url="http://w", gate_secret=lambda: "s" * 40,
+                           notify=lambda t, b: sent.append((t, b)),
+                           agent_status=lambda: {"web": {"name": "qel-web", "running": True},
+                                                 "tunnel": {"name": "qel-tunnel", "running": False, "status": "exited"}})
+
+
+def test_checks_uptime_down_alert_and_recovery(tmp_path):
+    now, sent, net = [1_800_000_000.0], [], FakeNet()
+    st = _store(tmp_path, net, now, sent)
+    assert st.view(True)["summary"]["state"] == "unknown"
+    assert st.check(force=True)
+    v = st.view(True)
+    assert v["summary"]["state"] == "warn" and "對外網址" in v["summary"]["text"]      # 還沒設定對外網址
+    st.configure({"public_url": "https://www.example.org/", "domain": "", "registrar": "DigitalPlat"})
+    assert st.zone() == "example.org" and st.cfg["public_url"] == "https://www.example.org"
+    st.check(force=True)
+    v = st.view(True)
+    assert v["summary"]["state"] == "up" and v["external"]["ok"] and v["uptime"]["24h"] == 100.0
+    assert v["containers"]["tunnel"]["running"] is False
+    # 太頻繁：略過
+    assert not st.check(force=False)
+    # 外面不通：第 3 次才通知
+    net.external = "down"
+    for i in range(4):
+        now[0] += 300
+        st.check(force=True)
+        if i < 2:
+            assert not sent
+    assert len(sent) == 1 and "連不到" in sent[0][0] and "qel-tunnel" in sent[0][1]
+    v = st.view(True)
+    assert v["summary"]["state"] == "down" and v["uptime"]["24h"] < 100
+    # Cloudflare 擋下檢查 → 算網站好的（注意），並通知恢復
+    net.external = "challenge"
+    now[0] += 300
+    st.check(force=True)
+    assert st.view(True)["summary"]["state"] == "warn" and "恢復" in sent[-1][0]
+    # 內網也不通 → qel-web 有問題
+    net.internal_ok = False
+    now[0] += 300
+    st.check(force=True)
+    assert "qel-web" in st.view(True)["summary"]["text"]
+
+
+def test_expiry_reminders_and_owner_only_account(tmp_path):
+    now, sent, net = [1_800_000_000.0], [], FakeNet()
+    st = _store(tmp_path, net, now, sent)
+    today = dt.date.fromtimestamp(now[0])
+    st.configure({"expires": (today + dt.timedelta(days=300)).isoformat(), "renew_days": 180,
+                  "account_email": "lab@example.org", "admin_name": "管理員甲", "admin_phone": "0900-000-000",
+                  "notes": "備註"})
+    st.check(force=True)
+    e = st.view(True)["expiry"]
+    assert e["state"] == "ok" and e["days_left"] == 300 and not sent
+    st.configure({"expires": (today + dt.timedelta(days=100)).isoformat()})
+    now[0] += 120
+    st.check(force=True)
+    assert st.view(True)["expiry"]["state"] == "renew" and "續約" in sent[-1][0]
+    n = len(sent)
+    now[0] += 120
+    st.check(force=True)
+    assert len(sent) == n                                            # 同一個提醒只送一次
+    st.configure({"expires": (today + dt.timedelta(days=5)).isoformat()})
+    now[0] += 120
+    st.check(force=True)
+    assert st.view(True)["expiry"]["state"] == "soon" and "快到期" in sent[-1][0]
+    st.configure({"expires": (today - dt.timedelta(days=1)).isoformat()})
+    now[0] += 120
+    st.check(force=True)
+    assert st.view(True)["expiry"]["state"] == "expired" and "過期" in sent[-1][0]
+    # 帳號資訊只有站長看得到
+    member = st.view(False)
+    assert "account" not in member and "config" not in member
+    assert "lab@example.org" not in json.dumps(member, ensure_ascii=False)
+    owner = st.view(True)
+    assert owner["account"]["admin_name"] == "管理員甲" and owner["account"]["account_email"] == "lab@example.org"
+    # 設定檢查
+    for bad in ({"public_url": "ftp://x"}, {"public_url": "https://x.org/path"}, {"account_email": "nope"},
+                {"expires": "2027-02-30"}, {"expires": "明天"}, {"domain": "bad domain"}, {"cf_token": "短"}):
+        with pytest.raises(HubHTTPError):
+            st.configure(bad)
+
+
+def test_cloudflare_analytics_and_tunnel(tmp_path):
+    now, sent, net = [1_800_000_000.0], [], FakeNet()
+    st = _store(tmp_path, net, now, sent)
+    st.configure({"public_url": "https://www.example.org", "cf_token": "t" * 40})
+    assert st.config_view()["has_cf_token"] and "cf_token" not in st.config_view()
+    st.check(force=True)
+    cf = st.view(True)["cf"]
+    assert cf["configured"] and cf["zone"]["status"] == "active" and "id" not in cf["zone"] and "account" not in cf["zone"]
+    assert cf["days"][0]["bytes"] == 5_000_000 and cf["days"][0]["uniques"] == 40
+    assert cf["tunnels"] == [{"name": "qel-web", "status": "healthy", "conns_active_at": ""}] and not cf["errors"]
+    # token 不會出現在畫面或狀態檔
+    assert "t" * 40 not in json.dumps(st.view(True)) and "t" * 40 not in (tmp_path / "website" / "state.json").read_text()
+    # 30 分鐘內不重拿
+    k = len([c for c in net.calls if c.endswith("/graphql")])
+    now[0] += 300
+    st.check(force=True)
+    assert len([c for c in net.calls if c.endswith("/graphql")]) == k
+    st.configure({"cf_token_clear": True})
+    assert not st.view(True)["cf"]["configured"]
+
+
+def test_pages_and_permissions(hub, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("LABHUB_WEB_URL", "http://127.0.0.1:9")
+    u, admin, alice = hub["url"], hub["admin"], hub["alice"]
+    assert _call(u + "/website", cookie=alice)[0] == 200
+    code, v = _call(u + "/api/website", cookie=alice)
+    assert code == 200 and "account" not in v
+    assert _call(u + "/api/website/config", "PUT", {"admin_name": "x"}, alice)[0] == 403
+    code, r = _call(u + "/api/website/config", "PUT", {"admin_name": "管理員甲", "account_email": "lab@example.org",
+                                                         "public_url": "https://www.example.invalid"}, admin)
+    assert code == 200 and r["config"]["admin_name"] == "管理員甲"
+    code, v = _call(u + "/api/website", cookie=admin)
+    assert v["account"]["account_email"] == "lab@example.org"
+    code, v = _call(u + "/api/website/check", "POST", {}, alice)
+    assert code == 200 and v["summary"]["state"] == "down"           # 測試裡沒有 qel-web
+    assert "lab@example.org" not in json.dumps(v)
+
+
+# ---------------------------------------------------------------------------------------------- 控制代理
+class FakeDocker:
+    def __init__(self):
+        self.state = {"Status": "created", "Running": False,
+                      "Error": "failed to create task for container: failed to initialize logging driver: database is locked"}
+        self.started = []
+        self.log_reads = 0
+
+    def inspect(self, name):
+        if name != "qel-indexer":
+            return None
+        return {"Id": "abc", "State": dict(self.state), "RestartCount": 0}
+
+    def start(self, cid):
+        self.started.append(cid)
+
+    def logs(self, cid, tail):
+        self.log_reads += 1
+        return ["line"]
+
+
+def test_agent_restarts_containers_stuck_on_the_log_database(tmp_path):
+    from labhub.agent import Agent, AgentConfig
+
+    a = Agent(AgentConfig(tmp_path, "labcontrol-hub", "http://x", "unix:///nonexistent", None))
+    d = a.docker = FakeDocker()
+    assert a.heal_once(1000.0) == ["qel-indexer"] and d.started == ["abc"]
+    assert a.heal_once(1030.0) == []                                 # 90 秒內不重試
+    assert a.heal_once(1100.0) == ["qel-indexer"]
+    st = a.indexer_status()
+    assert st["heal"]["last"] == "started" and len(st["heal"]["tries"]) == 2
+    assert d.log_reads == 0                                          # 建立中不讀紀錄（不跟 Docker 搶）
+    # 被人停掉的（沒有錯誤）→ 不動
+    d.state = {"Status": "exited", "Running": False, "Error": ""}
+    assert a.heal_once(2000.0) == []
+    # 在跑：紀錄 2 分鐘內只讀一次
+    d.state = {"Status": "running", "Running": True, "Error": "", "StartedAt": "t1"}
+    a.indexer_status()
+    a.indexer_status()
+    assert d.log_reads == 1
+    d.state["StartedAt"] = "t2"                                     # 重新啟動過 → 重讀
+    a.indexer_status()
+    assert d.log_reads == 2
+    b = a.container_brief("qel-indexer")
+    assert b["running"] and "log" not in b
+    assert a.container_brief("qel-tunnel")["status"] == "missing"
