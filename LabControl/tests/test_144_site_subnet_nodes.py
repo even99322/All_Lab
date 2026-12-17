@@ -45,3 +45,21 @@ def test_forget_node(tmp_path):
     with pytest.raises(HubHTTPError) as e:
         hub.forget_node("NOPE")
     assert e.value.code == 404
+
+
+def test_lab_pc_reporting_over_vpn_stays_in_this_lab(tmp_path):
+    """1.0.69：桌面版有時候走 VPN 回報（來源 100.x）；網卡在本實驗室網段、閘道也是 → 還是本實驗室，不會跑到「不在這裡回報」。"""
+    clk = Clock()
+    st = nu.NetUsage(tmp_path, now=clk)
+    ns.set_sites(st, {"sites": [{"id": "lab328", "name": "328", "subnets": ["192.168.10.0/24"]}]})
+    st.extra["gateways"]["AA:AA:AA:AA:AA:01"] = "lab328"          # 以前記錯的閘道
+    b = {"id": "nm-lab1000001", "host": "LAB-X", "on_net": True, "ip": "192.168.50.11", "days": {},
+         "gw": {"ip": "192.168.50.1", "mac": "aa:aa:aa:aa:aa:01"}}
+    st.report_device(dict(b), "100.64.0.11")
+    pc = st.pcs["nm-lab1000001"]
+    assert pc["site"] == "main" and "網卡在本實驗室網段" in pc["site_why"]
+    assert any(s.get("id") == "nm-lab1000001" for s in st.recent_view(600)["sources"])
+    # 328 的電腦走 VPN：還是 328
+    st.report_device({"id": "nm-328000009", "host": "PC328", "on_net": True, "ip": "192.168.10.23", "days": {},
+                      "gw": {"ip": "192.168.10.1", "mac": "cc:cc:cc:cc:cc:09"}}, "100.64.0.20")
+    assert st.pcs["nm-328000009"]["site"] == "lab328"

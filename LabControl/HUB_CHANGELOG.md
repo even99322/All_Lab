@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.69 — 2026-12-17
+
+桌面版經 VPN 回報時依電腦自己的網卡判斷在本實驗室（不再跳「不在這裡回報」）；同一台多筆紀錄用最近的；滑鼠移上去看原因；停網電腦的說明改成要先放行一天。詳見 [docs/releases/hub/v1.0.69.md](docs/releases/hub/v1.0.69.md)。
+
 ## 1.0.68 — 2026-12-17
 
 3D 列印頁（P200）：狀態、SD 卡、送檔列印、暫停停止；一次一人的使用權；由 328 的代連電腦（桌面版 0.3.8）統一連印表機，沒人用時放開。詳見 [docs/releases/hub/v1.0.68.md](docs/releases/hub/v1.0.68.md)。
