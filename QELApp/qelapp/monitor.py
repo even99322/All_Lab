@@ -91,6 +91,22 @@ def _ask(port: int, cmd: str = "status", timeout: float = 1.5) -> Optional[Dict[
         return None
 
 
+OLD_FRESH_S = 600.0
+
+
+def old_reporting(st: Dict[str, Any], now: Optional[float] = None) -> bool:
+    """0.3.6：舊的流量監看最近 10 分鐘有成功回報給 Hub 才讓給它。
+    舊版沒在回報（不在實驗室網段的判斷錯了、連不到 Hub、太舊沒有這個欄位）→ 桌面版自己接手，不然這台就沒人監看。"""
+    lr = st.get("last_report")
+    if not isinstance(lr, dict) or not lr.get("ok"):
+        return False
+    try:
+        t = float(lr.get("time") or 0)
+    except (TypeError, ValueError):
+        return False
+    return (time.time() if now is None else now) - t < OLD_FRESH_S
+
+
 # ---------------------------------------------------------------------------------------------- 網路
 class NetMonitor:
     """內嵌的流量監看。start() 之後在背景跑；status() 給設定視窗看。"""
@@ -107,6 +123,7 @@ class NetMonitor:
         self.state = "starting"          # starting / running / old / busy / error / stopped
         self.detail = ""
         self.old_version = ""
+        self.old_silent = False
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -178,11 +195,12 @@ class NetMonitor:
             return
         while not self._stop.is_set():
             old = _ask(self.old_port) if self.old_port else None
-            if old is not None:                         # 舊的流量監看還在：交給它
+            if old is not None and old_reporting(old):  # 舊的流量監看還在、而且有在回報：交給它
                 self.state, self.old_version = "old", str(old.get("version") or "")
                 self.detail = "舊的「QEL 流量監看」還在這台電腦執行，由它回報；解除安裝後桌面版自動接手"
                 self._stop.wait(300)
                 continue
+            self.old_silent = old is not None           # 0.3.6：舊的在跑但沒在回報 → 桌面版接手
             if _ask(self.port) is not None:             # 這台另一個使用者的桌面版已經在監看
                 self.state, self.detail = "busy", "這台電腦另一個使用者的桌面版正在監看"
                 self._stop.wait(300)
@@ -217,7 +235,8 @@ class NetMonitor:
             if not s.get("on_net"):
                 return "✔ 執行中（現在不在實驗室網段，只每 5 分鐘報到）"
             if lr.get("ok"):
-                return f"✔ 監看中（{int(max(0, time.time() - float(lr.get('time') or 0)) // 60)} 分鐘前回報）"
+                tail = "；舊的流量監看沒在回報，由桌面版接手，建議解除安裝它" if self.old_silent else ""
+                return f"✔ 監看中（{int(max(0, time.time() - float(lr.get('time') or 0)) // 60)} 分鐘前回報{tail}）"
             return f"⚠ 回報失敗：{s.get('error') or '連不到 Hub'}" if lr else "✔ 執行中（還沒回報）"
         return {"starting": "啟動中…", "old": f"由舊的流量監看 {s.get('old_version', '')} 回報（建議解除安裝它）",
                 "busy": "✔ 另一個使用者的桌面版在監看", "stopped": "已停止"}.get(s["state"], f"⚠ {s.get('detail')}")

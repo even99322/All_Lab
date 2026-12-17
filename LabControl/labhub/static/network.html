@@ -783,6 +783,7 @@ function regCell(x) {
   const pass = x.mac && owner() ? ` <button class="btn sm" data-pass="${esc(x.mac)}" title="放行 24 小時；接上監控就自動解除">放行一天</button> <button class="btn sm" data-pass="${esc(x.mac)}" data-hours="-1" data-name="${esc(x.name || x.mac)}" title="裝不了桌面版的電腦（量測儀器本身的電腦、Linux 主機…）：一直放行，直到取消">免監控</button>` : "";
   // 1.0.64：「已停網」只在路由器確認擋了的時候顯示
   const stopTxt = r => r.state === "blocked" ? ["bad", "已停網", "路由器已確認擋住"] :
+    r.error ? ["bad", "⚠ 停網失敗", "Hub 沒辦法叫路由器停網，這台其實還能上網：" + r.error] :
     r.failed ? ["bad", "⚠ 路由器沒有照做", `已經送出停網 ${r.tries || 3} 次，路由器還是回報「允許」——這台其實還能上網。請到路由器管理頁確認「存取控制」`] :
     ["wait", r.sent ? "停網中…" : "等路由器…", r.sent ? "已經送出停網，等路由器回報（約 2 分鐘）" : "下一次讀路由器時停網（約 2 分鐘）"];
   if (r.why === "unmonitored") {
