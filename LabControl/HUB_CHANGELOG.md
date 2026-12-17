@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.64 — 2026-12-17
+
+停網要路由器確認才顯示「已停網」：送出後看路由器的附加裝置是不是變成封鎖；沒回報顯示「停網中…」，送 3 次還是允許顯示「路由器沒有照做」並每 30 分鐘再試。詳見 [docs/releases/hub/v1.0.64.md](docs/releases/hub/v1.0.64.md)。
+
 ## 1.0.63 — 2026-12-17
 
 數據索引不再一直重新啟動：每個檔交給另一個解析程序（有記憶體上限、超時），被砍掉時只換解析程序；同一個檔停掉兩次才記為錯誤；Hub 更新時不再把正在解析的檔記成錯誤；以前中斷記成錯誤的檔重新解析一次。詳見 [docs/releases/hub/v1.0.63.md](docs/releases/hub/v1.0.63.md)。

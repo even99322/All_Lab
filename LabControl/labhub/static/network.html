@@ -781,9 +781,14 @@ function regCell(x) {
   const btn = x.mac ? ` <button class="btn sm" data-reg="${esc(x.mac)}" data-name="${esc(x.name || "")}">${r.state === "ok" ? "改" : "登記"}</button>` : "";
   // 1.0.58：強制監控（電腦要有桌面版在背景回報）
   const pass = x.mac && owner() ? ` <button class="btn sm" data-pass="${esc(x.mac)}" title="放行 24 小時；接上監控就自動解除">放行一天</button> <button class="btn sm" data-pass="${esc(x.mac)}" data-hours="-1" data-name="${esc(x.name || x.mac)}" title="裝不了桌面版的電腦（量測儀器本身的電腦、Linux 主機…）：一直放行，直到取消">免監控</button>` : "";
+  // 1.0.64：「已停網」只在路由器確認擋了的時候顯示
+  const stopTxt = r => r.state === "blocked" ? ["bad", "已停網", "路由器已確認擋住"] :
+    r.failed ? ["bad", "⚠ 路由器沒有照做", `已經送出停網 ${r.tries || 3} 次，路由器還是回報「允許」——這台其實還能上網。請到路由器管理頁確認「存取控制」`] :
+    ["wait", r.sent ? "停網中…" : "等路由器…", r.sent ? "已經送出停網，等路由器回報（約 2 分鐘）" : "下一次讀路由器時停網（約 2 分鐘）"];
   if (r.why === "unmonitored") {
     if (r.state === "pending") return `<span class="rg wait" title="這台電腦沒有桌面版（或流量監看）在背景回報">⏳ 沒有監控 · 剩 ${Math.ceil((r.left || 0) / 60)} 分</span>${pass}`;
-    return `<span class="rg bad" title="這台電腦沒有桌面版（或流量監看）在背景回報；裝好、開著桌面版就會自動恢復">⛔ 沒有監控 · 已停網</span>${pass}`;
+    const [c, t, tip] = stopTxt(r);
+    return `<span class="rg ${c}" title="這台電腦沒有桌面版（或流量監看）在背景回報；裝好、開著桌面版就會自動恢復。${esc(tip)}">⛔ 沒有監控 · ${t}</span>${pass}`;
   }
   if (r.state === "ok" && r.how === "pass" && r.forever) return `<span class="rg ok" title="站長設定這台不用桌面版監控">✔ 免監控</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
   if (r.state === "ok" && r.how === "pass") return `<span class="rg ok" title="站長放行；接上監控就不用放行">✔ 放行到 ${new Date(r.until_t * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})}</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
@@ -792,7 +797,8 @@ function regCell(x) {
   if (r.state === "ok") return r.how === "watched" ? `<span class="rg ok" title="桌面版或流量監看在背景回報">✔ 監控中</span>` :
     `<span class="rg ok" title="${esc(r.until ? "到 " + r.until : "")}">✔ ${esc(r.role_text || "已備註")}</span>${r.how === "reg" ? btn : ""}`;
   if (r.state === "pending") return `<span class="rg wait" title="${esc(r.kind_text || "")}">⏳ 未登記 · 剩 ${Math.ceil((r.left || 0) / 60)} 分</span>${btn}`;
-  if (r.state === "due" || r.state === "blocked") return `<span class="rg bad" title="${esc(r.why === "expired" ? "訪客到期" : "寬限時間過了還沒登記")}">⛔ ${r.why === "expired" ? "到期" : "未登記"} · 已停網</span>${btn}`;
+  if (r.state === "due" || r.state === "blocked") { const [c, t, tip] = stopTxt(r);
+    return `<span class="rg ${c}" title="${esc((r.why === "expired" ? "訪客到期" : "寬限時間過了還沒登記") + "。" + tip)}">⛔ ${r.why === "expired" ? "到期" : "未登記"} · ${t}</span>${btn}`; }
   if (r.state === "exempt") return `<span class="rg off" title="${esc(r.kind_text || "")}">免登記</span>`;
   return `<span class="rg off" title="${esc((r.kind_text || "") + (r.old ? "（開啟強制登記前就在）" : ""))}">未登記</span>${btn}`;
 }
@@ -829,7 +835,9 @@ function renderReg() {
       <td>寬限 <input type="number" min="1" max="1440" value="${e.grace}" data-gr="${esc(sid)}" style="width:64px"> 分鐘</td>
       <td class="small">${e.on ? (e.since ? `登記：${new Date(e.since * 1000).toLocaleString()} 開啟；之前就在的設備不受影響` : "") : "登記：關閉"}
         <br>${e.monitor ? `監控：${new Date(e.msince * 1000).toLocaleString()} 開啟；電腦沒有監控回報 ${e.grace} 分鐘就停網` : "監控：關閉"}
-        ${st.time ? (st.ok === false ? `<br><span style="color:var(--err)">✖ ${esc(st.error || "")}</span>` : `<br>目前停網 ${(st.blocked || []).length} 台`) : ""}</td></tr>`; }).join("");
+        ${st.time ? (st.ok === false ? `<br><span style="color:var(--err)">✖ ${esc(st.error || "")}</span>` :
+          `<br>目前停網 ${(st.blocked || []).length} 台（路由器確認）` + (st.want && st.want.length > (st.blocked || []).length ? `，應停網 ${st.want.length} 台` : "")) : ""}
+        ${st.warn ? `<br><span style="color:var(--err)">⚠ ${esc(st.warn)}</span>` : ""}</td></tr>`; }).join("");
   $("#regcfg").innerHTML = `<details open style="margin-top:14px"><summary>設備登記（沒備註的手機 / 電腦）</summary><div style="margin-top:8px">
     <div class="wrap"><table><tbody>${rows}</tbody></table></div>
     <div class="row" style="display:flex;gap:8px;margin:8px 0"><button class="btn pri" id="en-save">儲存</button><a class="btn" href="/reg/poster" target="_blank" style="text-decoration:none">🖨 列印登記 QR 碼</a><span class="res" id="en-res"></span></div>

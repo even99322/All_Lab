@@ -33,6 +33,8 @@ from .server import Handler, HubHTTPError, route
 ROLES = {"student": "學生", "teacher": "老師", "guest": "訪客"}
 REG_PORT = 47680
 GRACE_DEFAULT = 15
+BLOCK_TRIES = 3                 # 1.0.64：送出停網後路由器還是「允許」→ 再送，3 次後標成「路由器沒有照做」
+BLOCK_RETRY_S = 1800            # 之後每 30 分鐘再試一次
 # 華碩 clientlist 的 type（www/client_function.js）
 ASUS_PHONE = {"33", "10", "28", "19", "9", "73", "21", "29", "20", "31", "32"}
 ASUS_PC = {"34", "14", "1", "72", "37", "35", "6", "38", "15", "30"}
@@ -317,6 +319,8 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     cfg0 = enforce_cfg(st, site)
     if cfg0["monitor"] and mac and kind == "computer" and d.get("kind") != "nas":
         out.update(_monitor_state(st, cfg0, d, mac, now))
+        if out["state"] == "due":
+            _block_progress(st, mac, d, out)
         return out
     if d.get("kind") in ("pc", "nas") or d.get("watched") is True or d.get("pc_known"):
         out["state"] = "ok"
@@ -332,8 +336,9 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
         return out
     x = _x(st)
     if mac in x["regblock"]:
-        out["state"] = "blocked"
+        out["state"] = "due"
         out["why"] = x["regblock"][mac].get("why", "")
+        _block_progress(st, mac, d, out)
         return out
     cfg = enforce_cfg(st, site)
     expired = mac in x["expired"]
@@ -354,6 +359,20 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     if expired:
         out["why"] = "expired"
     return out
+
+
+def _block_progress(st: Any, mac: str, d: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """1.0.64：該停網的設備 —— blocked（路由器確認擋了）/ due（還沒送、或送了路由器還沒回報）＋ failed（路由器沒照做）。"""
+    b = _x(st)["regblock"].get(mac)
+    if not b:
+        return
+    if str(d.get("allow") or "") == "Block" or (b.get("confirmed") and d.get("allow") != "Allow"):
+        out["state"] = "blocked"
+    elif b.get("failed"):
+        out["failed"] = True
+        out["tries"] = int(b.get("tries") or 1)
+    else:
+        out["sent"] = True
 
 
 def annotate(st: Any, site: str, devices: Iterable[Dict[str, Any]]) -> None:
@@ -452,22 +471,51 @@ def enforce_main(st: Any, cl: Any, devices: List[Dict[str, Any]]) -> Dict[str, A
     expire_guests(st)
     x = _x(st)
     ips = {norm_mac(d.get("mac")): str(d.get("ip") or "") for d in devices}
+    router = {norm_mac(d.get("mac")): str(d.get("allow") or "") for d in devices}   # 路由器自己說的 Allow / Block
     want = want_blocked(st, "main", devices)
     have = {m for m, b in x["regblock"].items() if b.get("site") == "main"}
-    res: Dict[str, Any] = {"time": st.now(), "blocked": sorted(want), "ok": True}
-    if not (set(want) - have) and not (have - set(want)):
+    now = st.now()
+    # 1.0.64：擋了以後看路由器的「附加裝置」有沒有真的變成 Block；離線（連不上了）也算擋住
+    redo = []
+    with st.lock:
+        for m in set(want) & have:
+            b = x["regblock"][m]
+            if router.get(m) == "Allow":
+                b.pop("confirmed", None)
+                tries = int(b.get("tries") or 1)
+                b["failed"] = tries >= BLOCK_TRIES
+                if tries < BLOCK_TRIES or now - float(b.get("t") or 0) > BLOCK_RETRY_S:
+                    redo.append(m)
+            elif not b.get("confirmed"):
+                b["confirmed"] = now
+                b.pop("failed", None)
+                st._dirty = True
+    confirmed = sorted(m for m in want if (x["regblock"].get(m) or {}).get("confirmed"))
+    failed = sorted(m for m in want if (x["regblock"].get(m) or {}).get("failed"))
+    res: Dict[str, Any] = {"time": now, "blocked": confirmed, "want": sorted(want), "failed": failed, "ok": True}
+    if failed:
+        res["warn"] = (f"路由器沒有照做：{len(failed)} 台已經送出停網 {BLOCK_TRIES} 次，路由器還是回報「允許」。"
+                       "請到路由器管理頁「進階 → 安全性 → 存取控制」確認有打開、封鎖清單裡有沒有這幾台")
+    if not (set(want) - have) and not (have - set(want)) and not redo:
+        st.status["netreg_main"] = res
         return res
     try:
-        if set(want) - have and not cl.block_enabled():
+        if (set(want) - have or redo) and not cl.block_enabled():
             raise RuntimeError("路由器的「存取控制」沒有開：請在設備表封鎖一次任何設備（會詢問是否開啟），或到路由器管理頁打開")
         for m in sorted(set(want) - have):
             if is_protected(st, "main", {"mac": m, "ip": ips.get(m, "")}):      # 1.0.62：最後再確認一次
                 continue
             cl.set_block(m, True)
             with st.lock:
-                x["regblock"][m] = {"site": "main", "t": st.now(), "why": want[m], "ip": ips.get(m, "")}
+                x["regblock"][m] = {"site": "main", "t": st.now(), "why": want[m], "ip": ips.get(m, ""), "tries": 1}
                 st._dirty = True
             _audit(st, "netreg-block", m)
+        for m in sorted(redo):
+            cl.set_block(m, True)
+            with st.lock:
+                b = x["regblock"][m]
+                b.update(t=st.now(), tries=int(b.get("tries") or 1) + 1)
+                st._dirty = True
         for m in sorted(have - set(want)):
             cl.set_block(m, False)
             with st.lock:
