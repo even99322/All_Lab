@@ -1,0 +1,30 @@
+import type { IconName } from "../components/primitives/Icon";
+import type { PublicPageId, WorkspacePageId } from "./routeDefinitions";
+
+export const pageIcons = {
+  home: "home",
+  about: "research",
+  pi: "user",
+  people: "people",
+  research: "research",
+  setup: "equipment",
+  publications: "book",
+  news: "bell",
+  resources: "folder",
+  contact: "mail",
+  dashboard: "grid",
+  software: "code",
+  academy: "book",
+  interactiveLab: "research",
+  video: "video",
+  equipment: "equipment",
+  workstations: "monitor",
+  announcements: "bell",
+  administration: "settings",
+  alumni: "people",
+  storage: "folder",
+  members: "user",
+  graduation: "school",
+  alumniRestore: "clock",
+  settings: "user",
+} satisfies Record<PublicPageId | WorkspacePageId, IconName>;

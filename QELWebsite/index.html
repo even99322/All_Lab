@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B1522" />
+    <!-- The preview stays out of search indexes until QEL approves a public domain. -->
+    <meta name="robots" content="noindex, nofollow" />
+    <meta property="og:site_name" content="QEL | Quantum Engineering Lab" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="QEL | Quantum Engineering Lab" />
+    <meta
+      property="og:description"
+      content="Quantum Engineering Lab website and Lab Academy development foundation."
+    />
+    <meta property="og:locale" content="en_US" />
+    <meta name="twitter:card" content="summary" />
+    <link rel="icon" type="image/svg+xml" href="/qel-mark.svg" />
+    <meta
+      name="description"
+      content="Quantum Engineering Lab — Website and Lab Academy development foundation."
+    />
+    <title>QEL | Quantum Engineering Lab</title>
+    <script>
+      (() => {
+        let mode = "dark";
+        let locale = "en";
+        try {
+          const stored = localStorage.getItem("qel-theme-mode");
+          if (stored === "light" || stored === "dark" || stored === "system")
+            mode = stored;
+          const savedLocale = localStorage.getItem("qel-language");
+          if (savedLocale === "zh-TW" || savedLocale === "en")
+            locale = savedLocale;
+        } catch {}
+        const dark =
+          mode === "dark" ||
+          (mode === "system" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        document.documentElement.lang = locale;
+        try {
+          document
+            .querySelector('meta[name="theme-color"]')
+            .setAttribute("content", dark ? "#0B1522" : "#F7F3EB");
+        } catch {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

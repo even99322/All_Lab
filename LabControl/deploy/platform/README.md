@@ -111,6 +111,35 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 剩 20 天以內控制台、系統狀態與站長首頁會警告——通常是 NAS 上的 Tailscale 停了或登出，到套件中心確認 Tailscale 在執行、已登入，
 再按控制台「立即檢查／取新憑證」。
 
+## 加上實驗室網站（1.0.67，只做一次）
+
+外網（不用 VPN）看得到的實驗室網站。對外只開 `qel-web` 這個容器：網站畫面、NAS 網站資料夾的內容、登入，
+還有論文與壁報的書目和檔案；Hub 的控制台、儀器、網路停網這些從外網完全碰不到。
+
+1. **Hub 先更新到 1.0.67**（控制台照常更新），它會建立 `data/web/`、`data/modules/qelweb/` 兩個資料夾。
+2. **建網站資料夾**：File Station → `ccuqel` → 新增資料夾「實驗室網站」，把站長給的 `實驗室網站` 內容整個放進去：
+   ```
+   實驗室網站/
+     site/content.json          成員、校友、老師、領域論文書目（改完重新整理網頁就生效）
+     site/public/people/…       照片；site/public/software-guides/… 說明 PDF
+     library/論文/學士|碩士|博士/  畢業論文：年[-月]_作者_題目.pdf
+     library/壁報/              壁報（PDF 或圖片），檔名同上
+     library/library.json       要改題目、作者、學位，或先不要列出（hidden）的檔
+   ```
+   資料夾不在 `/volume1/ccuqel/實驗室網站` 時，改 `docker-compose.yml` 裡 `web:` 的那一行路徑。
+3. **用新的 `docker-compose.yml`**（多了 `web:`）覆蓋 `docker/QELPlatform/docker-compose.yml` → Container Manager → 專案
+   `qelplatform` →「建置」。
+4. **放上網站**：控制台「從 GitHub 取得新版」會抓 `qelweb-v<版本>`（實驗室網站）；開著自動模式就會自己發佈。
+5. **內網測試**：開 `http://192.168.50.2:8780`。成員、老師、論文頁要看得到；`/workspace` 會要求用實驗室帳號（論文庫帳號）登入。
+6. **對外（有網域之後）**：
+   1. 網域的 DNS 交給 Cloudflare（免費方案）。
+   2. Cloudflare → Zero Trust → Networks → Tunnels →「Create a tunnel」→ Cloudflared → 取名 → 選 Docker，複製 token。
+   3. Public Hostname：網址填你要的（例如 `www.<網域>`），Service 填 `HTTP` ＋ `qel-web:8780`。**只指到 qel-web，不要指到 Hub（8765）或論文庫（8080）。**
+   4. 打開 `docker-compose.yml` 最後 `tunnel:` 那一段的註解，`TUNNEL_TOKEN` 貼上 token（只在 NAS 上填，不要提交到 git）→「建置」。
+   5. 不用在路由器或學校網路開任何埠：Tunnel 是 NAS 主動連到 Cloudflare。
+
+網站畫面（`/assets/…`）會被 Cloudflare 快取，訪客多也不太吃實驗室每天 100 GB 的流量；論文、壁報的檔案要登入、不快取。
+
 ## 之後的更新
 
 全部在 Monitor「發佈中心」：把 zip 拖進去 →「▶ 全部發佈」。
@@ -128,6 +157,9 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 |---|---|
 | 建置失敗 `Bind mount failed … does not exist` | compose 裡的路徑不存在：確認 docker 共用資料夾在 `/volume1`（File Station → 內容），或改成實際路徑 |
 | `container name "/paperlib" is already in use` | 舊專案沒清除乾淨：到「容器」頁刪除舊的 `paperlib` 容器（資料在資料夾裡，不會刪掉） |
+| 實驗室網站顯示「還沒有發佈」 | Hub 平台上還沒有 `qelweb`：控制台「從 GitHub 取得新版」；剛發佈最多等 30 秒 |
+| 網站的成員、照片是「示範」假資料 | NAS 網站資料夾的 `site/content.json` 沒放、放錯位置，或 JSON 格式壞掉（`web:` 的資料夾路徑要對） |
+| 網站登入一直說「登入服務尚未接上」 | `qel-web` 連不到 Hub：兩個容器要在同一個專案；Hub 要 1.0.67 以上 |
 | `qel-indexer` 一直重新啟動、紀錄有 `Bind mount failed …/.qel` | 數據集散地裡還沒有 `.qel` 資料夾，或數據集散地路徑不同 |
 | `qel-indexer` 一直重新啟動、紀錄一直出現「上次解析 … 時中斷」 | NAS 記憶體不夠，解析大的 HDF5 時被系統砍掉。Hub 1.0.63 起只換解析程序、容器不重開；仍然常出現時到「資源監控 → 記憶體」看誰用掉記憶體，或把 `LABHUB_INDEX_WORKER_MB` 調小 |
 | `/api/index/status` 回「NAS 上還沒有數據索引」 | `qel-indexer` 沒在執行或還在安裝套件：看容器紀錄 |

@@ -20,6 +20,7 @@
 | `HFSSTool/` | HFSS 自動化工具 | Python、PyQt6、PyAEDT |
 | `NetMeter/` | 流量監看（背景服務） | Python |
 | `QELApp/` | 量子工程平台桌面版（內嵌 Hub 網頁與論文庫、330 / VPN 兩條通道） | Python、PyQt6、QtWebEngine |
+| `QELWebsite/` | 實驗室對外網站（成員、老師、論文書目、工作區）；內容放 NAS，不進 repo | TypeScript、React、Vite |
 | `QELApp/android/` | 量子工程平台 Android 版（同樣的兩條通道、Hub 通知） | Java、Android WebView（不用 AndroidX） |
 
 各模組怎麼發佈、版本號和更新說明放哪裡，看 `RELEASING.md`。

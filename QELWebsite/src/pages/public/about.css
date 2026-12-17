@@ -1,0 +1,106 @@
+/* About QEL: the lab itself (research, team, capabilities, contact). */
+.about-lab__hero {
+  max-width: 48rem;
+  margin: 2.5rem 0 1.5rem;
+}
+.about-lab__hero h1 {
+  margin: 0 0 0.75rem;
+}
+.about-lab__statement {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.2rem, 2.4vw, 1.6rem);
+  font-weight: 600;
+}
+.about-lab__summary {
+  margin: 0 0 1rem;
+  color: var(--color-text-muted);
+}
+.about-lab__section {
+  margin-top: 3.5rem;
+  display: grid;
+  gap: 1.25rem;
+}
+.about-lab__interests {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.about-lab__interests li {
+  display: grid;
+  gap: 0.4rem;
+  align-content: start;
+  padding: 1.25rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.about-lab__index {
+  color: var(--color-accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+}
+.about-lab__interests h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.about-lab__interests p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.95rem;
+}
+.about-lab__team {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.about-lab__team li {
+  display: grid;
+  gap: 0.2rem;
+  padding: 1.1rem 1.25rem;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.about-lab__team strong {
+  font-size: clamp(2rem, 4vw, 2.6rem);
+  line-height: 1;
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+.about-lab__team span {
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+.about-lab__instruments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border);
+}
+.about-lab__instruments li {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.9rem 0.25rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.about-lab__instruments small {
+  color: var(--color-text-muted);
+}
+.about-lab__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.75rem;
+}
+.about-lab .overview-contact-card {
+  margin-top: 3.5rem;
+}

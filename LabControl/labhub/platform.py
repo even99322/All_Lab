@@ -81,11 +81,14 @@ DEFAULT_MODULES: Dict[str, Dict[str, Any]] = {
                               "背景監看網路與 HFSS 授權（每台電腦都要裝）",
                "note": "Windows：執行安裝程式，不用管理員；Mac：打開 .dmg，把 App 拖到「應用程式」；"
                        "Android：下載 APK 安裝（第一次要允許這個來源）。iPhone 用網頁版。之後程式會自己更新。"},
+    # 1.0.67：實驗室網站（QELWebsite_v<版本>.zip）：qel-web 容器直接拿最新一版對外提供，不在下載頁列出
+    "qelweb": {"name": "實驗室網站", "kind": "app", "hidden": True, "order": 94,
+               "description": "實驗室對外網站（qel-web 容器 → Cloudflare Tunnel）；內容在 NAS 的網站資料夾"},
 }
 #: 下載頁 /get 列出、不用登入就能下載的獨立程式
 APPS = ("qelapp", "labcontrol", "lablogviewer", "hfss")   # 1.0.18 模擬；1.0.54 桌面版；1.0.58 流量監看併進桌面版，不再列
 #: 1.0.50：內建的可發佈程式（發佈者可以被指定）；不用登入就能下載的內建代號；不能拿來登記的代號
-BUILTIN_PROGRAMS = ("qelapp", "labcontrol", "lablogviewer", "hfss", "netmeter", "setup", "llvpets")
+BUILTIN_PROGRAMS = ("qelapp", "labcontrol", "lablogviewer", "hfss", "netmeter", "setup", "llvpets", "qelweb")
 PUBLIC_BUILTIN = ("qelapp", "labcontrol", "lablogviewer", "setup", "llvpets", "hfss", "netmeter")
 PROTECTED_IDS = ("hub", "paperlib", "papers", "monitor", "launcher", "catalog", "nodes", "console", "admin",
                  "get", "api", "info", "watch", "feed", "mac", "publish")

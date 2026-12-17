@@ -1,0 +1,456 @@
+.login-perch {
+  --perch-size: 0px;
+  --perch-x: 0px;
+  --perch-y: 0px;
+  --perch-front-limit: 0px;
+  --perch-gaze-x: 0px;
+  --perch-gaze-y: 0px;
+  --perch-turn: 0deg;
+  --perch-motion: cubic-bezier(0.22, 0.72, 0.26, 1);
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 33rem);
+  min-width: 0;
+}
+
+.companion-layer {
+  position: absolute;
+  inline-size: var(--perch-size);
+  block-size: var(--perch-size);
+  left: var(--perch-x);
+  top: var(--perch-y);
+  pointer-events: none;
+  transition:
+    opacity 260ms ease,
+    translate 460ms var(--perch-motion);
+}
+.companion-layer--back {
+  z-index: 0;
+  filter: drop-shadow(0 10px 11px rgb(32 62 103 / 18%));
+}
+[data-theme="dark"] .companion-layer--back {
+  filter: drop-shadow(0 11px 12px rgb(0 7 18 / 48%));
+}
+.companion-layer--front {
+  z-index: 2;
+  clip-path: inset(
+    0 0
+      max(
+        0px,
+        calc(var(--perch-size) + var(--perch-y) - var(--perch-front-limit))
+      )
+      0
+  );
+}
+.login-perch[data-perch-placement="tucked"] .companion-layer {
+  opacity: 0;
+  translate: 0 15px;
+  visibility: hidden;
+}
+.companion-arrival,
+.companion-art {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+.companion-arrival {
+  animation: companion-peek-in 620ms var(--perch-motion) both;
+}
+.companion-art {
+  overflow: hidden;
+}
+.companion-art
+  :is(
+    .companion-head,
+    .companion-tail,
+    .companion-twin,
+    .companion-eyes,
+    .companion-hand,
+    .companion-shield,
+    .companion-orbit,
+    .enti-face
+  ) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.companion-head,
+.companion-hand,
+.companion-tail,
+.companion-shield,
+.enti-face {
+  transition:
+    transform 320ms var(--perch-motion),
+    opacity 220ms ease;
+}
+.companion-head {
+  transform: rotate(var(--perch-turn));
+}
+.companion-gaze {
+  transition: transform 240ms var(--perch-motion);
+  transform: translate(var(--perch-gaze-x), var(--perch-gaze-y));
+}
+.companion-closed,
+.companion-happy,
+.companion-worried,
+.companion-mark {
+  display: none;
+}
+/* Oryvelqa sheet: focus lines while typing the account, "?" on failure,
+   sparkles on success, worried eyes on failure. */
+[data-companion-state="account"] .mark-focus,
+[data-companion-state="locked"] .mark-focus,
+[data-companion-state="failure"] .mark-question,
+[data-companion-state="success"] .mark-joy {
+  display: block;
+}
+[data-companion-state="failure"] .companion-eyes {
+  display: none;
+}
+[data-companion-state="failure"] .companion-worried {
+  display: block;
+}
+.companion-shield {
+  opacity: 0;
+  transform: translateY(23px) scale(0.82);
+}
+.companion-float {
+  animation: companion-breathe 4.3s ease-in-out infinite;
+}
+.companion-orbit {
+  animation: companion-orbit-light 4.8s ease-in-out infinite;
+}
+.companion-twin {
+  animation: companion-breathe 4.1s ease-in-out infinite;
+}
+.companion-twin--down {
+  animation-delay: -1.15s;
+  animation-duration: 4.8s;
+}
+.companion-twin--up {
+  animation-delay: -0.35s;
+}
+.companion-twin--down .companion-eyes {
+  animation-delay: -2.15s;
+}
+/* Keep the same oscillation clock through focus and feedback changes. */
+.companion-float {
+  transform-origin: 100px 108px;
+}
+[data-companion="pola"] .companion-float {
+  animation: pola-drift 4.6s ease-in-out infinite;
+}
+[data-companion="enti"] .companion-float {
+  animation-duration: 5.8s;
+}
+.qubi-bead {
+  animation: qubi-orbit 7s ease-in-out infinite;
+}
+.spin-lean {
+  transition: transform 380ms var(--perch-motion);
+  transform: rotate(var(--perch-turn, 0deg));
+}
+[data-companion-state="account"] .spin-lean--down {
+  transform: translate(-2px, -3px) rotate(-7deg);
+}
+[data-companion-state="account"] .spin-lean--up {
+  transform: translate(0, -2px) rotate(-4deg);
+}
+[data-companion-state="failure"] .spin-lean--down {
+  transform: rotate(9deg);
+}
+[data-companion-state="failure"] .spin-lean--up {
+  transform: rotate(-8deg);
+}
+[data-companion-state="private"] .spin-lean {
+  transform: none;
+}
+.companion-eyes {
+  animation: companion-blink 8.6s ease-in-out infinite;
+}
+[data-companion="pola"] .companion-eyes {
+  animation-duration: 6.9s;
+}
+[data-companion="enti"] .companion-eyes {
+  animation-duration: 9.7s;
+}
+[data-companion-state="account"] .companion-head {
+  transform: translateY(-4px) rotate(-4deg);
+}
+[data-companion-state="locked"] .companion-head {
+  transform: translateY(-3px) rotate(-6deg);
+}
+[data-companion-state="failure"] .companion-head {
+  transform: rotate(-9deg);
+}
+[data-companion="enti"][data-companion-state="failure"] .companion-head {
+  transform: translateY(3px) rotate(-4deg);
+}
+/* User decision (2026-12-11, profile sheet): while the password is hidden the
+   companion watches normally; showing it makes it close and cover its eyes. */
+[data-companion-state="waiting"] .companion-eyes,
+[data-companion-state="success"] .companion-eyes,
+[data-companion-state="private"] .companion-eyes {
+  display: none;
+}
+[data-companion-state="waiting"] .companion-closed,
+[data-companion-state="private"] .companion-closed,
+[data-companion-state="success"] .companion-happy {
+  display: block;
+}
+[data-companion-state="waiting"] .companion-orbit {
+  animation-name: companion-pulse;
+  animation-duration: 1.9s;
+}
+[data-companion-state="success"] .companion-head {
+  transform: translateY(-4px) rotate(3deg);
+}
+[data-companion-state="success"] .spin-lean--down {
+  transform: translate(4px, -5px) rotate(7deg);
+}
+[data-companion-state="success"] .spin-lean--up {
+  transform: translate(-4px, -7px) rotate(-7deg);
+}
+[data-companion-state="success"] .qubi-right {
+  transform: translate(3px, -35px) rotate(32deg);
+}
+[data-companion-state="success"] .enti-cross {
+  transform: translateY(4px) rotate(-15deg) scale(1.03);
+}
+[data-companion-state="private"]
+  :is(
+    .companion-float,
+    .companion-twin,
+    .companion-orbit,
+    .companion-tail,
+    .qubi-bead
+  ) {
+  animation-play-state: paused;
+}
+[data-companion-state="private"] .companion-gaze {
+  transform: none;
+}
+[data-companion-state="private"] .companion-head {
+  transform: rotate(5deg);
+}
+/* Qubi rolls the paddles up from the panel edge, one hand leading. */
+.qubi-left,
+.qubi-right {
+  transition:
+    transform 460ms cubic-bezier(0.34, 0.03, 0.2, 1.05),
+    translate 350ms ease-out;
+}
+.qubi-right {
+  transition-delay: 45ms, 0ms;
+}
+[data-companion-state="private"] .qubi-left {
+  translate: 0 -52px;
+  transform: translateX(53px) rotate(-22deg) scale(1.12);
+}
+[data-companion-state="private"] .qubi-right {
+  translate: 0 -62px;
+  transform: translateX(-24px) rotate(20deg) scale(1.12);
+}
+/* Each twin reaches from its own side to the other visor. */
+.spin-up-guard {
+  transform: translate(55px, -10px) rotate(-36deg) scale(0.34);
+}
+.spin-down-guard {
+  transform: translate(-55px, 28px) rotate(36deg) scale(0.34);
+}
+.spin-up-guard,
+.spin-down-guard {
+  transition:
+    transform 480ms cubic-bezier(0.33, 0.02, 0.21, 1.04),
+    opacity 180ms ease;
+}
+.spin-down-guard {
+  transition-delay: 65ms, 35ms;
+}
+[data-companion-state="private"] .companion-shield {
+  opacity: 1;
+  transform: none;
+}
+/* Pola gathers the existing wave into a soft, opaque tail. */
+.pola-sweep,
+.pola-tail {
+  transform-origin: 100px 133px;
+  transition:
+    transform 520ms cubic-bezier(0.3, 0.04, 0.24, 1.05),
+    opacity 350ms ease;
+}
+.pola-tail {
+  transform: scale(0.96, 0.26);
+  opacity: 0.12;
+}
+.pola-wave {
+  transition:
+    transform 520ms ease,
+    stroke-width 400ms ease;
+  transform-origin: 100px 133px;
+}
+[data-companion-state="private"] .pola-sweep {
+  transform: translateY(-30px) rotate(2deg);
+}
+[data-companion-state="private"] .pola-tail {
+  transform: scale(1, 1.04);
+  opacity: 1;
+}
+[data-companion-state="private"] .pola-wave {
+  transform: scale(0.73, 0.38);
+  stroke-width: 4px;
+}
+/* Two arcs of one orbit share the same pivot and flight time.
+   Separate translation and roll so rapid reversals stay continuous. */
+.enti-lift,
+.enti-cross {
+  transform-box: view-box;
+  transform-origin: 100px 130px;
+}
+.enti-lift {
+  transition: transform 620ms cubic-bezier(0.36, 0.02, 0.22, 1.06);
+}
+.enti-cross {
+  transform: rotate(-31deg) scale(0.88, 0.95);
+  transition: transform 540ms cubic-bezier(0.32, 0.02, 0.23, 1);
+}
+[data-companion-state="private"] .enti-lift {
+  transform: translateY(-49px);
+}
+[data-companion-state="private"] .enti-cross {
+  transform: rotate(-2deg) scale(1.04, 1);
+}
+.enti-face .companion-mouth {
+  transform: translateY(2px);
+}
+[data-companion-state="private"] .enti-face .companion-closed {
+  opacity: 0.42;
+}
+[data-companion-state="private"][data-companion="pola"] .companion-head {
+  transform: translateY(4px) rotate(3deg) scale(0.97);
+}
+[data-perch-paused="true"] .companion-art * {
+  animation-play-state: paused;
+}
+/* This layer contains only companion artwork and can finish after route navigation. */
+.companion-exit {
+  position: fixed;
+  pointer-events: none;
+  z-index: 5;
+  animation: companion-exit 370ms cubic-bezier(0.4, 0, 0.62, 1) both;
+}
+.companion-exit .companion-layer {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  clip-path: none;
+}
+.companion-exit .companion-arrival {
+  animation: none;
+}
+
+@keyframes companion-peek-in {
+  0%,
+  13% {
+    opacity: 0;
+    transform: translateY(23px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes companion-breathe {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes pola-drift {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.012, 0.99);
+  }
+  50% {
+    transform: translateY(-4px) scale(0.985, 1.02);
+  }
+}
+@keyframes qubi-orbit {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(-33px, 1px);
+  }
+}
+@keyframes companion-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes companion-orbit-light {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes companion-blink {
+  0%,
+  36%,
+  39%,
+  73%,
+  76%,
+  100% {
+    transform: scaleY(1);
+  }
+  37.5%,
+  74.5% {
+    transform: scaleY(0.12);
+  }
+}
+@keyframes companion-fade {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes companion-exit {
+  to {
+    opacity: 0;
+    transform: translate(26px, -15px) scale(0.95);
+  }
+}
+@media (pointer: coarse), (max-width: 620px) {
+  .companion-layer--back,
+  [data-theme="dark"] .companion-layer--back {
+    filter: none;
+  }
+
+  .companion-orbit {
+    animation: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-exit {
+    animation: companion-fade 160ms ease both;
+  }
+  .companion-exit *,
+  .login-perch .companion-layer,
+  .login-perch .companion-layer * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.companion-alert-eye,
+[data-companion-state]:not([data-companion-state="idle"]) .companion-rest-eye {
+  display: none;
+}
+[data-companion-state]:not([data-companion-state="idle"]) .companion-alert-eye {
+  display: block;
+}

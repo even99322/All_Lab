@@ -1,0 +1,7 @@
+.local-lab-preview-notice {
+  padding-top: 1.25rem;
+  margin-bottom: 0;
+  color: var(--color-accent);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}

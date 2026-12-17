@@ -1,0 +1,224 @@
+.instrument-help {
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  margin-block: 2rem 0;
+  min-width: 0;
+}
+.instrument-help > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+  list-style: none;
+  min-height: 64px;
+}
+.instrument-help summary::-webkit-details-marker {
+  display: none;
+}
+.instrument-help > summary strong,
+.instrument-help > summary small {
+  display: block;
+}
+.instrument-help > summary small {
+  color: var(--color-text-muted);
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+}
+.instrument-help-mark {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  color: var(--color-accent);
+  flex: 0 0 auto;
+}
+.instrument-help-count {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.instrument-help-chevron {
+  color: var(--color-accent);
+}
+.instrument-help[open] > summary .instrument-help-chevron {
+  transform: rotate(180deg);
+}
+.instrument-help summary:focus-visible,
+.instrument-help a:focus-visible,
+.instrument-help button:focus-visible,
+.instrument-help input:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+.instrument-help-content {
+  border-top: 1px solid var(--color-border);
+  padding: 1rem;
+}
+.instrument-help-intro,
+.instrument-help-footnote {
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+  line-height: 1.65;
+  margin: 0 0 1rem;
+}
+.instrument-help-search {
+  max-width: 42rem;
+}
+.instrument-help-search label {
+  display: block;
+  font-size: 0.82rem;
+  margin-bottom: 0.4rem;
+}
+.instrument-help-search > div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.instrument-help-search input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-primary);
+  background: var(--color-bg);
+  font: inherit;
+  font-size: 16px;
+}
+.instrument-help-search button {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  background: transparent;
+  color: var(--color-accent);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.instrument-help-search [role="status"] {
+  margin: 0.4rem 0 0.75rem;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+}
+.instrument-help-list {
+  max-height: min(60svh, 36rem);
+  overflow-y: auto;
+  padding: 3px;
+  scroll-padding-block: 1rem;
+  scrollbar-gutter: stable;
+}
+.instrument-help-problem {
+  border-top: 1px solid var(--color-border);
+}
+.instrument-help-problem > summary {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0.65rem 0.5rem;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 550;
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+.instrument-help-problem > summary > span {
+  color: var(--color-accent);
+  flex: 0 0 auto;
+}
+.instrument-help-problem[open] > summary > span {
+  transform: rotate(45deg);
+}
+.instrument-help-answer {
+  padding: 0.25rem 0.5rem 1rem;
+  font-size: 0.86rem;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.instrument-help-answer h3 {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  color: var(--color-accent);
+  margin: 0 0 0.35rem;
+}
+.instrument-help-answer ol {
+  padding-left: 1.5rem;
+  margin: 0 0 1rem;
+}
+.instrument-help-answer li + li {
+  margin-top: 0.4rem;
+}
+.instrument-help-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+  margin-top: 0.6rem;
+}
+.instrument-help-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--color-accent);
+  text-underline-offset: 0.22em;
+}
+.instrument-help-empty {
+  color: var(--color-text-muted);
+  padding: 1rem 0.5rem;
+  line-height: 1.7;
+}
+.instrument-help-footnote {
+  font-size: 0.75rem;
+  margin: 0.9rem 0 0;
+}
+@media (max-width: 480px) {
+  .instrument-help > summary {
+    gap: 0.5rem;
+    padding: 0.75rem;
+  }
+  .instrument-help-content {
+    padding: 0.75rem;
+  }
+  .instrument-help-count {
+    font-size: 0.8rem;
+  }
+}
+
+.instrument-help-last-resort {
+  border-top: 2px solid var(--color-accent);
+  margin-top: 1rem;
+  padding: 1rem 0.5rem 0.5rem;
+  font-size: 0.86rem;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.instrument-help-last-resort__label {
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+.instrument-help-last-resort h3 {
+  margin: 0.25rem 0 0.6rem;
+  font-size: 1rem;
+  color: var(--color-accent);
+}
+.instrument-help-last-resort p {
+  margin: 0.6rem 0;
+}
+.instrument-help-last-resort strong {
+  font-weight: 600;
+}
+.instrument-help-last-resort a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--color-accent);
+  text-underline-offset: 0.22em;
+}

@@ -1,0 +1,228 @@
+/* Cool-down scene: the companion holds the inputs and the sign-in button. */
+.lock-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  animation: lock-bind 680ms cubic-bezier(0.22, 0.72, 0.26, 1.2) both;
+}
+.lock-scene[data-releasing] {
+  animation: lock-release 600ms ease-in both;
+}
+.lock-scene__art {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+/* the perched companion climbs down into the card (Enti stays perched) */
+.login-perch[data-companion-state="locked"] .companion-layer {
+  opacity: 0;
+  translate: 0 36px;
+}
+
+.lock-bubble {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 0.1rem;
+  min-width: 9rem;
+  margin: 0;
+  padding: 0.45rem 0.8rem;
+  border-radius: 1rem 1rem 1rem 0.3rem;
+  background: var(--color-surface, #16223a);
+  border: 1px solid var(--color-accent, #5fd3b8);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 28%);
+  font-size: 0.85rem;
+  line-height: 1.3;
+  animation: lock-bubble 2.6s ease-in-out infinite;
+}
+.lock-bubble time {
+  font-size: 1.15rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-accent, #5fd3b8);
+}
+
+/* Qubi */
+.lock-qubi-track,
+.lock-qubi-orbit {
+  fill: none;
+  stroke-linecap: round;
+}
+.lock-qubi-track {
+  stroke: #8fe9ff;
+  stroke-opacity: 0.18;
+  stroke-width: 2;
+}
+.lock-qubi-orbit {
+  stroke: #8fe9ff;
+  stroke-width: 3.2;
+  filter: drop-shadow(0 0 6px rgb(143 233 255 / 75%));
+  transition: stroke-dasharray 900ms linear;
+}
+.lock-actor,
+.lock-twin {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+.lock-qubi-actor {
+  animation: lock-hug 2.2s ease-in-out infinite;
+}
+
+/* Pola */
+.lock-pola-jelly {
+  fill: rgb(176 150 255 / 46%);
+  stroke: rgb(232 220 255 / 80%);
+  stroke-width: 1.4;
+  backdrop-filter: blur(1px);
+  transition: d 900ms ease;
+}
+.lock-pola-wave {
+  fill: none;
+  stroke: #ffb3e3;
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 4px rgb(255 160 220 / 60%));
+  animation: lock-wave 2.4s ease-in-out infinite;
+}
+.lock-pola-actor {
+  animation: lock-wobble 2.8s ease-in-out infinite;
+}
+
+/* Spin */
+.lock-spin-chain {
+  fill: none;
+  stroke: #cfe6ff;
+  stroke-width: 3;
+  stroke-dasharray: 3 7;
+  stroke-linecap: round;
+  animation: lock-march 1.6s linear infinite;
+}
+.lock-spin-knot {
+  fill: #0e1830;
+  stroke: #ffb3d6;
+  stroke-width: 2;
+}
+.lock-spin-shackle {
+  fill: none;
+  stroke: #e8f4ff;
+  stroke-width: 2.2;
+}
+.lock-spin-body {
+  fill: #e8f4ff;
+}
+.lock-twin {
+  animation: lock-bob 2.4s ease-in-out infinite;
+}
+.lock-twin-halo {
+  fill: none;
+  stroke-width: 2.6;
+}
+.lock-twin-z {
+  font: 700 14px system-ui;
+}
+
+/* Enti */
+.lock-enti {
+  transition: opacity 900ms linear;
+}
+.lock-enti-band {
+  fill: rgb(170 150 255 / 62%);
+  stroke: #c3d4ff;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.lock-enti-shine {
+  fill: none;
+  stroke: #f7f3ff;
+  stroke-opacity: 0.75;
+  stroke-width: 1;
+}
+/* Enti asleep on the button: eyes closed, gentle breathing, floating z's */
+.lock-enti-asleep .companion-eyes,
+.lock-enti-asleep .companion-worried {
+  display: none;
+}
+.lock-enti-asleep .companion-closed {
+  display: block;
+}
+.lock-actor .companion-mark {
+  display: none;
+}
+.lock-enti-actor {
+  animation: lock-breathe 3.2s ease-in-out infinite;
+}
+.lock-enti-z {
+  fill: #d9c9ff;
+  font: 700 15px system-ui;
+  animation: lock-z 2.4s ease-in-out infinite;
+}
+
+@keyframes lock-bind {
+  from {
+    opacity: 0;
+    transform: translateY(-22px) scale(1.03);
+  }
+}
+@keyframes lock-release {
+  to {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.98);
+  }
+}
+@keyframes lock-bubble {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes lock-hug {
+  50% {
+    transform: translateY(2px);
+  }
+}
+@keyframes lock-wave {
+  50% {
+    transform: translateX(6px);
+  }
+}
+@keyframes lock-wobble {
+  50% {
+    transform: scale(1.03, 0.97);
+  }
+}
+@keyframes lock-march {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+@keyframes lock-bob {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes lock-breathe {
+  50% {
+    transform: scale(1.03, 0.97);
+  }
+}
+@keyframes lock-z {
+  0% {
+    opacity: 0;
+    transform: translate(0, 4px);
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6px, -10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lock-scene,
+  .lock-scene * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

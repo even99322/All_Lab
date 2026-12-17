@@ -1,9 +1,10 @@
-# 量子工程平台：NAS 上「一個專案、四個容器」
+# 量子工程平台：NAS 上「一個專案、五個容器」（有網域後加 Cloudflare Tunnel 共六個）
 #
 #   paperlib               論文庫網站            http://<NAS>:8080
 #   labcontrol-hub         Hub（平台入口、量測中繼、手機看量測 /m）http://<NAS>:8765
 #   labcontrol-hub-agent   控制代理（更新 Hub 與論文庫，Monitor「發佈中心」用）  :8766
 #   qel-indexer            數據索引（1.0.4）：先算好數據集散地每個檔的資訊與預覽，讀檔程式隔著 VPN 也馬上打開
+#   qel-web                實驗室網站（1.0.67）：對外只開這個  http://<NAS>:8780
 #
 # 三個容器在同一個 Docker 網路，彼此用容器名稱連線（Hub → http://paperlib:8080），不經過 NAS 的 IP。
 # 資料都留在原本的資料夾：/volume1/docker/paperlib/data、/volume1/docker/LabControlHub/data。
@@ -115,3 +116,38 @@ services:
       - /volume1/docker/LabControlHub/data:/data
       - /volume1/ccuqel/數據集散地:/share:ro                 # 只讀：索引程式不會改數據
       - /volume1/ccuqel/數據集散地/.qel:/share_key           # 只有這個資料夾可寫（存取鑰匙）
+
+  # 1.0.67 實驗室網站（對外）：只提供網站畫面、NAS 網站資料夾的內容、登入、論文壁報書目與下載。
+  # Hub 本身不對外；外網經 Cloudflare Tunnel 只連到這個容器。內網先用 http://192.168.50.2:8780 測試。
+  # ⚠ 先在 NAS 建網站資料夾（下面用 /volume1/ccuqel/實驗室網站），裡面放 site/（content.json、照片）
+  #   與 library/（論文/學士|碩士|博士/、壁報/），說明見 deploy/platform/README.md「實驗室網站」。
+  web:
+    image: python:3.12-slim
+    container_name: qel-web
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "-m", "labhub.webgate"]
+    ports:
+      - "8780:8780"
+    environment:
+      WEBGATE_HUB: http://labcontrol-hub:8765
+      TZ: Asia/Taipei
+    volumes:
+      - /volume1/docker/LabControlHub/labhub:/app/labhub:ro
+      - /volume1/docker/LabControlHub/data/modules/qelweb:/site:ro      # 網站畫面（Hub 從 GitHub 抓的 qelweb）
+      - /volume1/docker/LabControlHub/data/web:/gate:ro                # 只掛這個資料夾：跟 Hub 之間的密碼
+      - /volume1/ccuqel/實驗室網站:/content:ro                          # 成員、照片、書目、論文壁報（唯讀）
+    depends_on:
+      - labhub
+
+  # 1.0.67 Cloudflare Tunnel（有網域之後才開）：Cloudflare → Zero Trust → Networks → Tunnels → 建立 → Docker，
+  # 複製 token 貼到下面，Public Hostname 的 Service 填 http://qel-web:8780（只指到網站入口，不要指到 Hub）。
+  # tunnel:
+  #   image: cloudflare/cloudflared:latest
+  #   container_name: qel-tunnel
+  #   restart: unless-stopped
+  #   command: ["tunnel", "--no-autoupdate", "run"]
+  #   environment:
+  #     TUNNEL_TOKEN: ""                     # 在 NAS 上填，不要提交到 git
+  #   depends_on:
+  #     - web

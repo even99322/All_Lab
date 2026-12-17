@@ -1,0 +1,90 @@
+# 實驗室網站（QELWebsite/）→ QELWebsite_v<版本>.zip（qel-module.json ＋ site/ 網站畫面）
+# 手動執行（Actions > Build QEL website > Run workflow）會建立 GitHub 發佈 qelweb-v<版本>；
+# Hub「從 GitHub 取得新版」抓到 NAS，qel-web 容器自動換成新版（Hub 1.0.67 起）。
+# 成員、照片、論文等內容不在這裡：放在 NAS 的網站資料夾（deploy/platform/README.md「實驗室網站」）。
+name: Build QEL website
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "建立 GitHub 發佈 qelweb-v<版本>"
+        type: boolean
+        default: true
+  pull_request:
+    paths: ["QELWebsite/**", ".github/workflows/qelweb.yml"]
+  push:
+    branches: [main]
+    paths: ["QELWebsite/**", ".github/workflows/qelweb.yml"]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: QELWebsite
+
+jobs:
+  build:
+    name: Test and build
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: QELWebsite/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npx vitest run --maxWorkers 2
+      - run: npm run build:site
+      - id: v
+        name: Package
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          notes=$(awk -v v="$v" '$0 ~ "^### v"v"$"{f=1;next} /^##/{f=0} f' README.md)
+          mkdir -p out/pkg
+          cp -r dist-review out/pkg/site
+          node -e "require('fs').writeFileSync('out/pkg/qel-module.json', JSON.stringify({id:'qelweb',version:process.argv[1],name:'實驗室網站',notes:process.argv[2]}))" "$v" "$notes"
+          (cd out/pkg && zip -qr "../QELWebsite_v$v.zip" .)
+          ls -l out
+          # 公開的 repo：打包結果裡不能有實驗室內部位址
+          if unzip -p "out/QELWebsite_v$v.zip" | grep -a -q -E "[a-z0-9-]+\.tail[0-9a-f]+\.ts\.net"; then
+            echo "::error::網站打包結果裡有不該公開的位址"; exit 1; fi
+      - uses: actions/upload-artifact@v5
+        with:
+          name: QELWebsite
+          path: QELWebsite/out/QELWebsite_v*.zip
+          retention-days: 14
+
+  release:
+    name: GitHub release
+    needs: [build]
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: out
+          merge-multiple: true
+      - name: Create / update release qelweb-v${{ needs.build.outputs.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.build.outputs.version }}"
+          tag="qelweb-v$v"
+          notes=$(awk -v v="$v" '$0 ~ "^### v"v"$"{f=1;next} /^##/{f=0} f' QELWebsite/README.md)
+          printf '實驗室網站 %s\n\n%s\n' "$v" "$notes" > notes.md
+          ls -l out
+          if gh release view "$tag" >/dev/null 2>&1; then gh release upload "$tag" out/* --clobber
+          else gh release create "$tag" out/* --title "實驗室網站 $v" --notes-file notes.md --target "$GITHUB_SHA"; fi

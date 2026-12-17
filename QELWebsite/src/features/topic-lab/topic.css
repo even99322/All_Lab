@@ -1,0 +1,89 @@
+/* Bandgap / GSE extras on top of ep.css. */
+.topic-theory-section {
+  display: grid;
+  gap: 0.5rem;
+}
+.topic-band-strip {
+  margin: 0;
+}
+.topic-band-strip svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.topic-band-strip text {
+  fill: var(--color-text-muted);
+  font: 10px var(--font-mono, ui-monospace, monospace);
+}
+.topic-band-pass {
+  fill: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+.topic-band-gap {
+  fill: color-mix(in srgb, var(--color-info) 45%, transparent);
+}
+.topic-band-cursor {
+  stroke: var(--color-warning);
+  stroke-width: 2.5;
+}
+.topic-band-strip figcaption,
+.topic-phasor figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.72rem;
+  color: var(--color-text-secondary);
+}
+.topic-key::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  margin-right: 0.4rem;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+.topic-key-pass::before {
+  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+.topic-key-gap::before {
+  background: color-mix(in srgb, var(--color-info) 55%, transparent);
+}
+.topic-gse-scene {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: center;
+}
+.topic-phasor {
+  margin: 0;
+}
+.topic-phasor svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.topic-phasor text {
+  fill: var(--color-text-secondary);
+  font: 11px var(--font-mono, ui-monospace, monospace);
+}
+.topic-phasor .axis {
+  stroke: var(--color-border-strong);
+}
+.topic-phasor .arm {
+  stroke: var(--color-accent);
+  stroke-width: 2.5;
+}
+.topic-phasor .sum {
+  stroke: var(--color-warning);
+  stroke-width: 3;
+}
+@media (max-width: 720px) {
+  /* Keep the phasor beside the board so the pinned scene stays short. */
+  .topic-gse-scene {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 0.3rem;
+  }
+  .topic-phasor figcaption {
+    display: none;
+  }
+}
