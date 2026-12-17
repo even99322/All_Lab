@@ -271,3 +271,28 @@ def test_switch_between_remembered_accounts(hub, tmp_path, qapp):
         assert w._section_visible("console")
     finally:
         close(w)
+
+
+def test_manual_update_check_in_user_menu(hub, tmp_path, qapp, monkeypatch):
+    """0.3.7：帳號選單（設定、關於、結束程式那邊）有「檢查更新…」，沒有新版時說明原因。"""
+    from PyQt6.QtWidgets import QMessageBox
+
+    from qelapp import update as upd
+
+    w, _ = make_window(hub, tmp_path)
+    try:
+        names = [a.text() for a in w.user_menu.actions()]
+        i = names.index("檢查更新…")
+        assert names[i - 1] == "設定…" and names[i + 1].startswith("關於") and "結束程式" in names
+        shown = []
+        monkeypatch.setattr(QMessageBox, "information", lambda *a: shown.append(a[2]))
+        monkeypatch.setattr(upd, "check_detail", lambda cl, *a: (None, "已經是最新版（這台 0.3.7，Hub 上是 0.3.7）"))
+        w.check_update_now()
+        assert until(lambda: shown) and "已經是最新版" in shown[0] and not w.b_update.isVisible()
+        opened = []
+        monkeypatch.setattr(type(w), "_update_dialog", lambda self: opened.append(self.update_info["version"]))
+        monkeypatch.setattr(upd, "check_detail", lambda cl, *a: ({"version": "9.9.9", "notes": "", "file": {}}, ""))
+        w.check_update_now()
+        assert until(lambda: opened) and opened == ["9.9.9"] and "9.9.9" in w.b_update.text()
+    finally:
+        close(w)

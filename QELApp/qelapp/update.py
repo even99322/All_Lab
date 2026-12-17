@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from . import APP_ID, __version__
 from .hub import HubClient, HubError
@@ -57,18 +57,30 @@ def pick_download(app: Dict[str, Any], plat: str, arch: str = "") -> Optional[Di
 
 def check(client: HubClient, version: str = __version__, plat: str = "") -> Optional[Dict[str, Any]]:
     """有比 version 新、而且有這個平台安裝檔的版本 → {version, notes, file}；沒有 → None。"""
+    return check_detail(client, version, plat)[0]
+
+
+PLAT_TEXT = {"windows": "Windows", "macos": "macOS"}
+
+
+def check_detail(client: HubClient, version: str = __version__,
+                 plat: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
+    """0.3.7：手動「檢查更新」——(新版資訊, "") 或 (None, 為什麼沒有新版)。"""
     try:
         r = client.app_info(APP_ID, version)
-    except HubError:
-        return None
+    except HubError as e:
+        return None, f"連不到 Hub：{e}"
     app = (r or {}).get("app") or {}
     v = str(app.get("installer_version") or app.get("version") or "")
-    if not v or not newer(v, version):
-        return None
-    f = pick_download(app, plat or platform_key())
+    if not v:
+        return None, "Hub 上還沒有桌面版的安裝檔（站長要先在「發佈程式」放上去，或從 GitHub 取得新版）"
+    if not newer(v, version):
+        return None, f"已經是最新版（這台 {version}，Hub 上是 {v}）"
+    plat = plat or platform_key()
+    f = pick_download(app, plat)
     if not f:
-        return None
-    return {"version": v, "notes": str(app.get("notes") or ""), "file": f}
+        return None, f"Hub 上有新版 {v}，但還沒有 {PLAT_TEXT.get(plat, plat or '這個系統')} 的安裝檔，晚一點再試"
+    return {"version": v, "notes": str(app.get("notes") or ""), "file": f}, ""
 
 
 def download(base: str, f: Dict[str, Any], dest: Optional[Path] = None,
