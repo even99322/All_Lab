@@ -68,6 +68,7 @@ public class MainActivity extends Activity {
             {"papers", "論文庫", "@paperlib", "", "數據與論文"},
             {"network", "網路用量", "/network", "", "網路與授權"},
             {"licenses", "HFSS 授權", "/licenses", "", "網路與授權"},
+            {"printer", "3D 列印", "/printer", "", "網路與授權"},
             {"notify", "通知", "/notify", "", "平台"},
             {"home", "模塊下載", "/portal#/", "", "平台"},
             {"versions", "版本紀錄", "/versions", "", "平台"},

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D 列印</title>
+<style>
+  :root { --bg:#f3f4f6; --card:#fff; --text:#1c1f24; --muted:#6b7280; --line:#e2e5e9; --soft:#eef0f3;
+          --accent:#1971c2; --accent-soft:#e7f1fb; --ok:#2b8a3e; --warn:#e67700; --err:#e03131; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0e1116; --card:#151a21; --text:#e9ecef; --muted:#8b939d; --line:#2a313b; --soft:#1c222b;
+            --accent:#4dabf7; --accent-soft:#16283a; --ok:#40c057; --warn:#ffa94d; --err:#ff6b6b; }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); }
+  body { font:14px/1.45 -apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:12px 14px 40px; }
+  h1 { font-size:20px; margin:4px 0 4px; } h2 { font-size:16px; margin:0; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:12px 0; }
+  .head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .sp { flex:1; }
+  .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:700; background:var(--soft); }
+  .pill.ok { background:var(--ok); color:#fff; } .pill.warn { background:var(--warn); color:#fff; } .pill.err { background:var(--err); color:#fff; }
+  .pill.acc { background:var(--accent); color:#fff; }
+  .stats { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0; }
+  .stat { background:var(--soft); border-radius:10px; padding:8px 12px; min-width:120px; }
+  .stat .v { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; } .stat .k { color:var(--muted); font-size:12px; }
+  .bar { height:8px; border-radius:4px; background:var(--soft); overflow:hidden; margin-top:6px; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .btn { border:1px solid var(--line); background:var(--soft); color:var(--text); border-radius:8px; padding:5px 12px; font:inherit; cursor:pointer; }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .btn.pri { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn.red { background:var(--err); border-color:var(--err); color:#fff; font-weight:700; }
+  .btn.sm { padding:2px 8px; font-size:12px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  input[type=text] { font:inherit; padding:4px 8px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--text); }
+  details summary { cursor:pointer; color:var(--muted); }
+  pre.log { max-height:260px; overflow:auto; background:var(--soft); border-radius:8px; padding:8px; font-size:12px; white-space:pre-wrap; }
+  .note { background:var(--accent-soft); border-radius:10px; padding:8px 12px; font-size:13px; }
+  .err { color:var(--err); }
+</style>
+</head>
+<body>
+<!--QEL-NAV-->
+<main>
+  <h1>3D 列印</h1>
+  <p class="note">印表機一次只讓一台裝置連線，所以平台由一台「代連電腦」統一連，大家在這裡排隊用：按「我要使用」拿到使用權才能送檔、開始 / 暫停 / 停止
+    （10 分鐘沒動作會自動放開）。沒有人開著這頁、也沒有人拿使用權時，代連電腦會放開印表機，原本的 PingWifi 照樣可以連。</p>
+  <div id="list"><p class="muted">讀取中…</p></div>
+  <div id="cfg"></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : (n || 0) + " B";
+const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? Math.round(s) + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分前" : new Date(t * 1000).toLocaleString(); };
+const OPN = {refresh: "重新讀取", print: "列印", pause: "暫停", resume: "繼續", stop: "停止", delete: "刪除", estop: "緊急停止", upload: "送檔"};
+let D = null, busy = false;
+async function api(url, opt = {}) {
+  const init = {credentials: "same-origin", method: opt.method || "GET", headers: {}};
+  if (opt.json !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opt.json); }
+  if (opt.body !== undefined) init.body = opt.body;
+  const r = await fetch(url, init);
+  if (r.status === 401) { location.href = "/login?next=/printer"; throw new Error("未登入"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+function conn(p) {
+  const st = p.status;
+  if (!p.bridge) return `<span class="pill warn">還沒設定代連電腦</span>`;
+  if (!p.bridge_online) return `<span class="pill err">代連電腦（${esc(p.bridge)}）沒開桌面版</span>`;
+  if (!st) return `<span class="pill">等代連電腦回報…</span>`;
+  if (st.by_other) return `<span class="pill warn">被 ${esc(st.by_other)} 連著（PingWifi？）</span>`;
+  if (st.error && !st.connected) return `<span class="pill err" title="${esc(st.error)}">連不到印表機</span>`;
+  return st.connected ? `<span class="pill ok">已連上</span>` : `<span class="pill">沒連（沒人在用）</span>`;
+}
+function card(p) {
+  const st = p.status || {}, s = st.state || {}, info = st.info || {}, mine = p.mine, owner = D.owner;
+  const printing = s.printing, pct = Math.max(0, Math.min(100, +s.progress || 0));
+  const lease = p.lease ? (mine ? `<span class="pill acc">你在使用</span> <button class="btn sm" data-act="release" data-p="${p.id}">放開</button>`
+      : `<span class="pill warn">${esc(p.lease.name || p.lease.user)} 在使用</span>` + (owner ? ` <button class="btn sm" data-act="force" data-p="${p.id}">站長收回</button>` : ""))
+    : `<button class="btn pri" data-act="take" data-p="${p.id}">我要使用</button>`;
+  const dis = mine ? "" : " disabled";
+  const files = (st.files || []).filter((f) => !f.dir);
+  const sending = st.sending && st.sending.name ? `<div class="row small">送檔中：${esc(st.sending.name)} ${Math.round(+st.sending.pct || 0)}%
+    <div class="bar" style="flex:1"><i style="width:${Math.round(+st.sending.pct || 0)}%"></i></div></div>` : "";
+  return `<div class="card" data-id="${p.id}">
+    <div class="head"><h2>${esc(p.name)}</h2>${conn(p)}${p.stale ? ' <span class="pill warn">資料過舊</span>' : ""}<span class="sp"></span>${lease}</div>
+    <div class="stats">
+      <div class="stat"><div class="v">${printing ? "列印中" : s.paused ? "暫停" : st.connected ? "待機" : "—"}</div><div class="k">${esc(s.file || info.machine || "")}</div>
+        ${printing ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
+      <div class="stat"><div class="v">${printing ? pct + "%" : "—"}</div><div class="k">進度${s.elapsed_min ? "・已印 " + s.elapsed_min + " 分" : ""}</div></div>
+      <div class="stat"><div class="v">${s.nozzle ?? "—"}°C</div><div class="k">噴頭</div></div>
+      <div class="stat"><div class="v">${s.bed ?? "—"}°C</div><div class="k">熱床</div></div>
+    </div>
+    <div class="row">
+      <button class="btn" data-op="pause" data-p="${p.id}"${dis}>⏸ 暫停</button>
+      <button class="btn" data-op="resume" data-p="${p.id}"${dis}>▶ 繼續</button>
+      <button class="btn" data-op="stop" data-p="${p.id}"${dis}>⏹ 停止列印</button>
+      <button class="btn" data-op="refresh" data-p="${p.id}"${dis}>↻ 重新讀取 SD 卡</button>
+      <span class="sp"></span>
+      <button class="btn red" data-op="estop" data-p="${p.id}" title="馬上停住所有動作（任何人都能按）">緊急停止</button>
+    </div>
+    <div class="row">
+      <input type="file" accept=".gcode,.gco,.g" id="f-${p.id}"${dis}>
+      <label class="small"><input type="checkbox" id="pr-${p.id}"${dis}> 送完直接列印</label>
+      <button class="btn pri" data-act="upload" data-p="${p.id}"${dis}>⬆ 送到 SD 卡</button>
+      <span class="small muted" id="up-${p.id}"></span>
+    </div>
+    ${sending}
+    <details${files.length ? " open" : ""}><summary>SD 卡（${files.length} 個檔）</summary>
+      <table><thead><tr><th>檔名</th><th>大小</th><th></th></tr></thead><tbody>
+      ${files.map((f) => `<tr><td>${esc(f.name)}</td><td>${kb(f.size)}</td><td style="text-align:right">
+        <button class="btn sm" data-op="print" data-name="${esc(f.name)}" data-p="${p.id}"${dis}>列印</button>
+        <button class="btn sm" data-op="delete" data-name="${esc(f.name)}" data-p="${p.id}"${dis}>刪除</button></td></tr>`).join("")
+        || `<tr><td colspan="3" class="muted">${st.connected ? "沒有檔案（或還沒讀取）" : "連上印表機後才看得到"}</td></tr>`}
+      </tbody></table></details>
+    <details><summary>指令紀錄${p.queue.length ? `（${p.queue.length} 個等待中）` : ""}</summary>
+      <table><tbody>${p.queue.map((c) => `<tr><td>⏳ ${OPN[c.op] || c.op} ${esc(c.name || "")}</td><td>${esc(c.by)}</td><td>${ago(c.t)}</td></tr>`).join("")}
+      ${p.results.map((c) => `<tr><td>${c.ok ? "✔" : "✖"} ${OPN[c.op] || c.op} ${esc(c.name || "")}</td><td>${esc(c.by)}</td>
+        <td>${ago(c.done)}${c.msg ? ` <span class="${c.ok ? "muted" : "err"} small">${esc(c.msg)}</span>` : ""}</td></tr>`).join("")}</tbody></table></details>
+    <details><summary>通訊紀錄（除錯用）</summary><pre class="log">${esc((st.log || []).join("\n")) || "（沒有）"}</pre>
+      ${st.error ? `<p class="err small">${esc(st.error)}</p>` : ""}</details>
+    <p class="small muted">印表機 ${esc(p.ip)}・代連電腦 ${esc(p.bridge || "—")}${info.firmware ? "・韌體 " + esc(info.firmware) : ""}${st.t ? "・" + ago(st.t) + "更新" : ""}</p>
+  </div>`;
+}
+function cfgView() {
+  if (!D.owner) { $("#cfg").innerHTML = ""; return; }
+  const rows = D.printers.map((p) => [p.id, p.name, p.ip, p.bridge]);
+  if (!rows.length) rows.push(["p200", "P200（328）", "", ""]);
+  $("#cfg").innerHTML = `<div class="card"><details${D.printers.length ? "" : " open"}><summary><b>設定（站長）</b></summary>
+    <p class="small muted">代連電腦：跟印表機在同一個網路（328）、一直開著量子工程平台桌面版、有登入的那台電腦的電腦名稱（Windows「設定 → 系統 → 系統資訊」的裝置名稱）。</p>
+    <table><thead><tr><th>代號</th><th>名稱</th><th>印表機 IP</th><th>代連電腦</th></tr></thead><tbody id="cfgrows">
+    ${rows.map((r) => `<tr>${r.map((v) => `<td><input type="text" value="${esc(v)}"></td>`).join("")}</tr>`).join("")}</tbody></table>
+    <div class="row"><button class="btn" id="cfgadd">＋ 一台</button><button class="btn pri" id="cfgsave">儲存</button><span id="cfgmsg" class="small"></span></div></details></div>`;
+  $("#cfgadd").onclick = () => { const tr = document.createElement("tr"); tr.innerHTML = "<td><input type=text></td>".repeat(4); $("#cfgrows").appendChild(tr); };
+  $("#cfgsave").onclick = async () => {
+    const printers = [...document.querySelectorAll("#cfgrows tr")].map((tr) => [...tr.querySelectorAll("input")].map((i) => i.value.trim()))
+      .filter((v) => v[2]).map(([id, name, ip, bridge]) => ({id, name, ip, bridge}));
+    try { await api("/api/printer/config", {method: "PUT", json: {printers}}); $("#cfgmsg").textContent = "已儲存"; load(true); }
+    catch (e) { $("#cfgmsg").textContent = e.message; }
+  };
+}
+async function load(force) {
+  if (busy || (document.hidden && !force)) return;
+  try {
+    D = await api("/api/printer");
+    const open = new Set([...document.querySelectorAll("details[open]")].map((d) => d.closest(".card")?.dataset.id + d.querySelector("summary").textContent.slice(0, 4)));
+    $("#list").innerHTML = D.printers.length ? D.printers.map(card).join("") :
+      `<p class="muted">還沒有設定印表機${D.owner ? "：在下面「設定」加一台。" : "，請站長設定。"}</p>`;
+    document.querySelectorAll("#list details").forEach((d) => { if (open.has(d.closest(".card")?.dataset.id + d.querySelector("summary").textContent.slice(0, 4))) d.open = true; });
+    if (force || !$("#cfgrows")) cfgView();
+  } catch (e) { $("#list").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-op],button[data-act]");
+  if (!b) return;
+  const pid = b.dataset.p, op = b.dataset.op, act = b.dataset.act;
+  try {
+    busy = true;
+    if (act === "take") await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: true}});
+    else if (act === "release") await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: false}});
+    else if (act === "force") { if (!confirm("收回使用權？")) return; await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: true, force: true}}); }
+    else if (act === "upload") {
+      const f = document.getElementById("f-" + pid).files[0];
+      if (!f) { alert("先選一個 .gcode 檔"); return; }
+      const pr = document.getElementById("pr-" + pid).checked;
+      document.getElementById("up-" + pid).textContent = "上傳到 Hub…";
+      await api(`/api/printer/${pid}/upload?name=${encodeURIComponent(f.name)}&print=${pr ? 1 : 0}`, {method: "PUT", body: f});
+      document.getElementById("up-" + pid).textContent = "已上傳，代連電腦接著送進 SD 卡";
+    } else {
+      if (op === "stop" && !confirm("停止列印？")) return;
+      if (op === "delete" && !confirm(`刪除 SD 卡上的「${b.dataset.name}」？`)) return;
+      if (op === "estop" && !confirm("緊急停止會馬上停住印表機（之後要重新開機）。確定？")) return;
+      await api(`/api/printer/${pid}/cmd`, {method: "POST", json: {op, name: b.dataset.name}});
+    }
+  } catch (e) { alert(e.message); }
+  finally { busy = false; load(true); }
+});
+load(true);
+setInterval(load, 3000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(true); });
+</script>
+</body>
+</html>

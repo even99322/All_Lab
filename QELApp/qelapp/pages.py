@@ -24,7 +24,8 @@ GROUPS: List[tuple] = [
                    Section("papers", "論文庫", PAPERLIB),
                    Section("gptexport", "論文匯出", "/gptexport")]),
     ("網路與授權", [Section("network", "網路用量", "/network"),
-                   Section("licenses", "HFSS 授權", "/licenses")]),
+                   Section("licenses", "HFSS 授權", "/licenses"),
+                   Section("printer", "3D 列印", "/printer")]),          # 0.3.8：328 的 P200
     ("平台", [Section("notify", "通知", "/notify"),          # 0.3.1：量測 / 模擬結束通知（桌面版用系統通知顯示）
               Section("home", "模塊下載", "/portal#/"),
               Section("versions", "版本紀錄", "/versions"),
