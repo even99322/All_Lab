@@ -409,3 +409,77 @@ def test_allow_list_ips_are_never_blocked(tmp_path):
     with pytest.raises(HubHTTPError):
         nr.set_allow(st, "main", "192.168.50.300")
     assert nr.set_allow(st, "main", "") == [] and nr.allow_lines(st, "main") == []
+
+
+class HonestNG(NG):
+    """1.0.64：路由器的「附加裝置」照實回報 Allow / Block；ignore=True → 收到停網但不照做（還是 Allow）。"""
+
+    def __init__(self, xml, ignore=False):
+        super().__init__(xml)
+        self.ignore = ignore
+        self.blocked = set()
+
+    def set_block(self, mac, on):
+        super().set_block(mac, on)
+        if not self.ignore:
+            (self.blocked.add if on else self.blocked.discard)(mac.upper())
+
+    def attached_devices(self):
+        out = self.r.attached_devices()
+        for d in out:
+            d["allow"] = "Block" if d["mac"].upper() in self.blocked else "Allow"
+        return out
+
+
+def _pc_setup(tmp_path, ignore):
+    xml = XML2.replace("</NewAttachDevice>", """<Device><IP>192.168.50.30</IP><Name>DESKTOP-ABC123</Name><MAC>10:00:00:00:00:30</MAC>
+<ConnectionType>wired</ConnectionType><AllowOrBlock>Allow</AllowOrBlock><DeviceTypeNameV2>Desktop</DeviceTypeNameV2></Device>
+</NewAttachDevice>""")
+    clk = Clock()
+    st = nu.NetUsage(tmp_path, now=clk)
+    st.cfg["router"].update(host="192.0.2.1", enabled=True)
+    st.cfg["nas"]["host"] = "192.168.50.2"
+    ng = HonestNG(xml, ignore)
+    st.poll_router(ng)
+    nr.set_enforce(st, "main", False, 15, monitor=True)
+    clk.t += 16 * 60
+    return st, ng, clk
+
+
+def _state(st, mac="10:00:00:00:00:30"):
+    return {d["mac"]: d for d in st.recent_view(600)["devices"] if d.get("mac")}[mac]["reg"]
+
+
+def test_blocked_is_shown_only_after_the_router_confirms(tmp_path):
+    st, ng, clk = _pc_setup(tmp_path, ignore=False)
+    st.poll_router(ng)                                      # 送出停網
+    assert ng.calls == [("block", "10:00:00:00:00:30")]
+    s = _state(st)
+    assert s["state"] == "due" and s.get("sent") and not s.get("failed")
+    assert st.status["netreg_main"]["blocked"] == [] and st.status["netreg_main"]["want"] == ["10:00:00:00:00:30"]
+    clk.t += 120
+    st.poll_router(ng)                                      # 路由器回報 Block → 確認
+    assert _state(st)["state"] == "blocked" and st.status["netreg_main"]["blocked"] == ["10:00:00:00:00:30"]
+    assert ng.calls == [("block", "10:00:00:00:00:30")]     # 確認了就不再送
+
+
+def test_router_that_ignores_the_block_is_retried_and_reported(tmp_path):
+    st, ng, clk = _pc_setup(tmp_path, ignore=True)
+    for _ in range(4):
+        st.poll_router(ng)
+        clk.t += 120
+    blocks = [c for c in ng.calls if c[0] == "block"]
+    assert len(blocks) == nr.BLOCK_TRIES                    # 送了 3 次就停，不一直打路由器
+    s = _state(st)
+    assert s["state"] == "due" and s["failed"] and s["tries"] == nr.BLOCK_TRIES
+    res = st.status["netreg_main"]
+    assert res["failed"] == ["10:00:00:00:00:30"] and "路由器沒有照做" in res["warn"] and res["blocked"] == []
+    clk.t += nr.BLOCK_RETRY_S + 1
+    st.poll_router(ng)                                      # 30 分鐘後再試一次
+    assert len([c for c in ng.calls if c[0] == "block"]) == nr.BLOCK_TRIES + 1
+    ng.ignore = False                                        # 修好路由器的存取控制
+    clk.t += nr.BLOCK_RETRY_S + 1
+    st.poll_router(ng)
+    clk.t += 120
+    st.poll_router(ng)
+    assert _state(st)["state"] == "blocked" and not st.status["netreg_main"]["failed"]
