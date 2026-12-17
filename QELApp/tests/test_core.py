@@ -120,6 +120,13 @@ def test_update_decision():
     assert upd.check(Cl({"app": app}), "0.2.0", "windows") is None                    # 已經是最新
     assert upd.check(Cl({"app": dict(app, downloads=[])}), "0.1.0", "windows") is None
     assert upd.check(Cl(HubError(404, "沒有這個程式")), "0.1.0", "windows") is None    # Hub 還沒登記
+    # 0.3.7：手動「檢查更新」說得出為什麼沒有新版
+    assert upd.check_detail(Cl({"app": app}), "0.1.0", "windows")[1] == ""
+    assert "已經是最新版" in upd.check_detail(Cl({"app": app}), "0.2.0", "windows")[1]
+    assert "macOS" in upd.check_detail(Cl({"app": dict(app, downloads=[d for d in app["downloads"] if d["platform"] != "macos"])}),
+                                       "0.1.0", "macos")[1]
+    assert "連不到 Hub" in upd.check_detail(Cl(HubError(500, "x")), "0.1.0", "windows")[1]
+    assert "還沒有桌面版" in upd.check_detail(Cl({"app": {}}), "0.1.0", "windows")[1]
 
 
 def test_login_store_and_settings(tmp_path, monkeypatch):

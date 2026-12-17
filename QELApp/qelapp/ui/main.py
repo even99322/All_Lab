@@ -275,6 +275,7 @@ class MainWindow(QMainWindow):
             self.a_notify.setChecked(bool(self.s["notify_measure"]))
             self.a_notify.toggled.connect(self._toggle_notify)
             tm.addSeparator()
+            tm.addAction("檢查更新…", self.check_update_now)
             tm.addAction("結束", self.ask_quit)
             self.tray.setContextMenu(tm)
             self.tray.activated.connect(lambda r: self.show_front()
@@ -800,6 +801,7 @@ class MainWindow(QMainWindow):
         else:
             um.addAction("登入…", lambda: self.ask_login())
         um.addAction("設定…", self._settings)
+        um.addAction("檢查更新…", self.check_update_now)
         um.addAction(f"關於（{APP_NAME} {__version__}）", self._about)
         um.addSeparator()
         um.addAction("結束程式", self.ask_quit)
@@ -901,7 +903,11 @@ class MainWindow(QMainWindow):
             return
         cl = HubClient(self.client.base, self.client.token)
 
-        def done(info, e) -> None:
+        def done(res, e) -> None:
+            info, why = res if e is None and res else (None, "連不到 Hub")
+            if info is None and why.startswith("連不到"):     # 0.3.7：剛開機、VPN 還沒連上 → 5 分鐘後再查（以前要等 1 小時）
+                QTimer.singleShot(5 * 60_000, self.check_update)
+                return
             self.update_info = info
             if info:
                 self.b_update.setText(f"更新到 {info['version']}")
@@ -912,7 +918,27 @@ class MainWindow(QMainWindow):
                                           QSystemTrayIcon.MessageIcon.Information, 8000)
             else:
                 self.b_update.hide()
-        run_bg(lambda: upd.check(cl), done)
+        run_bg(lambda: upd.check_detail(cl), done)
+
+    def check_update_now(self) -> None:
+        """0.3.7：手動檢查更新（帳號選單、系統匣）——有新版開更新視窗，沒有就說為什麼。"""
+        if not self.client.base:
+            QMessageBox.information(self, "檢查更新", "還沒連上 Hub：先確認實驗室內網或 VPN 連得上。")
+            return
+        cl = HubClient(self.client.base, self.client.token)
+
+        def done(res, e) -> None:
+            info, why = res if e is None and res else (None, f"檢查失敗：{e}")
+            self.update_info = info
+            if info:
+                self.b_update.setText(f"更新到 {info['version']}")
+                self.b_update.setIcon(icons.icon("update", "#ffffff"))
+                self.b_update.show()
+                self._update_dialog()
+            else:
+                self.b_update.hide()
+                QMessageBox.information(self, "檢查更新", why)
+        run_bg(lambda: upd.check_detail(cl), done)
 
     def _update_dialog(self) -> None:
         info = self.update_info
