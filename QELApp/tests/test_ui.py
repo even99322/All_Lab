@@ -284,6 +284,8 @@ def test_manual_update_check_in_user_menu(hub, tmp_path, qapp, monkeypatch):
         names = [a.text() for a in w.user_menu.actions()]
         i = names.index("檢查更新…")
         assert names[i - 1] == "設定…" and names[i + 1].startswith("關於") and "結束程式" in names
+        w.t_update.stop()
+        wait(3500)                                     # 登入後 3 秒的自動檢查先跑完（不要吃到下面換掉的假結果）
         shown = []
         monkeypatch.setattr(QMessageBox, "information", lambda *a: shown.append(a[2]))
         monkeypatch.setattr(upd, "check_detail", lambda cl, *a: (None, "已經是最新版（這台 0.3.7，Hub 上是 0.3.7）"))
@@ -294,5 +296,6 @@ def test_manual_update_check_in_user_menu(hub, tmp_path, qapp, monkeypatch):
         monkeypatch.setattr(upd, "check_detail", lambda cl, *a: ({"version": "9.9.9", "notes": "", "file": {}}, ""))
         w.check_update_now()
         assert until(lambda: opened) and opened == ["9.9.9"] and "9.9.9" in w.b_update.text()
+        monkeypatch.undo()
     finally:
         close(w)
