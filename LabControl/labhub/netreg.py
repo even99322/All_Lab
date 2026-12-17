@@ -320,7 +320,7 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     if cfg0["monitor"] and mac and kind == "computer" and d.get("kind") != "nas":
         out.update(_monitor_state(st, cfg0, d, mac, now))
         if out["state"] == "due":
-            _block_progress(st, mac, d, out)
+            _block_progress(st, site, mac, d, out)
         return out
     if d.get("kind") in ("pc", "nas") or d.get("watched") is True or d.get("pc_known"):
         out["state"] = "ok"
@@ -338,7 +338,7 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     if mac in x["regblock"]:
         out["state"] = "due"
         out["why"] = x["regblock"][mac].get("why", "")
-        _block_progress(st, mac, d, out)
+        _block_progress(st, site, mac, d, out)
         return out
     cfg = enforce_cfg(st, site)
     expired = mac in x["expired"]
@@ -361,10 +361,14 @@ def state_of(st: Any, site: str, d: Dict[str, Any], now: Optional[float] = None)
     return out
 
 
-def _block_progress(st: Any, mac: str, d: Dict[str, Any], out: Dict[str, Any]) -> None:
-    """1.0.64：該停網的設備 —— blocked（路由器確認擋了）/ due（還沒送、或送了路由器還沒回報）＋ failed（路由器沒照做）。"""
+def _block_progress(st: Any, site: str, mac: str, d: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """1.0.64：該停網的設備 —— blocked（路由器確認擋了）/ due（還沒送、或送了路由器還沒回報）＋ failed（路由器沒照做）。
+    1.0.66：還沒送成功、上一次停網出錯 → error（設備表直接顯示原因）。"""
     b = _x(st)["regblock"].get(mac)
     if not b:
+        res = (getattr(st, "status", None) or {}).get(f"netreg_{site}") or {}
+        if res.get("ok") is False and res.get("error"):
+            out["error"] = str(res["error"])[:300]
         return
     if str(d.get("allow") or "") == "Block" or (b.get("confirmed") and d.get("allow") != "Allow"):
         out["state"] = "blocked"

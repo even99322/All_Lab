@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.66 — 2026-12-17
+
+停網失敗（存取控制沒開等）直接在設備表那一台顯示「⚠ 停網失敗」和原因。詳見 [docs/releases/hub/v1.0.66.md](docs/releases/hub/v1.0.66.md)。
+
 ## 1.0.65 — 2026-12-17
 
 設備表把單獨的流量監看標成「舊版流量監看 v…」（流量監看 1.0.13 起，裝了桌面版的電腦會自己移除舊的）。詳見 [docs/releases/hub/v1.0.65.md](docs/releases/hub/v1.0.65.md)。

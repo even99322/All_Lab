@@ -71,14 +71,43 @@ def test_adopts_the_old_netmeter_device_id(tmp_path):
     assert not adopt_old_state(dst, [old])                      # 已經有了：不覆蓋
 
 
-def test_leaves_reporting_to_a_running_old_netmeter(tmp_path):
+def _old_server(reply):
     class H(socketserver.StreamRequestHandler):
         def handle(self):
             self.rfile.readline()
-            self.wfile.write(b'{"version": "1.0.12"}\n')
+            self.wfile.write((json.dumps(reply()) + "\n").encode())
 
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_old_reporting_needs_a_recent_good_report():
+    from qelapp.monitor import old_reporting
+
+    now = time.time()
+    assert old_reporting({"last_report": {"time": now - 60, "ok": True}}, now)
+    assert not old_reporting({"last_report": {"time": now - 3600, "ok": True}}, now)      # 很久沒回報
+    assert not old_reporting({"last_report": {"time": now - 60, "ok": False}}, now)       # 回報失敗
+    assert not old_reporting({"version": "1.0.5"}, now)                                   # 太舊、沒有這個欄位
+
+
+def test_takes_over_from_an_old_netmeter_that_is_not_reporting(tmp_path, hub):
+    srv = _old_server(lambda: {"version": "1.0.5", "last_report": {"time": time.time() - 7200, "ok": True}})
+    mon = NetMonitor(lambda: [hub["base"]], data=tmp_path / "nm", port=_free_port(), old_port=srv.server_address[1],
+                     sampler=Sampler())
+    mon.start()
+    try:
+        assert _wait(lambda: mon.status()["state"] == "running")
+        assert mon.old_silent
+    finally:
+        mon.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_leaves_reporting_to_a_running_old_netmeter(tmp_path):
+    srv = _old_server(lambda: {"version": "1.0.12", "last_report": {"time": time.time() - 30, "ok": True}})
     mon = NetMonitor(lambda: [], data=tmp_path / "nm", port=_free_port(), old_port=srv.server_address[1],
                      sampler=Sampler())
     mon.start()

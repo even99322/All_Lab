@@ -483,3 +483,12 @@ def test_router_that_ignores_the_block_is_retried_and_reported(tmp_path):
     clk.t += 120
     st.poll_router(ng)
     assert _state(st)["state"] == "blocked" and not st.status["netreg_main"]["failed"]
+
+
+def test_block_error_is_shown_on_the_device(tmp_path):
+    """1.0.66：路由器的存取控制沒開等錯誤 → 設備表那一台直接顯示「停網失敗」和原因。"""
+    st, ng, clk = _pc_setup(tmp_path, ignore=False)
+    ng.enabled = False                                     # 存取控制沒開
+    st.poll_router(ng)
+    s = _state(st)
+    assert s["state"] == "due" and "存取控制" in s["error"] and ng.calls == []
