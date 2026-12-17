@@ -135,7 +135,7 @@ def test_notifier_filters_and_cleanup(tmp_path):
     _, _, _, b2 = _browser_sub()
     s1 = n.subscribe({"subscription": b1}, "alice", "Android Chrome", {"measure": True, "hfss": True})
     s2 = n.subscribe({"subscription": b2, "cats": {"measure": False}}, "bob", "iPhone", {"measure": False, "hfss": True})
-    assert s1["cats"] == {"measure": True, "hfss": True, "netmeter": True, "netalert": True} and s2["denied"] == ["measure"]
+    assert s1["cats"] == {"measure": True, "hfss": True, "netmeter": True, "netalert": True, "website": True} and s2["denied"] == ["measure"]
     assert n.lookup(b1["endpoint"])["id"] == s1["id"]
     # 只收某台電腦的模擬
     n.update(s1["id"], {"sources": ["hfss:lab-pc-a@ming", "bogus"]}, {"measure": True, "hfss": True})
@@ -232,7 +232,7 @@ def test_http_flow(tmp_path, monkeypatch):
         code, page = _call(url + "/notify", cookie=oc)
         assert code == 200 and "這台裝置的通知" in page and "🔔 通知" in page
         info = _call(url + "/api/notify", cookie=oc)[1]
-        assert len(wp.unb64u(info["key"])) == 65 and {c["id"] for c in info["cats"]} == {"measure", "hfss", "netmeter", "netalert"}
+        assert len(wp.unb64u(info["key"])) == 65 and {c["id"] for c in info["cats"]} == {"measure", "hfss", "netmeter", "netalert", "website"}
         _, _, _, b = _browser_sub()
         code, r = _call(url + "/api/notify/subscribe", "POST",
                         {"subscription": b, "origin": "https://hub.example:8443", "device": "Android Chrome"}, oc)
@@ -318,3 +318,8 @@ def test_netalert_goes_to_owners_only(tmp_path):
     n.notify("netalert", "", "⚠ 網路流量異常", "b")
     assert [e["title"] for e in n.feed(owner["id"], seq)["events"]] == ["⚠ 網路流量異常"]
     assert n.feed(member["id"], seq)["events"] == []
+    # 1.0.70：實驗室網站的通知也只給站長
+    seq2 = n.feed(owner["id"], -1)["seq"]
+    n.notify("website", "", "⚠ 實驗室網站外面連不到", "b")
+    assert [e["title"] for e in n.feed(owner["id"], seq2)["events"]] == ["⚠ 實驗室網站外面連不到"]
+    assert n.feed(member["id"], seq2)["events"] == []

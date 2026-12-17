@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.70 — 2026-12-18
+
+新分頁「網站」：外網 / 內網檢查、可用率、訪問量與流量、網域到期日與續約提醒、Cloudflare 統計、帳號資訊（只有站長）；qel-indexer 因為 Synology 紀錄資料庫被鎖住起不來時自動再啟動、改用 json-file 紀錄。詳見 [docs/releases/hub/v1.0.70.md](docs/releases/hub/v1.0.70.md)。
+
 ## 1.0.69 — 2026-12-17
 
 桌面版經 VPN 回報時依電腦自己的網卡判斷在本實驗室（不再跳「不在這裡回報」）；同一台多筆紀錄用最近的；滑鼠移上去看原因；停網電腦的說明改成要先放行一天。詳見 [docs/releases/hub/v1.0.69.md](docs/releases/hub/v1.0.69.md)。

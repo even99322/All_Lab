@@ -140,6 +140,13 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 
 網站畫面（`/assets/…`）會被 Cloudflare 快取，訪客多也不太吃實驗室每天 100 GB 的流量；論文、壁報的檔案要登入、不快取。
 
+### 網站狀態分頁（1.0.70）
+
+平台左側「平台 → 網站」（`/website`）：外網 / 內網每 5 分鐘檢查、可用率、每天的訪問量與流量、網域到期日與續約提醒。
+站長在頁面最下面「設定」填對外網址、網域、到期日與帳號資訊（只存在 NAS 的 `data/website/`，只有站長看得到）。
+要看 Cloudflare 那邊的統計，再建一個唯讀的 API token（Zone:Read、Analytics:Read、Account → Cloudflare Tunnel:Read）貼進設定。
+
+
 ## 之後的更新
 
 全部在 Monitor「發佈中心」：把 zip 拖進去 →「▶ 全部發佈」。
@@ -159,6 +166,7 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 | `container name "/paperlib" is already in use` | 舊專案沒清除乾淨：到「容器」頁刪除舊的 `paperlib` 容器（資料在資料夾裡，不會刪掉） |
 | 實驗室網站顯示「還沒有發佈」 | Hub 平台上還沒有 `qelweb`：控制台「從 GitHub 取得新版」；剛發佈最多等 30 秒 |
 | 網站的成員、照片是「示範」假資料 | NAS 網站資料夾的 `site/content.json` 沒放、放錯位置，或 JSON 格式壞掉（`web:` 的資料夾路徑要對） |
+| `qel-indexer` 紅色：`failed to initialize logging driver: database is locked` | Synology 的容器紀錄資料庫被鎖住。1.0.70 起控制代理會自動再啟動；用新的 `docker-compose.yml`（qel-indexer 改用 json-file 紀錄）重新「建置」就不會再發生 |
 | 網站登入一直說「登入服務尚未接上」 | `qel-web` 連不到 Hub：兩個容器要在同一個專案；Hub 要 1.0.67 以上 |
 | `qel-indexer` 一直重新啟動、紀錄有 `Bind mount failed …/.qel` | 數據集散地裡還沒有 `.qel` 資料夾，或數據集散地路徑不同 |
 | `qel-indexer` 一直重新啟動、紀錄一直出現「上次解析 … 時中斷」 | NAS 記憶體不夠，解析大的 HDF5 時被系統砍掉。Hub 1.0.63 起只換解析程序、容器不重開；仍然常出現時到「資源監控 → 記憶體」看誰用掉記憶體，或把 `LABHUB_INDEX_WORKER_MB` 調小 |

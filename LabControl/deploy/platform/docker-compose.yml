@@ -87,6 +87,7 @@ services:
       PAPERLIB_CONTAINER: paperlib
       PAPERLIB_URL: http://paperlib:8080
       INDEXER_CONTAINER: qel-indexer                          # Hub 更新後跟著重新啟動數據索引
+      TUNNEL_CONTAINER: qel-tunnel                            # 1.0.70：「網站」分頁看 Tunnel 容器在不在跑
       TZ: Asia/Taipei
     volumes:
       - /volume1/docker/LabControlHub:/hubdir                 # Hub 程式、資料、備份
@@ -103,6 +104,13 @@ services:
     image: python:3.12-slim
     container_name: qel-indexer
     restart: unless-stopped
+    # 1.0.70：紀錄用 Docker 一般的檔案（json-file），不用 Synology 的紀錄資料庫——那個資料庫被鎖住時容器會起不來
+    # （「failed to initialize logging driver: database is locked」）。紀錄在 Hub 控制台的「數據索引」看。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     working_dir: /app
     command: ["python", "-m", "labhub.indexer"]
     environment:

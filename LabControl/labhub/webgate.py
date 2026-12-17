@@ -66,6 +66,61 @@ MAX_BODY = 8 * 1024
 RATE_PER_MIN = 240
 
 
+STATS_HEADER = "X-QEL-Gate-Stats"
+STATS_DAYS = 3                  # 記憶體裡留幾天（Hub 每 5 分鐘拿走存起來）
+STATS_UNIQ_MAX = 200000
+
+
+class Stats:
+    """1.0.70：每天的訪問數字。不重複訪客用「加鹽雜湊的 IP」算，鹽只在記憶體、每次啟動重新產生，IP 不寫到任何地方。"""
+
+    def __init__(self, now: Any = time.time) -> None:
+        self.now = now
+        self.boot = secrets.token_hex(6)
+        self.since = now()
+        self._salt = secrets.token_bytes(16)
+        self.lock = threading.Lock()
+        self.days: Dict[str, Dict[str, Any]] = {}
+        self._uniq: Dict[str, set] = {}
+
+    def _day(self) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(self.now()))
+
+    def add(self, kind: str, nbytes: int, ip: str = "", ext: bool = False) -> None:
+        """kind：page（打開網頁）/ file（論文壁報）/ login / other。"""
+        day = self._day()
+        with self.lock:
+            d = self.days.get(day)
+            if d is None:
+                d = self.days[day] = {"requests": 0, "pages": 0, "visitors": 0, "bytes": 0, "files": 0,
+                                      "file_bytes": 0, "logins": 0, "ext_requests": 0}
+                for k in sorted(self.days)[:-STATS_DAYS]:
+                    self.days.pop(k, None)
+                    self._uniq.pop(k, None)
+            d["requests"] += 1
+            d["bytes"] += max(0, int(nbytes))
+            if ext:
+                d["ext_requests"] += 1
+            if kind == "page":
+                d["pages"] += 1
+                if ip:
+                    u = self._uniq.setdefault(day, set())
+                    h = hashlib.blake2b(ip.encode("utf-8"), key=self._salt, digest_size=8).digest()
+                    if h not in u and len(u) < STATS_UNIQ_MAX:
+                        u.add(h)
+                        d["visitors"] = len(u)
+            elif kind == "file":
+                d["files"] += 1
+                d["file_bytes"] += max(0, int(nbytes))
+            elif kind == "login":
+                d["logins"] += 1
+
+    def view(self) -> Dict[str, Any]:
+        with self.lock:
+            return {"ok": True, "boot": self.boot, "since": self.since, "time": self.now(),
+                    "days": {k: dict(v) for k, v in self.days.items()}}
+
+
 # ---------------------------------------------------------------------------------------------- Hub 這邊
 def gate_secret(data_dir: Path) -> str:
     """Hub 的 data/web/gate_secret：沒有就建一個（qel-web 容器唯讀掛載 data/web）。"""
@@ -300,6 +355,7 @@ class Gate:
         self.trust = [ipaddress.ip_network(t.strip(), strict=False) for t in trust if t.strip()]
         self._rate: Dict[str, List[float]] = {}
         self.lock = threading.Lock()
+        self.stats = Stats()
 
     def secret(self) -> str:
         try:
@@ -387,6 +443,9 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
     sys_version = ""
     gate: Gate
 
+    _kind = "other"
+    _sent = 0
+
     def log_message(self, fmt: str, *args: Any) -> None:     # noqa: D401
         log.debug("%s %s", self.client_address[0], fmt % args)
 
@@ -417,6 +476,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+            self._sent += len(body)
 
     def _json(self, obj: Any, code: int = 200, extra: Optional[List[Tuple[str, str]]] = None) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
@@ -432,14 +492,37 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
         return self.rfile.read(n) if n > 0 else b""
 
     # ---- 分派 ----------------------------------------------------------------------------------
+    def _from_cf(self) -> bool:
+        return bool(self.headers.get("CF-Ray") or self.headers.get("CF-Connecting-IP"))
+
     def _route(self, method: str) -> None:
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/web/_stats":                       # 1.0.70：只給 Hub（帶 gate_secret、不是經 Cloudflare 來的）
+            sec = self.gate.secret()
+            got = self.headers.get(STATS_HEADER) or ""
+            if method == "GET" and sec and not self._from_cf() and secrets.compare_digest(got, sec):
+                self._json(self.gate.stats.view())
+            else:
+                self._json({"ok": False, "error": "沒有這個網址"}, 404)
+            return
         if not self.gate.allow(self.ip):
             self._json({"ok": False, "error": "太多請求，請稍後再試"}, 429)
             return
+        self._kind, self._sent = "other", 0
+        try:
+            self._dispatch(method, path)
+        finally:
+            if path != "/api/v1/health":                    # Hub 自己的健康檢查不算
+                try:
+                    self.gate.stats.add(self._kind, self._sent, self.ip, self._from_cf())
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _dispatch(self, method: str, path: str) -> None:
         try:
             if path == "/api/v1/health":
-                self._json({"status": "ok", "service": "qel-lab-academy", "api_version": "v1"})
+                self._json({"status": "ok", "service": "qel-lab-academy", "api_version": "v1",
+                            "site": self.gate.site.version or ""})
             elif path.startswith("/api/web/"):
                 self._api(method, path)
             elif path.startswith("/api/"):
@@ -493,6 +576,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 d = {}
             if st == 200 and d.get("token"):
+                self._kind = "login"
                 u = d.get("user") or {}
                 ck = f"labhub_token={urllib.parse.quote(str(d['token']))}; Path=/; Max-Age={30 * 86400}; HttpOnly; " \
                      f"SameSite=Lax" + ("; Secure" if self.https else "")
@@ -531,6 +615,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
             if found is None:
                 self._json({"ok": False, "error": "沒有這個檔案"}, 404)
                 return
+            self._kind = "file"
             self._file(found[0], attach=found[1]["name"], cache="private, no-store")
         else:
             self._json({"ok": False, "error": "沒有這個網址"}, 404)
@@ -553,6 +638,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
             return
         with open(p, "rb") as f:
             shutil.copyfileobj(f, self.wfile, 256 * 1024)
+        self._sent += size
 
     @staticmethod
     def _safe(root: Path, rel: str) -> Optional[Path]:
@@ -589,6 +675,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
         if rel.startswith("assets/") or (Path(rel).suffix and Path(rel).suffix.lower() not in (".html",)):
             self._json({"ok": False, "error": "沒有這個檔案"}, 404)
             return
+        self._kind = "page"
         self._file(root / "index.html", cache="no-cache")              # 單頁網站：其他網址都給 index.html
 
 

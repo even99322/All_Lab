@@ -1388,6 +1388,7 @@ from . import netreg  # noqa: E402,F401  （1.0.46 設備登記）
 from . import netanalysis  # noqa: E402,F401  （1.0.46 流量分析）
 from . import publish_routes  # noqa: E402,F401  （1.0.50 發佈程式：指定帳號上傳、程式登記）
 from . import printer  # noqa: E402,F401  （1.0.68 3D 列印機：/printer、/api/printer）
+from . import website  # noqa: E402,F401  （1.0.70 實驗室網站狀態：/website、/api/website）
 
 
 # ---------------------------------------------------------------------------
@@ -1436,6 +1437,10 @@ def serve(cfg: Config, host: str = "0.0.0.0", port: int = DEFAULT_PORT) -> None:
         netusage.start(state)                         # 1.0.29：網路用量（路由器 Traffic Meter、NAS SNMP）
     except Exception:  # noqa: BLE001
         log.exception("網路用量啟動失敗")
+    try:
+        website.start(state)                          # 1.0.70：實驗室網站狀態（每 5 分鐘）
+    except Exception:  # noqa: BLE001
+        log.exception("網站狀態啟動失敗")
     try:
         versions.store(state)                         # 1.0.39：版本紀錄（記下這一版 Hub 第一次啟動的時間）
     except Exception:  # noqa: BLE001

@@ -295,6 +295,7 @@ class AgentConfig:
         self.indexer_container = os.environ.get("INDEXER_CONTAINER", "qel-indexer")
         # 1.0.67：實驗室網站對外入口（labhub/webgate.py）
         self.webgate_container = os.environ.get("WEBGATE_CONTAINER", "qel-web")
+        self.tunnel_container = os.environ.get("TUNNEL_CONTAINER", "qel-tunnel")     # 1.0.70：Cloudflare Tunnel
         # 1.0.37：NAS 流量分流記帳（labhub/netacct.py）——控制代理自己建立、維持這個容器；NETACCT=off 關掉
         self.netacct_container = os.environ.get("NETACCT_CONTAINER", "labcontrol-netacct")
         self.netacct = os.environ.get("NETACCT", "on").lower() not in ("off", "0", "false", "no")
@@ -332,6 +333,8 @@ class Agent:
         self.current: Optional[Job] = None
         self.lock = threading.Lock()
         self.restart_self = False
+        self._logs: Dict[str, Tuple[float, str, List[str]]] = {}      # 1.0.70：容器紀錄快取（不要每次都讀）
+        self.heal: Dict[str, Dict[str, Any]] = {}                       # 1.0.70：自動重新啟動的紀錄
 
     # ---- 路徑 ------------------------------------------------------------
     @property
@@ -378,6 +381,8 @@ class Agent:
         cur = self.current
         return {"agent_version": __version__, "container": c, "indexer": self.indexer_status(),
                 "netacct": self.netacct_status(),
+                "web": self.container_brief(getattr(self.cfg, "webgate_container", "")),
+                "tunnel": self.container_brief(getattr(self.cfg, "tunnel_container", "")),
                 "hub_online": ping is not None,
                 "hub_version": (ping or {}).get("version"), "code_version": package_version(self.code_dir),
                 "hub_dir": str(self.cfg.hub_dir), "backups": self.backups()[:10],
@@ -398,8 +403,98 @@ class Agent:
         stt = info.get("State") or {}
         c.update(status=stt.get("Status"), running=bool(stt.get("Running")), restarts=info.get("RestartCount"),
                  exit_code=stt.get("ExitCode"), error=stt.get("Error") or "", started=stt.get("StartedAt"))
-        c["log"] = self.docker.logs(info["Id"], 12)
+        c["log"] = self._cached_logs(info, 12)
+        if self.heal.get(self.cfg.indexer_container):
+            c["heal"] = dict(self.heal[self.cfg.indexer_container])
         return c
+
+    def _cached_logs(self, info: Dict[str, Any], tail: int, ttl: float = 120.0) -> List[str]:
+        """1.0.70：Synology 的容器紀錄存在一個小資料庫，常常去讀會跟 Docker 搶（啟動時出現「database is locked」）。
+        同一次啟動的紀錄 2 分鐘內只讀一次；容器正在建立 / 重新啟動時不讀。"""
+        cid = str(info.get("Id") or "")
+        stt = info.get("State") or {}
+        key = f"{stt.get('StartedAt')}|{stt.get('Status')}"
+        now = time.time()
+        cur = self._logs.get(cid)
+        if cur and cur[1] == key and now - cur[0] < ttl:
+            return cur[2]
+        if stt.get("Restarting") or stt.get("Status") in ("created", "restarting"):
+            return cur[2] if cur else []
+        lines = self.docker.logs(cid, tail)
+        self._logs[cid] = (now, key, lines)
+        if len(self._logs) > 20:
+            for k in sorted(self._logs, key=lambda k: self._logs[k][0])[:10]:
+                del self._logs[k]
+        return lines
+
+    def container_brief(self, name: str) -> Dict[str, Any]:
+        """1.0.70：只看狀態（不讀紀錄）——給 Hub「網站」分頁看 qel-web、qel-tunnel。"""
+        c: Dict[str, Any] = {"name": name}
+        if not name:
+            c["status"] = "off"
+            return c
+        try:
+            info = self.docker.inspect(name)
+        except DockerError as e:
+            c.update(status="unknown", error=str(e))
+            return c
+        if not info:
+            c["status"] = "missing"
+            return c
+        stt = info.get("State") or {}
+        c.update(status=stt.get("Status"), running=bool(stt.get("Running")), restarts=info.get("RestartCount"),
+                 error=stt.get("Error") or "", started=stt.get("StartedAt"), image=(info.get("Config") or {}).get("Image"))
+        if self.heal.get(name):
+            c["heal"] = dict(self.heal[name])
+        return c
+
+    # ---- 1.0.70：容器因為「database is locked」之類的紀錄錯誤起不來 → 自動再啟動 ----------------------------
+    HEAL_WORDS = ("database is locked", "logging driver", "failed to create task")
+    HEAL_GAP_S = 90.0
+    HEAL_MAX = 20                      # 每個容器一小時內最多試幾次
+
+    def heal_once(self, now: Optional[float] = None) -> List[str]:
+        now = time.time() if now is None else now
+        done = []
+        for name in (self.cfg.indexer_container, getattr(self.cfg, "webgate_container", ""),
+                     getattr(self.cfg, "tunnel_container", "")):
+            if not name:
+                continue
+            try:
+                info = self.docker.inspect(name)
+            except DockerError:
+                continue
+            if not info:
+                continue
+            stt = info.get("State") or {}
+            err = str(stt.get("Error") or "")
+            if stt.get("Running") or stt.get("Status") not in ("created", "exited") \
+                    or not any(w in err.lower() for w in self.HEAL_WORDS):
+                continue                                   # 在跑、或是被人停掉的（沒有錯誤）→ 不動
+            h = self.heal.setdefault(name, {"tries": [], "last_error": ""})
+            h["tries"] = [t for t in h["tries"] if now - t < 3600]
+            if h["tries"] and now - h["tries"][-1] < self.HEAL_GAP_S or len(h["tries"]) >= self.HEAL_MAX:
+                continue
+            h["tries"].append(now)
+            h["last_error"] = err[:300]
+            try:
+                self.docker.start(info["Id"])
+                h["last"] = "started"
+                log.info("容器 %s 起不來（%s），已自動再啟動", name, err[:120])
+            except DockerError as e:
+                h["last"] = f"失敗：{e}"[:300]
+                log.warning("容器 %s 自動再啟動失敗：%s", name, e)
+            done.append(name)
+        return done
+
+    def heal_loop(self, every: float = 60.0) -> None:
+        time.sleep(30)
+        while True:
+            try:
+                self.heal_once()
+            except Exception as e:  # noqa: BLE001
+                log.warning("自動再啟動檢查：%s", e)
+            time.sleep(every)
 
     # ---- 1.0.37：NAS 流量分流記帳容器 ----------------------------------------------
     def netacct_status(self) -> Dict[str, Any]:
@@ -417,7 +512,7 @@ class Agent:
         stt = info.get("State") or {}
         c.update(status=stt.get("Status"), running=bool(stt.get("Running")), restarts=info.get("RestartCount"),
                  error=stt.get("Error") or "")
-        c["log"] = self.docker.logs(info["Id"], 6)
+        c["log"] = self._cached_logs(info, 6)
         return c
 
     def netacct_spec(self) -> Dict[str, Any]:
@@ -1343,6 +1438,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     cfg = AgentConfig.from_env()
     srv, agent = make_agent_server(cfg, a.host, a.port)
     threading.Thread(target=agent.netacct_loop, name="netacct", daemon=True).start()   # 1.0.37
+    threading.Thread(target=agent.heal_loop, name="heal", daemon=True).start()         # 1.0.70
     log.info("Hub 控制代理 %s 啟動：http://%s:%d/（Hub 容器 %s，資料夾 %s，Docker %s）", __version__, a.host, a.port,
              cfg.container, cfg.hub_dir, cfg.docker_host)
     try:

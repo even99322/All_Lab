@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>網站</title>
+<style>
+  :root { --bg:#f3f4f6; --card:#fff; --text:#1c1f24; --muted:#6b7280; --line:#e2e5e9; --soft:#eef0f3;
+          --accent:#1971c2; --accent-soft:#e7f1fb; --ok:#2b8a3e; --warn:#e67700; --err:#e03131; --c2:#868e96; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0e1116; --card:#151a21; --text:#e9ecef; --muted:#8b939d; --line:#2a313b; --soft:#1c222b;
+            --accent:#4dabf7; --accent-soft:#16283a; --ok:#40c057; --warn:#ffa94d; --err:#ff6b6b; --c2:#5c636a; }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); }
+  body { font:14px/1.45 -apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:12px 14px 40px; }
+  h1 { font-size:20px; margin:4px 0 4px; } h2 { font-size:16px; margin:0 0 6px; }
+  a { color:var(--accent); }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:12px 0; }
+  .head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .sp { flex:1; }
+  .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:700; background:var(--soft); }
+  .pill.ok { background:var(--ok); color:#fff; } .pill.warn { background:var(--warn); color:#fff; } .pill.err { background:var(--err); color:#fff; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; margin:10px 0; }
+  .stat { background:var(--soft); border-radius:10px; padding:8px 12px; }
+  .stat .v { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; } .stat .k { color:var(--muted); font-size:12px; }
+  .btn { border:1px solid var(--line); background:var(--soft); color:var(--text); border-radius:8px; padding:5px 12px; font:inherit; cursor:pointer; }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .btn.pri { background:var(--accent); border-color:var(--accent); color:#fff; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  td.n, th.n { text-align:right; }
+  .strip { display:flex; gap:1px; height:22px; align-items:stretch; margin:6px 0 2px; }
+  .strip i { flex:1; border-radius:2px; background:var(--soft); }
+  .strip i.u { background:var(--ok); } .strip i.d { background:var(--err); } .strip i.w { background:var(--warn); }
+  .chart { display:flex; gap:3px; height:110px; align-items:flex-end; margin:8px 0 2px; }
+  .chart div { flex:1; display:flex; gap:1px; align-items:flex-end; height:100%; min-width:0; max-width:44px; }
+  .chart { justify-content:flex-end; }
+  .chart b { flex:1; display:block; background:var(--accent); border-radius:3px 3px 0 0; min-height:1px; }
+  .chart b.v2 { background:var(--c2); }
+  .axis { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:10px 18px; }
+  .kv { display:grid; grid-template-columns:120px 1fr; gap:4px 10px; }
+  .kv .k { color:var(--muted); }
+  label.f { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  label.f input, label.f textarea { font:inherit; color:var(--text); padding:5px 8px; border:1px solid var(--line); border-radius:7px; background:var(--card); }
+  .note { background:var(--accent-soft); border-radius:10px; padding:8px 12px; font-size:13px; }
+  .err { color:var(--err); } .ok { color:var(--ok); } .warn { color:var(--warn); }
+  details summary { cursor:pointer; color:var(--muted); }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<!--QEL-NAV-->
+<main>
+  <div class="head"><h1>實驗室網站</h1><span class="sp"></span>
+    <button class="btn" id="recheck">↻ 馬上檢查</button></div>
+  <div id="app"><p class="muted">讀取中…</p></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (n) => (+n || 0).toLocaleString();
+const size = (n) => { n = +n || 0; const u = ["B","KB","MB","GB","TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + " " + u[i]; };
+const ago = (t) => { if (!t) return "—"; const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? Math.round(s) + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分鐘前" : new Date(t * 1000).toLocaleString(); };
+let D = null;
+async function api(url, opt = {}) {
+  const init = {credentials: "same-origin", method: opt.method || "GET", headers: {}};
+  if (opt.json !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opt.json); }
+  const r = await fetch(url, init);
+  if (r.status === 401) { location.href = "/login?next=/website"; throw new Error("未登入"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+const PILL = {up: ["ok", "正常"], warn: ["warn", "注意"], down: ["err", "連不到"], unknown: ["", "還沒檢查"]};
+function chk(c, label) {
+  if (!c || c.unset) return `<div class="stat"><div class="v muted">—</div><div class="k">${label}：還沒設定對外網址</div></div>`;
+  return `<div class="stat"><div class="v ${c.ok ? "ok" : c.challenged ? "warn" : "err"}">${c.ok ? "✔ 通" : c.challenged ? "被擋" : "✖ 不通"}</div>
+    <div class="k">${label}${c.ms != null ? "・" + c.ms + " ms" : ""}</div>${c.error ? `<div class="small err">${esc(c.error)}</div>` : ""}</div>`;
+}
+function cont(c, label) {
+  if (!c || !c.status) return "";
+  const st = c.running ? `<span class="ok">執行中</span>` : c.status === "missing" ? `<span class="warn">沒有這個容器</span>` : `<span class="err">${esc(c.status)}</span>`;
+  return `<div class="k">${label}</div><div>${st}${c.restarts ? `・重新啟動 ${c.restarts} 次` : ""}${c.error ? `<div class="small err">${esc(c.error)}</div>` : ""}${c.heal && c.heal.last ? `<div class="small muted">已自動再啟動 ${c.heal.tries.length} 次（${esc(c.heal.last)}）</div>` : ""}</div>`;
+}
+function strip(hist) {
+  if (!hist.length) return `<p class="muted small">還沒有紀錄</p>`;
+  const cells = hist.slice(-288).map((x) => { const c = x[2] === null ? (x[1] ? "u" : "d") : x[2] ? "u" : x[1] ? "w" : "d";
+    return `<i class="${c}" title="${new Date(x[0] * 1000).toLocaleString()}：${c === "u" ? "正常" : c === "w" ? "內網通、外面不通" : "不通"}"></i>`; });
+  return `<div class="strip">${cells.join("")}</div><div class="axis"><span>24 小時前</span><span>現在</span></div>`;
+}
+function chart(rows, a, b, fmt) {
+  const max = Math.max(1, ...rows.map((r) => +r[a] || 0), ...(b ? rows.map((r) => +r[b] || 0) : [0]));
+  const bars = rows.map((r) => { const h1 = Math.round(100 * (+r[a] || 0) / max), h2 = b ? Math.round(100 * (+r[b] || 0) / max) : 0;
+    return `<div title="${esc(r.date)}：${fmt(r[a])}${b ? " / " + fmt(r[b]) : ""}"><b style="height:${h1}%"></b>${b ? `<b class="v2" style="height:${h2}%"></b>` : ""}</div>`; });
+  return `<div class="chart">${bars.join("")}</div><div class="axis"><span>${esc(rows[0]?.date || "")}</span><span>${esc(rows[rows.length - 1]?.date || "")}</span></div>`;
+}
+function expiryCard(e) {
+  if (!e || e.state === "unset") return `<div class="stat"><div class="v muted">—</div><div class="k">網域到期日：還沒填${D.owner ? "（下面「設定」）" : ""}</div></div>`;
+  const cls = {ok: "ok", renew: "warn", soon: "err", expired: "err"}[e.state] || "";
+  const txt = {ok: "還不能續約", renew: "可以續約了", soon: "快到期，請續約", expired: "已經過期"}[e.state] || "";
+  return `<div class="stat"><div class="v ${cls}">${e.days_left >= 0 ? "剩 " + e.days_left + " 天" : "過期 " + (-e.days_left) + " 天"}</div>
+    <div class="k">到期日 ${esc(e.expires)}・${txt}${e.state === "ok" ? `（${esc(e.renew_from)} 起可續約）` : ""}</div></div>`;
+}
+function render() {
+  const d = D, s = d.summary, [pc, pt] = PILL[s.state] || PILL.unknown;
+  const st = d.stats, today = st.today, month = st.month, cf = d.cf || {};
+  let h = `<div class="card"><div class="head"><span class="pill ${pc}">${pt}</span><b>${esc(s.text)}</b><span class="sp"></span>
+      <span class="muted small">上次檢查 ${ago(d.checked)}</span></div>
+    <div class="row small" style="margin:6px 0">${d.public_url ? `對外網址 <a href="${esc(d.public_url)}" target="_blank" rel="noopener">${esc(d.public_url)}</a>` : `<span class="muted">還沒設定對外網址</span>`}
+      ${d.internal && d.internal.site ? ` · 網站版本 ${esc(d.internal.site)}` : ""}</div>
+    <div class="stats">${chk(d.external, "外網（經 Cloudflare）")}${chk(d.internal, "內網（qel-web 容器）")}
+      <div class="stat"><div class="v">${d.uptime["24h"] == null ? "—" : d.uptime["24h"] + "%"}</div><div class="k">24 小時可用率（7 天 ${d.uptime["7d"] == null ? "—" : d.uptime["7d"] + "%"}）</div></div>
+      ${expiryCard(d.expiry)}</div>
+    ${strip(d.history || [])}
+    ${(d.containers.web || d.containers.tunnel) ? `<div class="kv small" style="margin-top:10px">${cont(d.containers.web, "qel-web")}${cont(d.containers.tunnel, "qel-tunnel")}</div>` : ""}
+  </div>`;
+
+  h += `<div class="card"><div class="head"><h2>訪問量與流量（經過實驗室網路的）</h2><span class="sp"></span>
+      <span class="small legend"><i style="background:var(--accent)"></i>頁面瀏覽<i style="background:var(--c2)"></i>不重複訪客</span></div>
+    ${d.stats_error ? `<p class="small warn">${esc(d.stats_error)}</p>` : ""}
+    <div class="stats">
+      <div class="stat"><div class="v">${num(today.pages)}</div><div class="k">今天頁面瀏覽</div></div>
+      <div class="stat"><div class="v">${num(today.visitors)}</div><div class="k">今天不重複訪客</div></div>
+      <div class="stat"><div class="v">${size(today.bytes)}</div><div class="k">今天送出的流量</div></div>
+      <div class="stat"><div class="v">${num(month.pages)}</div><div class="k">30 天頁面瀏覽</div></div>
+      <div class="stat"><div class="v">${size(month.bytes)}</div><div class="k">30 天流量</div></div>
+      <div class="stat"><div class="v">${num(month.files)}</div><div class="k">30 天論文壁報下載（${size(month.file_bytes)}）</div></div>
+      <div class="stat"><div class="v">${num(month.logins)}</div><div class="k">30 天網站登入</div></div>
+    </div>
+    ${chart(st.days, "pages", "visitors", num)}
+    <p class="small muted">訪客用「每天、每個 IP」算，IP 不會被存下來。照片、網站程式這些被 Cloudflare 快取的檔案不經過 NAS，所以這裡的流量比 Cloudflare 那邊少。</p>
+    <details><summary>每天明細</summary><table><thead><tr><th>日期</th><th class="n">頁面瀏覽</th><th class="n">訪客</th><th class="n">請求</th><th class="n">流量</th><th class="n">下載</th><th class="n">登入</th></tr></thead><tbody>
+      ${st.days.slice().reverse().map((r) => `<tr><td>${esc(r.date)}</td><td class="n">${num(r.pages)}</td><td class="n">${num(r.visitors)}</td><td class="n">${num(r.requests)}</td><td class="n">${size(r.bytes)}</td><td class="n">${num(r.files)}</td><td class="n">${num(r.logins)}</td></tr>`).join("")}
+    </tbody></table></details></div>`;
+
+  h += `<div class="card"><h2>Cloudflare</h2>`;
+  if (!cf.configured) {
+    h += `<p class="muted small">${d.owner ? "還沒設定 API token（下面「設定」）：設好就會顯示 Cloudflare 那邊的總流量、訪客、擋下的攻擊，與 Tunnel 狀態。" : "站長還沒設定 Cloudflare API token。"}</p>`;
+  } else {
+    const days = cf.days || [], sum = (k) => days.reduce((a, r) => a + (+r[k] || 0), 0);
+    const z = cf.zone || {}, tn = cf.tunnels || [];
+    h += `<div class="stats">
+      <div class="stat"><div class="v ${z.status === "active" ? "ok" : "warn"}">${esc(z.status || "—")}</div><div class="k">網域狀態${z.plan ? "・" + esc(z.plan) : ""}</div></div>
+      ${tn.map((t) => `<div class="stat"><div class="v ${t.status === "healthy" ? "ok" : "err"}">${esc(t.status)}</div><div class="k">Tunnel ${esc(t.name)}</div></div>`).join("")}
+      <div class="stat"><div class="v">${num(sum("requests"))}</div><div class="k">${days.length} 天請求</div></div>
+      <div class="stat"><div class="v">${size(sum("bytes"))}</div><div class="k">${days.length} 天流量（快取 ${size(sum("cached_bytes"))}）</div></div>
+      <div class="stat"><div class="v">${num(sum("page_views"))}</div><div class="k">${days.length} 天頁面瀏覽</div></div>
+      <div class="stat"><div class="v">${num(sum("threats"))}</div><div class="k">擋下的威脅</div></div></div>
+      ${days.length ? chart(days, "bytes", "cached_bytes", size) + `<p class="small muted legend"><i style="background:var(--accent)"></i>總流量<i style="background:var(--c2)"></i>Cloudflare 快取（沒經過實驗室網路）</p>` : ""}
+      ${(cf.errors || []).map((e) => `<p class="small err">${esc(e)}</p>`).join("")}
+      <p class="small muted">更新於 ${ago(cf.time)}（每 30 分鐘）${z.name_servers && z.name_servers.length ? "・Nameserver " + z.name_servers.map(esc).join("、") : ""}</p>`;
+  }
+  h += `</div>`;
+
+  if (d.owner) {
+    const a = d.account || {}, c = d.config || {};
+    h += `<div class="card"><h2>帳號與網域資訊 <span class="small muted">（只有站長看得到）</span></h2>
+      <div class="kv">
+        <div class="k">網域</div><div>${esc(d.domain || "—")}</div>
+        <div class="k">註冊商</div><div>${esc(d.registrar || "—")}</div>
+        <div class="k">DNS / Tunnel</div><div>${esc(d.dns_provider || "—")}</div>
+        <div class="k">帳號信箱</div><div>${esc(a.account_email || "—")}</div>
+        <div class="k">管理員</div><div>${esc(a.admin_name || "—")}</div>
+        <div class="k">電話</div><div>${esc(a.admin_phone || "—")}</div>
+        <div class="k">註冊日</div><div>${esc(d.expiry.registered || "—")}</div>
+        <div class="k">到期日</div><div>${esc(d.expiry.expires || "—")}${d.expiry.renew_from ? `（${esc(d.expiry.renew_from)} 起可續約）` : ""}</div>
+        ${a.notes ? `<div class="k">備註</div><div style="white-space:pre-wrap">${esc(a.notes)}</div>` : ""}
+      </div></div>
+      <div class="card"><details${c.public_url ? "" : " open"}><summary><b>設定</b></summary>
+      <div class="grid" style="margin-top:10px">
+        <label class="f">對外網址<input id="c-url" value="${esc(c.public_url || "")}" placeholder="https://www.example.org"></label>
+        <label class="f">網域（Cloudflare 上的）<input id="c-dom" value="${esc(c.domain || "")}" placeholder="example.org"></label>
+        <label class="f">註冊商<input id="c-reg" value="${esc(c.registrar || "")}" placeholder="DigitalPlat"></label>
+        <label class="f">DNS / Tunnel<input id="c-dns" value="${esc(c.dns_provider || "")}" placeholder="Cloudflare"></label>
+        <label class="f">註冊日<input id="c-rd" type="date" value="${esc(c.registered || "")}"></label>
+        <label class="f">到期日<input id="c-ex" type="date" value="${esc(c.expires || "")}"></label>
+        <label class="f">到期前幾天可以續約<input id="c-rn" type="number" min="1" max="365" value="${esc(c.renew_days || 180)}"></label>
+        <label class="f">帳號信箱<input id="c-em" value="${esc(c.account_email || "")}"></label>
+        <label class="f">管理員<input id="c-an" value="${esc(c.admin_name || "")}"></label>
+        <label class="f">電話<input id="c-ph" value="${esc(c.admin_phone || "")}"></label>
+        <label class="f" style="grid-column:1/-1">備註<textarea id="c-no" rows="2">${esc(c.notes || "")}</textarea></label>
+        <label class="f" style="grid-column:1/-1">Cloudflare API token（選填，${c.has_cf_token ? "<b class='ok'>已設定</b>，留空 = 不改" : "還沒設定"}）
+          <input id="c-tk" type="password" autocomplete="off" placeholder="${c.has_cf_token ? "••••••••（留空不改）" : "貼上 token"}"></label>
+      </div>
+      <p class="small muted">token 建立方式：Cloudflare 右上角頭像 → My Profile → API Tokens → Create Token → Custom token，權限加
+        <b>Zone / Zone / Read</b>、<b>Zone / Analytics / Read</b>、<b>Account / Cloudflare Tunnel / Read</b>，Zone Resources 選你的網域。只存在 NAS，網頁上不會再顯示。</p>
+      <div class="row"><button class="btn pri" id="save">儲存</button>${c.has_cf_token ? ` <button class="btn" id="clr">移除 Cloudflare token</button>` : ""} <span id="msg" class="small"></span></div>
+      </details></div>`;
+  }
+  $("#app").innerHTML = h;
+  const sv = $("#save");
+  if (sv) sv.onclick = () => save(false);
+  const cl = $("#clr");
+  if (cl) cl.onclick = () => { if (confirm("移除 Cloudflare API token？")) save(true); };
+}
+async function save(clear) {
+  const v = (id) => $(id).value.trim();
+  const body = {public_url: v("#c-url"), domain: v("#c-dom"), registrar: v("#c-reg"), dns_provider: v("#c-dns"),
+    registered: v("#c-rd"), expires: v("#c-ex"), renew_days: +v("#c-rn") || 180, account_email: v("#c-em"),
+    admin_name: v("#c-an"), admin_phone: v("#c-ph"), notes: $("#c-no").value};
+  if (clear) body.cf_token_clear = true; else if (v("#c-tk")) body.cf_token = v("#c-tk");
+  $("#msg").textContent = "儲存中…";
+  try { await api("/api/website/config", {method: "PUT", json: body}); $("#msg").textContent = "已儲存，重新檢查中…";
+    D = await api("/api/website/check", {method: "POST"}); render(); }
+  catch (e) { $("#msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+async function load() {
+  try { D = await api("/api/website"); render(); }
+  catch (e) { $("#app").innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+}
+$("#recheck").onclick = async () => {
+  const b = $("#recheck"); b.disabled = true;
+  try { D = await api("/api/website/check", {method: "POST"}); render(); } catch (e) { alert(e.message); }
+  b.disabled = false;
+};
+load();
+setInterval(() => { if (!document.hidden && !document.activeElement?.closest?.("details")) load(); }, 60000);
+</script>
+</body>
+</html>
