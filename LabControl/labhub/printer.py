@@ -1,0 +1,362 @@
+"""1.0.68：3D 列印機（328 的 P200）——從平台看狀態、SD 卡、送檔列印。
+
+P200 一次只讓一台裝置連線（Wi-Fi，UDP 3000），所以平台由「代連電腦」（328 一台開著桌面版的電腦）統一連印表機，
+大家透過 Hub 排隊：同一時間只有一個人拿到「使用權」能送檔、開始 / 暫停 / 停止；其他人看得到狀態與誰在用。
+沒有人在看、沒有人拿使用權、沒有待做的指令時，代連電腦會放開印表機，原本的 PingWifi 照樣可以連。
+
+    GET  /printer                          → 網頁「3D 列印」
+    GET  /api/printer                      → 每台印表機的狀態、SD 卡、誰有使用權、指令紀錄（有人在看 → 代連電腦連上）
+    PUT  /api/printer/config               {printers: [{id?, name, ip, bridge}]}（站長；bridge = 代連電腦的電腦名稱）
+    POST /api/printer/<id>/lease           {take: true|false, force?}（拿 / 放使用權；站長 force 可以搶）
+    POST /api/printer/<id>/cmd             {op: refresh|print|pause|resume|stop|delete|estop, name?}
+                                           （estop 緊急停止誰都可以按；其他要有使用權）
+    PUT  /api/printer/<id>/upload?name=&print=1   body = 檔案（要有使用權；代連電腦下載後送進 SD 卡）
+    POST /api/printer/bridge               代連電腦（桌面版，登入的帳號）回報狀態、拿指令
+    GET  /api/printer/file/<fid>           代連電腦下載要送的檔
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from .server import Handler, HubHTTPError, route
+
+WANT_S = 90.0                 # 有人開著網頁：這段時間內代連電腦保持連線
+LEASE_IDLE_S = 600.0          # 使用權 10 分鐘沒動作就自動放掉
+BRIDGE_OFFLINE_S = 90.0
+MAX_FILE = 256 * 1024 * 1024
+MAX_FILES = 30
+FILE_KEEP_S = 3 * 86400
+OPS = ("refresh", "print", "pause", "resume", "stop", "delete", "estop")
+_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_NAME = re.compile(r"^[^/\\\x00-\x1f'\"]{1,120}$")
+
+
+def _s(v: Any, n: int = 120) -> str:
+    return re.sub(r"[\x00-\x1f]", "", str(v or "")).strip()[:n]
+
+
+def safe_name(name: Any) -> str:
+    """SD 卡上的檔名：不能有路徑、引號、控制字元（指令是 M6030 '<檔名>'）。"""
+    n = str(name or "").strip()
+    if not _NAME.match(n) or n in (".", ".."):
+        raise HubHTTPError(400, "檔名不合法（不能有 / \\ 引號，最多 120 字）")
+    return n
+
+
+class PrinterStore:
+    def __init__(self, data_dir: Path) -> None:
+        self.file = Path(data_dir) / "printer.json"
+        self.files_dir = Path(data_dir) / "printer"
+        self.lock = threading.Lock()
+        d = self._load()
+        self.printers: Dict[str, Dict[str, Any]] = dict(d.get("printers") or {})
+        self.lease: Dict[str, Dict[str, Any]] = dict(d.get("lease") or {})
+        self.uploads: Dict[str, Dict[str, Any]] = dict(d.get("uploads") or {})
+        self.status: Dict[str, Dict[str, Any]] = {}
+        self.queue: Dict[str, List[Dict[str, Any]]] = {}
+        self.results: Dict[str, List[Dict[str, Any]]] = {}
+        self.wanted: Dict[str, float] = {}
+        self.bridge_seen: Dict[str, float] = {}
+
+    def _load(self) -> Dict[str, Any]:
+        try:
+            d = json.loads(self.file.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save(self) -> None:
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"printers": self.printers, "lease": self.lease, "uploads": self.uploads},
+                                  ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.file)
+
+    # ---- 設定 ------------------------------------------------------------------------------------
+    def configure(self, items: Any) -> Dict[str, Dict[str, Any]]:
+        if not isinstance(items, list) or len(items) > 10:
+            raise HubHTTPError(400, "printers 要是清單（最多 10 台）")
+        out: Dict[str, Dict[str, Any]] = {}
+        for i, x in enumerate(items):
+            if not isinstance(x, dict):
+                continue
+            pid = _s(x.get("id"), 32).lower() or f"p{i + 1}"
+            if not _ID.match(pid):
+                raise HubHTTPError(400, f"代號 {pid} 不合法（英數字、- _）")
+            ip = _s(x.get("ip"), 64)
+            if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip) or any(int(p) > 255 for p in ip.split(".")):
+                raise HubHTTPError(400, f"{pid} 的 IP 不對")
+            out[pid] = {"name": _s(x.get("name"), 60) or pid, "ip": ip, "bridge": _s(x.get("bridge"), 64)}
+        with self.lock:
+            self.printers = out
+            for pid in list(self.lease):
+                if pid not in out:
+                    self.lease.pop(pid, None)
+            self.save()
+        return out
+
+    def get(self, pid: str) -> Dict[str, Any]:
+        p = self.printers.get(pid)
+        if p is None:
+            raise HubHTTPError(404, "沒有這台印表機")
+        return p
+
+    # ---- 使用權 ----------------------------------------------------------------------------------
+    def holder(self, pid: str, now: float) -> Optional[Dict[str, Any]]:
+        ls = self.lease.get(pid)
+        if ls and now - float(ls.get("last") or 0) > LEASE_IDLE_S:
+            self.lease.pop(pid, None)
+            ls = None
+        return ls
+
+    def take(self, pid: str, user: Dict[str, Any], take: bool, force: bool, now: float) -> Optional[Dict[str, Any]]:
+        self.get(pid)
+        uname = str(user.get("username") or "")
+        with self.lock:
+            cur = self.holder(pid, now)
+            if not take:
+                if cur and (cur["user"] == uname or (force and user.get("owner"))):
+                    self.lease.pop(pid, None)
+                    self.save()
+                return self.lease.get(pid)
+            if cur and cur["user"] != uname and not (force and user.get("owner")):
+                raise HubHTTPError(409, f"{cur.get('name') or cur['user']} 正在使用，請等他放開（10 分鐘沒動作會自動放開）")
+            self.lease[pid] = {"user": uname, "name": _s(user.get("display_name") or uname, 60),
+                               "since": now if not cur or cur["user"] != uname else cur.get("since", now), "last": now}
+            self.save()
+            return self.lease[pid]
+
+    def need_lease(self, pid: str, user: Dict[str, Any], now: float) -> None:
+        with self.lock:
+            cur = self.holder(pid, now)
+            if not cur or cur["user"] != user.get("username"):
+                raise HubHTTPError(403, "要先按「我要使用」拿到使用權" + (f"（目前是 {cur['name']} 在用）" if cur else ""))
+            cur["last"] = now
+
+    # ---- 指令 ------------------------------------------------------------------------------------
+    def command(self, pid: str, op: str, user: Dict[str, Any], now: float, **args: Any) -> Dict[str, Any]:
+        self.get(pid)
+        if op not in OPS and op != "upload":
+            raise HubHTTPError(400, f"不認得的指令 {op}")
+        if op != "estop":
+            self.need_lease(pid, user, now)
+        c = {"cid": secrets.token_hex(6), "op": op, "by": _s(user.get("display_name") or user.get("username"), 60),
+             "t": now, **{k: v for k, v in args.items() if v is not None}}
+        with self.lock:
+            q = self.queue.setdefault(pid, [])
+            if op == "estop":
+                q.insert(0, c)                         # 緊急停止插到最前面
+            else:
+                if len(q) >= 20:
+                    raise HubHTTPError(429, "待做的指令太多，請等代連電腦做完")
+                q.append(c)
+            self.wanted[pid] = max(self.wanted.get(pid, 0), now + WANT_S)
+        return c
+
+    def add_upload(self, pid: str, name: str, data_path: Path, size: int, user: Dict[str, Any], now: float,
+                   then_print: bool) -> Dict[str, Any]:
+        fid = secrets.token_hex(8)
+        d = self.files_dir / fid
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(data_path), str(d / "data"))
+        with self.lock:
+            self.uploads[fid] = {"pid": pid, "name": name, "bytes": size, "t": now,
+                                 "by": _s(user.get("display_name") or user.get("username"), 60)}
+            self._trim(now)
+            self.save()
+        return self.command(pid, "upload", user, now, fid=fid, name=name, bytes=size, print=bool(then_print))
+
+    def _trim(self, now: float) -> None:
+        old = sorted(self.uploads.items(), key=lambda kv: kv[1].get("t", 0))
+        for fid, u in old:
+            if now - float(u.get("t") or 0) > FILE_KEEP_S or len(self.uploads) > MAX_FILES:
+                self.uploads.pop(fid, None)
+                shutil.rmtree(self.files_dir / fid, ignore_errors=True)
+
+    def file_path(self, fid: str) -> Optional[Path]:
+        if not re.fullmatch(r"[0-9a-f]{16}", fid or "") or fid not in self.uploads:
+            return None
+        p = self.files_dir / fid / "data"
+        return p if p.is_file() else None
+
+    # ---- 代連電腦 --------------------------------------------------------------------------------
+    def bridge(self, host: str, body: Dict[str, Any], now: float) -> Dict[str, Any]:
+        host_l = _s(host, 64).lower()
+        mine = {pid: p for pid, p in self.printers.items() if p.get("bridge") and p["bridge"].lower() == host_l}
+        out = []
+        with self.lock:
+            done = {str(r.get("cid")): r for r in (body.get("results") or []) if isinstance(r, dict)}
+            reports = body.get("printers") if isinstance(body.get("printers"), dict) else {}
+            for pid, p in mine.items():
+                self.bridge_seen[pid] = now
+                rep = reports.get(pid)
+                if isinstance(rep, dict):
+                    self.status[pid] = {"t": now, "connected": bool(rep.get("connected")),
+                                        "by_other": _s(rep.get("by_other"), 64), "error": _s(rep.get("error"), 300),
+                                        "info": _clean(rep.get("info")), "state": _clean(rep.get("state")),
+                                        "files": _files(rep.get("files")), "sending": _clean(rep.get("sending")),
+                                        "log": [_s(x, 300) for x in (rep.get("log") or [])[-60:]]}
+                q = self.queue.get(pid, [])
+                for c in list(q):
+                    r = done.get(c["cid"])
+                    if r is not None:
+                        q.remove(c)
+                        res = self.results.setdefault(pid, [])
+                        res.append({**c, "ok": bool(r.get("ok")), "msg": _s(r.get("msg"), 300), "done": now})
+                        del res[:-30]
+                want = now < self.wanted.get(pid, 0) or bool(self.holder(pid, now)) or bool(q)
+                out.append({"id": pid, "ip": p["ip"], "name": p["name"], "want": want,
+                            "commands": [dict(c) for c in q[:5]]})
+        return {"printers": out, "every": 2 if any(x["want"] for x in out) else (15 if out else 60)}
+
+    # ---- 網頁 ------------------------------------------------------------------------------------
+    def view(self, user: Dict[str, Any], now: float, mark_wanted: bool = True) -> Dict[str, Any]:
+        items = []
+        with self.lock:
+            for pid, p in self.printers.items():
+                if mark_wanted:
+                    self.wanted[pid] = max(self.wanted.get(pid, 0), now + WANT_S)
+                ls = self.holder(pid, now)
+                if ls and ls["user"] == user.get("username"):
+                    ls["last"] = now
+                st = self.status.get(pid) or {}
+                items.append({"id": pid, **p, "bridge_online": now - self.bridge_seen.get(pid, 0) < BRIDGE_OFFLINE_S,
+                              "status": st or None, "stale": bool(st) and now - st.get("t", 0) > 30,
+                              "lease": {k: ls[k] for k in ("user", "name", "since")} if ls else None,
+                              "mine": bool(ls and ls["user"] == user.get("username")),
+                              "queue": [{k: c.get(k) for k in ("cid", "op", "name", "by", "t")} for c in self.queue.get(pid, [])],
+                              "results": list(reversed(self.results.get(pid, [])))[:15]})
+        return {"printers": items, "owner": bool(user.get("owner")), "me": user.get("username", "")}
+
+
+def _clean(v: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(v, dict):
+        return None
+    out: Dict[str, Any] = {}
+    for k, x in list(v.items())[:30]:
+        k = _s(k, 30)
+        if isinstance(x, bool) or isinstance(x, (int, float)) and abs(x) < 1e12:
+            out[k] = x
+        elif isinstance(x, str):
+            out[k] = _s(x, 200)
+    return out
+
+
+def _files(v: Any) -> List[Dict[str, Any]]:
+    out = []
+    for f in (v or [])[:500] if isinstance(v, list) else []:
+        if isinstance(f, dict) and f.get("name"):
+            try:
+                size = int(f.get("size") or 0)
+            except (TypeError, ValueError):
+                size = 0
+            out.append({"name": _s(f["name"], 200), "size": max(0, size), "dir": bool(f.get("dir"))})
+    return out
+
+
+def store(h: Handler) -> PrinterStore:
+    st = getattr(h.hub, "printer_store", None)
+    if st is None:
+        st = h.hub.printer_store = PrinterStore(h.hub.cfg.data_dir)
+    return st
+
+
+def _user(h: Handler) -> Dict[str, Any]:
+    u = h.user()
+    if not u.get("username"):
+        raise HubHTTPError(403, "要用實驗室帳號登入")
+    return u
+
+
+# ---------------------------------------------------------------------------------------------- 路由
+@route("GET", r"/printer/?", auth="any")
+def _page(h: Handler) -> None:
+    from .web_nav import page
+
+    page(h, "printer.html", "printer")
+
+
+@route("GET", r"/api/printer", auth="any")
+def _view(h: Handler) -> None:
+    h._json(store(h).view(h.user(), time.time()))
+
+
+@route("PUT", r"/api/printer/config", auth="owner")
+def _config(h: Handler) -> None:
+    b = h._json_body() or {}
+    out = store(h).configure(b.get("printers"))
+    try:
+        h.hub.platform.audit(h.user().get("username", ""), "printer-config", ",".join(out))
+    except Exception:  # noqa: BLE001
+        pass
+    h._json({"ok": True, "printers": out})
+
+
+@route("POST", r"/api/printer/([a-z0-9_-]+)/lease", auth="any")
+def _lease(h: Handler, pid: str) -> None:
+    b = h._json_body() or {}
+    ls = store(h).take(pid, _user(h), bool(b.get("take", True)), bool(b.get("force")), time.time())
+    h._json({"ok": True, "lease": ls})
+
+
+@route("POST", r"/api/printer/([a-z0-9_-]+)/cmd", auth="any")
+def _cmd(h: Handler, pid: str) -> None:
+    b = h._json_body() or {}
+    op = _s(b.get("op"), 20)
+    name = safe_name(b["name"]) if op in ("print", "delete") else None
+    if op in ("print", "delete") and not name:
+        raise HubHTTPError(400, "要指定檔名")
+    c = store(h).command(pid, op, _user(h), time.time(), name=name)
+    h._json({"ok": True, "command": c})
+
+
+@route("PUT", r"/api/printer/([a-z0-9_-]+)/upload", auth="any")
+def _upload(h: Handler, pid: str) -> None:
+    st = store(h)
+    st.get(pid)
+    u = _user(h)
+    now = time.time()
+    st.need_lease(pid, u, now)
+    q = h._query()
+    name = safe_name(q.get("name"))
+    if not name.lower().endswith((".gcode", ".gco", ".g", ".tz")):
+        raise HubHTTPError(400, "只能送 G-code（.gcode）")
+    n = h._length()
+    if n <= 0 or n > MAX_FILE:
+        raise HubHTTPError(413, f"檔案大小要在 1 byte 到 {MAX_FILE >> 20} MB 之間")
+    tmp_dir = st.files_dir / "_in"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp = tmp_dir / secrets.token_hex(8)
+    got = 0
+    with open(tmp, "wb") as f:
+        while got < n:
+            chunk = h.rfile.read(min(1 << 20, n - got))
+            if not chunk:
+                break
+            f.write(chunk)
+            got += len(chunk)
+    if got != n:
+        tmp.unlink(missing_ok=True)
+        raise HubHTTPError(400, "上傳中斷，請重新上傳")
+    c = st.add_upload(pid, name, tmp, n, u, now, q.get("print") in ("1", "true", "yes"))
+    h._json({"ok": True, "command": c})
+
+
+@route("POST", r"/api/printer/bridge", auth="user")
+def _bridge(h: Handler) -> None:
+    b = h._json_body() or {}
+    h._json(store(h).bridge(str(b.get("host") or ""), b, time.time()))
+
+
+@route("GET", r"/api/printer/file/([0-9a-f]{16})", auth="user")
+def _file(h: Handler, fid: str) -> None:
+    p = store(h).file_path(fid)
+    if p is None:
+        raise HubHTTPError(404, "沒有這個檔（超過 3 天會自動刪掉）")
+    h._send_file(p, "application/octet-stream")

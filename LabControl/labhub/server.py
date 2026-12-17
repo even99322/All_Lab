@@ -1387,6 +1387,7 @@ from . import netsites  # noqa: E402,F401  （1.0.43 網路用量：改名、封
 from . import netreg  # noqa: E402,F401  （1.0.46 設備登記）
 from . import netanalysis  # noqa: E402,F401  （1.0.46 流量分析）
 from . import publish_routes  # noqa: E402,F401  （1.0.50 發佈程式：指定帳號上傳、程式登記）
+from . import printer  # noqa: E402,F401  （1.0.68 3D 列印機：/printer、/api/printer）
 
 
 # ---------------------------------------------------------------------------
