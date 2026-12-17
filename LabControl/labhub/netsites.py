@@ -162,23 +162,33 @@ def on_report(st: Any, did: str, b: Dict[str, Any], ip: str) -> Dict[str, Any]:
             if kn and not _in(gip, kn):
                 st.extra["gateways"].pop(gmac, None)
                 st._dirty = True
+        why = ""
+        rep_ips = [x for x in re.split(r"[,\s]+", str(b.get("ip") or "")) if x]
+        overlap = any(a.version == m.version and a.overlaps(m) for c in sites(st).values()
+                      for a in _nets(c.get("subnets") or []) for m in main_nets)
         if _in(ip, main_nets):                                   # 從本實驗室內網直接回報
-            site = "main"
+            site, why = "main", "從本實驗室內網回報"
             if gmac and gmac not in st.extra["gateways"] and _in(gip, main_nets):
                 st.extra["gateways"][gmac] = "main"
+        elif rep_ips and any(_in(x, main_nets) for x in rep_ips) and (not gip or _in(gip, main_nets)) and not overlap:
+            # 1.0.69：經 VPN（或別的路）回報，但這台的網卡就在本實驗室網段、閘道也是 → 還是本實驗室
+            site, why = "main", f"網卡在本實驗室網段（經 {ip} 回報）"
         elif gmac and gmac in st.extra["gateways"]:
             site = st.extra["gateways"][gmac]
+            why = f"閘道 {gmac}（經 {ip} 回報）"
         if not site and gip:                                     # 1.0.44：閘道在某間實驗室自己的網段（跟本實驗室不重疊）
             for sid, c in sites(st).items():
                 sn = _nets(c.get("subnets") or [])
                 if _in(gip, sn) and not any(a.version == m.version and a.overlaps(m) for a in sn for m in main_nets):
-                    site = sid
+                    site, why = sid, f"閘道 {gip} 在這間的網段"
                     if gmac and gmac not in st.extra["gateways"]:
                         st.extra["gateways"][gmac] = sid
                     break
         for sid, c in sites(st).items():
             if c.get("collector") and c.get("collector") == did:
                 if not site or site == sid:
+                    if site != sid:
+                        why = "這台是這間的代讀電腦"
                     site = sid
                     sn = _nets(c.get("subnets") or [])
                     if gmac and gmac not in st.extra["gateways"] and (not sn or _in(gip, sn)):
@@ -191,6 +201,7 @@ def on_report(st: Any, did: str, b: Dict[str, Any], ip: str) -> Dict[str, Any]:
                                       "ssl": bool(r.get("ssl"))}
         if site or b.get("on_net"):
             pc["site"] = site if site in ("main",) or site in sites(st) else ""
+            pc["site_why"] = why if pc["site"] else f"判斷不出在哪一間（經 {ip} 回報）"
         sr = b.get("site_router") if isinstance(b.get("site_router"), dict) else None
         if sr and sr.get("site") in sites(st) and sites(st)[sr["site"]].get("collector") == did:
             _site_router(st, sr["site"], sr)
@@ -271,7 +282,7 @@ def _merge_devices(st: Any, rdevs: List[Dict[str, Any]], pcs: List[Dict[str, Any
     used = set()
     out = []
     by_ip: Dict[str, Dict[str, Any]] = {}
-    for p in pcs:
+    for p in sorted(pcs, key=lambda x: float(x.get("seen") or 0)):    # 1.0.69：同一個 IP 有好幾筆 → 最近回報的那筆
         for ip in re.split(r"[,\s]+", str(p.get("ip") or "")):
             if ip:
                 by_ip[ip] = p
@@ -279,8 +290,8 @@ def _merge_devices(st: Any, rdevs: List[Dict[str, Any]], pcs: List[Dict[str, Any
         p = by_ip.get(r.get("ip") or "")
         if p is None:
             nm = str(r.get("router_name") or r.get("name") or "").lower()
-            p = next((x for x in pcs if nm and x["key"] not in used and
-                      str(x.get("host") or "").lower().rstrip("$") == nm), None)
+            cand = [x for x in pcs if nm and x["key"] not in used and str(x.get("host") or "").lower().rstrip("$") == nm]
+            p = max(cand, key=lambda x: float(x.get("seen") or 0)) if cand else None
         d = {"key": r.get("alias_key") or f"mac:{r.get('mac')}", "alias_key": r.get("alias_key") or "",
              "name": r.get("name") or r.get("router_name") or r.get("ip") or r.get("mac"), "ip": r.get("ip", ""),
              "mac": r.get("mac", ""), "conn": _conn(r), "online": bool(r.get("online")), "allow": r.get("allow", ""),
@@ -297,6 +308,8 @@ def _merge_devices(st: Any, rdevs: List[Dict[str, Any]], pcs: List[Dict[str, Any
                      pc_online=bool(p.get("online")), online=bool(r.get("online")) or bool(p.get("online")))
         elif nas_ip and r.get("ip") == nas_ip:
             d.update(nas or {"kind": "nas", "watched": True})
+        elif d["pc_known"]:
+            d["pc_where"] = _pc_where(st, r)                    # 1.0.69：為什麼不在這裡（在哪一間、怎麼判斷的）
         out.append(d)
     for p in pcs:
         if p["key"] in used:
@@ -310,6 +323,21 @@ def _merge_devices(st: Any, rdevs: List[Dict[str, Any]], pcs: List[Dict[str, Any
                          "watched": True}, **nas))
     out.sort(key=lambda d: (not d["online"], -((d.get("up") or 0) + (d.get("down") or 0)), str(d.get("name"))))
     return out
+
+
+def _pc_where(st: Any, r: Dict[str, Any]) -> str:
+    ip, nm = str(r.get("ip") or ""), str(r.get("router_name") or r.get("name") or "").lower()
+    cand = [pc for pc in st.pcs.values()
+            if ip in re.split(r"[,\s]+", str(pc.get("ip") or "")) or str(pc.get("host") or "").lower().rstrip("$") == nm]
+    if not cand:
+        return ""
+    pc = max(cand, key=lambda x: float(x.get("seen") or 0))
+    sid = pc.get("site") or ""
+    name = (sites(st).get(sid) or {}).get("name") or sid
+    seen = float(pc.get("seen") or 0)
+    ago = int(max(0, st.now() - seen) // 60) if seen else None
+    return (f"判斷在「{name}」：{pc.get('site_why') or '舊的判斷'}" if sid and sid != "main" else "") + \
+        (f"；{ago} 分鐘前回報" if ago is not None else "；沒有回報過")
 
 
 def lan_devices(st: Any, sources: List[Dict[str, Any]], window: int, now: float) -> List[Dict[str, Any]]:

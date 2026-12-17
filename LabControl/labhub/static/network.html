@@ -693,7 +693,7 @@ function renderDevs(wn) {
     const vk = v => String(v || "0").split(".").map(n => parseInt(n, 10) || 0);
     const older = (a, b) => { const x = vk(a), y = vk(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
     const kindPill = x => x.kind === "nas" ? `<span class="ty vpn">NAS</span>` : x.kind === "device" && x.pc_known
-      ? `<span class="ty off" title="${esc(x.pc_known)}：這台有裝流量監看，但不在這間回報（在別間實驗室，或關機）">監看中（不在這裡回報）</span>`
+      ? `<span class="ty off" title="${esc(x.pc_known)}：這台有裝監看，但不在這間回報（在別間實驗室，或關機）${x.pc_where ? "\n" + esc(x.pc_where) : ""}">監看中（不在這裡回報）</span>`
       : x.kind === "pc"
       ? `<span class="ty ${x.pc_online === false && x.online ? "wan" : "lan"}" title="${x.pc_online === false && x.online ? "路由器看得到這台，但流量監看沒在回報：沒開機登入、背景程式停了、或還沒更新到新版" : ""}">${x.pc_online === false && x.online ? "⚠ 監看沒回報" : "監看中"}</span>${x.version && /^QELApp /.test(x.version) ? `<div class="small muted" style="margin-top:2px" title="量子工程平台桌面版在背景監看">桌面版 v${esc(x.version.slice(7))}</div>` : x.version ? `<div class="small ${r.nm_latest && older(x.version, r.nm_latest) ? "" : "muted"}" style="margin-top:2px${r.nm_latest && older(x.version, r.nm_latest) ? ";color:var(--warn)" : ""}" title="單獨的「QEL 流量監看」（舊的監看程式）。流量監看 1.0.13 起，裝了桌面版的電腦會自動更新、自己移除，改由桌面版監看${r.nm_latest && older(x.version, r.nm_latest) ? "；目前不是最新版（" + esc(r.nm_latest) + "），會自己更新，1.0.7 以前的要手動裝一次" : ""}">舊版流量監看 v${esc(x.version)}${r.nm_latest && older(x.version, r.nm_latest) ? " ⬆" : ""}</div>` : ""}`
       : `<span class="ty wan">⚠ 沒監看</span>`;
@@ -789,7 +789,7 @@ function regCell(x) {
   if (r.why === "unmonitored") {
     if (r.state === "pending") return `<span class="rg wait" title="這台電腦沒有桌面版（或流量監看）在背景回報">⏳ 沒有監控 · 剩 ${Math.ceil((r.left || 0) / 60)} 分</span>${pass}`;
     const [c, t, tip] = stopTxt(r);
-    return `<span class="rg ${c}" title="這台電腦沒有桌面版（或流量監看）在背景回報；裝好、開著桌面版就會自動恢復。${esc(tip)}">⛔ 沒有監控 · ${t}</span>${pass}`;
+    return `<span class="rg ${c}" title="這台電腦沒有桌面版（或流量監看）在背景回報。${esc(tip)}${r.state === "blocked" ? "\n停網後這台連不到 Hub，桌面版也沒辦法回報：請按「放行一天」，讓它裝好 / 更新桌面版（0.3.6 以上），之後就會自動恢復。" : "\n裝好、開著桌面版就會自動恢復。"}">⛔ 沒有監控 · ${t}</span>${pass}`;
   }
   if (r.state === "ok" && r.how === "pass" && r.forever) return `<span class="rg ok" title="站長設定這台不用桌面版監控">✔ 免監控</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
   if (r.state === "ok" && r.how === "pass") return `<span class="rg ok" title="站長放行；接上監控就不用放行">✔ 放行到 ${new Date(r.until_t * 1000).toLocaleString([], {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})}</span>${owner() ? ` <button class="btn sm" data-unpass="${esc(x.mac)}">取消</button>` : ""}`;
