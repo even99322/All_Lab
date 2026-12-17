@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.65 — 2026-12-17
+
+設備表把單獨的流量監看標成「舊版流量監看 v…」（流量監看 1.0.13 起，裝了桌面版的電腦會自己移除舊的）。詳見 [docs/releases/hub/v1.0.65.md](docs/releases/hub/v1.0.65.md)。
+
 ## 1.0.64 — 2026-12-17
 
 停網要路由器確認才顯示「已停網」：送出後看路由器的附加裝置是不是變成封鎖；沒回報顯示「停網中…」，送 3 次還是允許顯示「路由器沒有照做」並每 30 分鐘再試。詳見 [docs/releases/hub/v1.0.64.md](docs/releases/hub/v1.0.64.md)。

@@ -295,6 +295,10 @@ class Agent:
         srv = ControlServer(self)
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
         threading.Thread(target=self._update_loop, daemon=True).start()
+        from .retire import Retirer                                    # 1.0.13：有桌面版就移除自己
+
+        self.retirer = Retirer(self)
+        threading.Thread(target=self.retirer.loop, daemon=True).start()
         log.info("流量監看 %s 啟動（網段 %s；Hub %s）", __version__, self.cfg["subnets"], self.cfg["hubs"])
         if self.meter.flows is None and self.cfg.get("split", True):          # 1.0.4：分內網 / 外網 / VPN
             from . import flows
