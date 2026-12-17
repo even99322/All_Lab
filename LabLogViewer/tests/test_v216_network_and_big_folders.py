@@ -258,3 +258,24 @@ def test_cache_limit_defaults_to_5_gb_and_is_set_in_settings(tmp_path, monkeypat
     assert net_cache.limit_gb() == 200000
     net_cache.set_limit_gb(1)
     assert net_cache.limit_bytes() == 1 << 30
+
+
+def test_running_measurement_is_not_copied_over_the_network(tmp_path, net, monkeypatch):
+    """2026-12: a file still being written was copied completely on every auto-refresh tick (then thrown away):
+    ~1 Gbit/s through the lab router for as long as it stayed selected. Now a copy stops at the first chunk after
+    which the original changed."""
+    src = tmp_path / "running.hdf5"
+    src.write_bytes(b"r" * (4 * net.CHUNK))
+    copied = []
+    calls = {"n": 0}
+    real = net._stamp
+
+    def stamp(path):                                                       # the measurement writes meanwhile
+        calls["n"] += 1
+        size, mtime = real(path)
+        return (size, mtime + calls["n"]) if calls["n"] > 1 else (size, mtime)
+    monkeypatch.setattr(net, "_stamp", stamp)
+    assert net.ensure_local(src, progress=lambda d, t: copied.append(d)) == src
+    assert copied == [net.CHUNK]                                           # one chunk, not the whole file
+    monkeypatch.setattr(net, "_stamp", real)
+    assert net.fresh_copy(src) is None and not list((tmp_path / "cache").glob(".*.part"))

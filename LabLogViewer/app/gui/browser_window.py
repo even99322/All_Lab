@@ -2253,9 +2253,28 @@ class BrowserWindow(QMainWindow):
         self.transfer_status.setText(message if success else f"Transfer failed: {message}")
         self.statusBar().showMessage(self.transfer_status.text(), 10000)
 
+    #: 2026-12: a running measurement on a network drive changes every tick; refreshing its preview each time reads it
+    #: over the network again and again. On a network drive refresh at most this often (seconds), and slower for a big
+    #: file (NET_PREVIEW_BUDGET bytes/s on average).
+    NET_PREVIEW_EVERY = 30.0
+    NET_PREVIEW_BUDGET = 2 << 20
+
     def _on_selected_file_changed(self, entry: LogEntry) -> None:
         """Auto refresh: the selected Data was rewritten on disk (a running measurement, another
         computer). Refresh the preview; the Comment editor is updated in place, never while typing."""
+        import time as _time
+
+        from app.core import net_cache
+
+        root = getattr(getattr(self, "scan_result", None), "root_path", "") or ""
+        if root and net_cache.is_network_path(root):
+            last = getattr(self, "_net_preview_at", {})
+            self._net_preview_at = last
+            wait = max(self.NET_PREVIEW_EVERY, float(entry.size_bytes or 0) / self.NET_PREVIEW_BUDGET)
+            now = _time.monotonic()
+            if now - last.get(entry.relative_path, -1e9) < wait:
+                return                                   # the next change tries again
+            last[entry.relative_path] = now
         self._sync_star_button()
         self._sync_tag_button()
         self._sync_selected_tags()
