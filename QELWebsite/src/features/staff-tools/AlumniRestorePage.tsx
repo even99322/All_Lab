@@ -1,0 +1,242 @@
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { Breadcrumb } from "../../components/navigation/Breadcrumb";
+import { Dialog } from "../../components/feedback/Dialog";
+import { Button } from "../../components/primitives/Button";
+import { Icon } from "../../components/primitives/Icon";
+import { alumniMembers } from "../../content/members";
+import { useI18n } from "../../i18n/useI18n";
+import { routePaths } from "../../routes/routeDefinitions";
+import {
+  changedFields,
+  emptyFields,
+  loadStore,
+  saveCard,
+  writeStore,
+  type AlumniFields,
+  type AlumniStore,
+  type AlumniVersion,
+} from "../alumni-editor/alumniCards";
+import "./staff-tools.css";
+
+/**
+ * Staff restore an alumni card to an earlier version (approved 2026-12-03).
+ * The shared alumni account cannot tell who edited, so every save keeps the
+ * previous version (up to 10). Restoring is itself saved as a new version,
+ * so it can be undone the same way.
+ */
+export function AlumniRestorePage() {
+  const { locale, t } = useI18n();
+  const zh = locale === "zh-TW";
+  const copy = (en: string, tw: string) => (zh ? tw : en);
+  const people = useMemo(
+    () =>
+      alumniMembers.map((record) => {
+        const profile = record.content[locale];
+        return {
+          id: record.id,
+          name: profile.name[locale],
+          base: {
+            ...emptyFields(
+              profile.portrait?.stillSrc ?? profile.portrait?.src ?? "",
+            ),
+            graduatedYear: profile.graduatedYear
+              ? String(profile.graduatedYear)
+              : "",
+          } as AlumniFields,
+        };
+      }),
+    [locale],
+  );
+  const [store, setStore] = useState<AlumniStore>(() => loadStore());
+  const [selected, setSelected] = useState<string | null>(null);
+  const [pending, setPending] = useState<AlumniVersion | null>(null);
+  const [message, setMessage] = useState<{
+    tone: "ok" | "error";
+    text: string;
+  } | null>(null);
+  const edited = people.filter((p) => store[p.id]?.versions.length);
+  const person = people.find((p) => p.id === selected) ?? null;
+  const entry = person ? store[person.id] : undefined;
+  const fieldName = (k: keyof AlumniFields) =>
+    ({
+      photo: copy("Photo", "照片"),
+      tag: copy("Tag line", "個性標註"),
+      graduatedYear: copy("Graduation year", "畢業年份"),
+      now: copy("Now", "目前去向"),
+      links: copy("Links", "連結"),
+    })[k];
+  const describe = (f: AlumniFields) =>
+    [
+      f.tag && `「${f.tag}」`,
+      f.graduatedYear,
+      f.now,
+      f.links.length ? `${f.links.length} ${copy("links", "個連結")}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || copy("(empty)", "（空白）");
+
+  const restore = () => {
+    if (!person || !pending) return;
+    const next = saveCard(store, person.id, person.base, pending.fields);
+    if (!writeStore(next)) {
+      setMessage({
+        tone: "error",
+        text: copy("Could not save in this browser.", "無法儲存在這個瀏覽器。"),
+      });
+    } else {
+      setStore(next);
+      setMessage({
+        tone: "ok",
+        text: copy(
+          `${person.name}'s card was restored.`,
+          `已還原 ${person.name} 的卡片。`,
+        ),
+      });
+    }
+    setPending(null);
+  };
+
+  return (
+    <main className="page-main workspace-page staff-page">
+      <Breadcrumb
+        items={[
+          {
+            label: t("workspace.page.dashboard.title"),
+            href: routePaths.workspaceDashboard,
+          },
+          {
+            label: t("workspace.page.administration.title"),
+            href: routePaths.workspaceAdministration,
+          },
+          { label: t("workspace.page.alumniRestore.title") },
+        ]}
+        label={t("navigation.breadcrumbLabel")}
+        renderLink={(href, children) => <Link to={href}>{children}</Link>}
+      />
+      <header className="staff-header">
+        <p className="eyebrow">QEL / ADMINISTRATION</p>
+        <h1>{t("workspace.page.alumniRestore.title")}</h1>
+        <p className="lead">
+          {copy(
+            "Every save by the shared alumni account keeps the previous version. Pick one to restore; the restore is kept as a version too.",
+            "校友共用帳號每次儲存都會保留上一版。選一個舊版還原；還原本身也會留下一版，隨時可以再改回來。",
+          )}
+        </p>
+      </header>
+      <p className="staff-banner">
+        <Icon name="shield" />
+        {copy(
+          "Local preview: versions are read from this browser until the shared backend exists.",
+          "本機預覽：在共用後端完成前，版本紀錄來自這個瀏覽器。",
+        )}
+      </p>
+      {message && (
+        <p
+          className={`staff-message staff-message--${message.tone}`}
+          role={message.tone === "error" ? "alert" : "status"}
+        >
+          {message.text}
+        </p>
+      )}
+      <div className="staff-split">
+        <section className="staff-card" aria-labelledby="restore-who">
+          <h2 id="restore-who">{copy("Edited cards", "有修改紀錄的卡片")}</h2>
+          {edited.length ? (
+            <ul className="staff-pick">
+              {edited.map((p) => (
+                <li key={p.id}>
+                  <button
+                    aria-pressed={p.id === selected}
+                    onClick={() => setSelected(p.id)}
+                  >
+                    <strong>{p.name}</strong>
+                    <small>
+                      {store[p.id]!.versions.length}{" "}
+                      {copy("earlier versions", "個舊版")}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="staff-muted">
+              {copy(
+                "No alumni card has been edited yet.",
+                "目前還沒有校友修改過卡片。",
+              )}{" "}
+              <Link to={routePaths.workspaceAlumni}>
+                {copy("Open the alumni editor", "開啟校友卡片編輯")} →
+              </Link>
+            </p>
+          )}
+        </section>
+        <section className="staff-card" aria-labelledby="restore-versions">
+          <h2 id="restore-versions">
+            {person ? person.name : copy("Versions", "版本")}
+          </h2>
+          {person && entry ? (
+            <>
+              <div className="staff-current">
+                <span>{copy("Current", "目前")}</span>
+                <p>{describe(entry.current)}</p>
+              </div>
+              <ol className="staff-versions">
+                {entry.versions.map((v, i) => {
+                  const diff = changedFields(v.fields, entry.current);
+                  return (
+                    <li key={`${v.at}${i}`}>
+                      <div>
+                        <time>
+                          {new Date(v.at).toLocaleString(zh ? "zh-TW" : "en")}
+                        </time>
+                        <p>{describe(v.fields)}</p>
+                        <small>
+                          {diff.length
+                            ? `${copy("Differs in", "與目前不同")}：${diff.map(fieldName).join("、")}`
+                            : copy("Same as current", "與目前相同")}
+                        </small>
+                      </div>
+                      <Button
+                        variant="outline"
+                        disabled={!diff.length}
+                        onClick={() => setPending(v)}
+                      >
+                        {copy("Restore", "還原這版")}
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          ) : (
+            <p className="staff-muted">
+              {copy("Pick a card on the left.", "請從左邊選一張卡片。")}
+            </p>
+          )}
+        </section>
+      </div>
+      {pending && person && (
+        <Dialog
+          open
+          title={copy("Restore this version?", "確定還原這一版？")}
+          onClose={() => setPending(null)}
+          closeLabel={copy("Close dialog", "關閉對話框")}
+          className="staff-dialog"
+        >
+          <p>
+            <strong>{person.name}</strong> ·{" "}
+            {new Date(pending.at).toLocaleString(zh ? "zh-TW" : "en")}
+          </p>
+          <p>{describe(pending.fields)}</p>
+          <div className="staff-dialog-actions">
+            <Button variant="outline" onClick={() => setPending(null)}>
+              {copy("Cancel", "取消")}
+            </Button>
+            <Button onClick={restore}>{copy("Restore", "確定還原")}</Button>
+          </div>
+        </Dialog>
+      )}
+    </main>
+  );
+}

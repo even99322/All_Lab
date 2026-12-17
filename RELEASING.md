@@ -21,6 +21,7 @@
 | HFSS 自動化工具 | `HFSSTool/` | `config.py` 的 `APP_VERSION` | `HFSSTool/README.md` 的 `### v<版本>` | `HFSSTool` 的 pytest | `hfss-v<版本>` | Actions → **Build HFSS tool** → Run workflow，勾 release |
 | QEL 流量監看 | `NetMeter/` | `netmeter/__init__.py` | `NetMeter/README.md` 的 `### v<版本>` | `NetMeter/tests/` | `netmeter-v<版本>` | Actions → **Build NetMeter** → Run workflow，勾 release |
 | 量子工程平台（桌面版、Android） | `QELApp/`（Android 在 `QELApp/android/`） | `qelapp/__init__.py`（Android 同一個版本號） | `QELApp/README.md` 的 `### v<版本>` | `QELApp/tests/`（會用到 `LabControl/labhub`） | `qelapp-v<版本>` | Actions → **Build QELApp** → Run workflow，勾 release。Hub 要先在「發佈程式」登記 `qelapp`（GitHub 標籤前綴 `qelapp-v`） |
+| 實驗室網站 | `QELWebsite/` | `package.json` 的 `version` | `QELWebsite/README.md` 的 `### v<版本>` | `npx vitest run`（`QELWebsite/`） | `qelweb-v<版本>` | Actions → **Build QEL website** → Run workflow，勾 release。成員、照片等內容在 NAS 網站資料夾，不在 repo |
 | 其他登記的程式 | 自訂 | 自訂 | zip 的 `qel-module.json` 或 Release 說明 | 自訂 | 登記的 GitHub 標籤前綴（例如 `specfit-v`） | Hub「發佈程式」頁上傳，或建 Release。規則見 `LabControl/labhub/static/publishing.md` |
 
 檔名規則一律是 `<程式名>_v<版本>_<windows|macos|android>[-晶片]….exe/.dmg/.apk`，各打包流程已經照這個格式產生。

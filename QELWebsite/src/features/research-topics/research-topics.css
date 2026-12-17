@@ -1,0 +1,539 @@
+.research-index-page {
+  --ri-line: color-mix(in srgb, var(--color-text-primary) 18%, transparent);
+  --ri-hover: color-mix(in srgb, var(--color-accent) 3%, transparent);
+}
+.research-index-hero {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 64px;
+  align-items: end;
+  padding: 76px 0 72px;
+}
+.research-index-hero h1 {
+  font-size: clamp(56px, 7.2vw, 104px);
+  font-weight: 500;
+  line-height: 0.99;
+  letter-spacing: -0.06em;
+  margin: 0;
+  text-wrap: balance;
+}
+.research-index-hero__intro p {
+  margin: 0 0 20px;
+  color: var(--color-text-primary);
+  font-size: 17px;
+  line-height: 1.8;
+  max-width: 53ch;
+}
+.research-index-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 44px;
+  color: var(--color-accent);
+  font-size: 15px;
+  text-decoration: none;
+}
+.research-index-jump span,
+.research-index__arrow,
+.research-index-links span {
+  display: inline-block;
+  transition: transform 180ms ease-out;
+}
+.research-index-jump:hover span {
+  transform: translate(2px, 2px);
+}
+.research-index {
+  scroll-margin-top: 108px;
+}
+.research-index > h2 {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 500;
+  margin: 0 0 18px;
+  color: var(--color-text-secondary);
+}
+.research-index__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--ri-line); /* taste-skill-ignore: owner explicitly requires index hairlines. */
+}
+.research-index__item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1.12fr) minmax(0, 1fr) 126px;
+  gap: 28px;
+  align-items: start;
+  padding: 34px 0 36px;
+  border-bottom: 1px solid var(--ri-line); /* taste-skill-ignore: owner explicitly requires index hairlines. */
+  transition:
+    background-color 180ms ease-out,
+    border-color 180ms ease-out;
+}
+.research-index__number {
+  padding-top: 5px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.research-index__identity h3 {
+  margin: 0 0 12px;
+  font-size: clamp(27px, 2.3vw, 32px);
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  color: var(--color-text-primary);
+  text-wrap: balance;
+}
+.research-index__identity p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.research-index__summary {
+  margin: 3px 0 0;
+  font-size: 16px;
+  line-height: 1.8;
+  color: var(--color-text-primary);
+}
+.research-index__action {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 0;
+  margin: -4px 0 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none; /* taste-skill-ignore: explicitly removes inherited shadows; creates none. */
+  background: transparent;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: 15px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.research-index__action::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.research-index__item:hover,
+.research-index__item:focus-within {
+  background-color: var(--ri-hover);
+  border-color: color-mix(in srgb, var(--color-accent) 65%, transparent);
+}
+.research-index__item:hover .research-index__arrow {
+  transform: translate(3px, -3px);
+}
+.research-index__item:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+.research-index__action:focus-visible {
+  outline: none;
+}
+.research-index-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 48px;
+  padding: 36px 0 12px;
+}
+.research-index-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 44px;
+  color: var(--color-text-primary);
+  text-decoration: none;
+  font-size: 16px;
+}
+.research-index-links a:hover span {
+  transform: translate(3px, -3px);
+}
+.research-index-legacy {
+  margin-top: 48px;
+}
+.research-index-legacy article {
+  padding-block: 24px;
+  border-bottom: 1px solid var(--ri-line); /* taste-skill-ignore: owner explicitly requires index hairlines. */
+}
+.research-concept-backdrop {
+  backdrop-filter: blur(
+    14px
+  ); /* taste-skill-ignore: real modal overlay, not a card. */
+  background: color-mix(in srgb, var(--color-surface) 65%, transparent);
+}
+.research-concept-dialog {
+  max-width: 720px;
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+.research-concept-notes__lead {
+  margin-top: 4px;
+}
+.research-concept-notes h3 {
+  font-size: 18px;
+  font-weight: 550;
+  margin: 28px 0 10px;
+}
+.research-concept-notes p {
+  font-size: 16px;
+  line-height: 1.85;
+}
+.research-concept-notes > a {
+  display: block;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--color-accent);
+  text-underline-offset: 4px;
+}
+.research-concept-formula {
+  padding-block: 16px;
+  border-block: 1px solid var(--ri-line, var(--color-border));
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1100px) {
+  .research-index-hero {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding-block: 56px;
+  }
+  .research-index-hero__intro p {
+    max-width: 66ch;
+  }
+  .research-index__item {
+    grid-template-columns: 32px minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 20px 24px;
+  }
+  .research-index__action {
+    grid-column: 2 / 4;
+    justify-self: start;
+    gap: 30px;
+    margin: 0;
+  }
+}
+@media (max-width: 700px) {
+  .research-index-hero {
+    gap: 24px;
+    padding-block: 44px 42px;
+  }
+  .research-index-hero h1 {
+    font-size: clamp(48px, 12.5vw, 64px);
+  }
+  .research-index-hero__intro p {
+    font-size: 16px;
+    line-height: 1.8;
+    margin-bottom: 12px;
+  }
+  .research-index__item {
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 14px 16px;
+    padding-block: 28px;
+  }
+  .research-index__identity h3 {
+    font-size: 28px;
+    max-width: 21ch;
+  }
+  .research-index__identity p {
+    font-size: 15px;
+  }
+  .research-index__summary {
+    grid-column: 2;
+    margin: 0;
+  }
+  .research-index__action {
+    grid-column: 2;
+  }
+  .research-index-links {
+    gap: 12px;
+    flex-direction: column;
+    padding-top: 24px;
+  }
+  .research-concept-dialog {
+    max-height: calc(100dvh - 24px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .research-index-page *,
+  .research-concept-dialog * {
+    transition: none !important;
+    animation: none !important;
+  }
+  .research-index-page a:hover span,
+  .research-index__item:hover .research-index__arrow {
+    transform: none;
+  }
+}
+
+/* ---- Research Areas orbit hero (2026-12-13) ---- */
+.research-index-hero--orbit {
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: 40px;
+  padding: 56px 0 64px;
+}
+.research-index-hero--orbit h1 {
+  font-size: clamp(52px, 6.4vw, 92px);
+}
+.research-index-hero__kicker {
+  margin: 0 0 18px;
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+.research-index-hero--orbit .research-index-hero__zh {
+  margin: 14px 0 0;
+  color: var(--color-text-secondary);
+  font-size: clamp(18px, 1.6vw, 24px);
+  letter-spacing: 0.04em;
+}
+.research-index-hero--orbit .research-index-hero__lead {
+  margin: 22px 0 26px;
+  max-width: 34em;
+  color: var(--color-text-secondary);
+  font-size: 17px;
+  line-height: 1.75;
+}
+.research-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.research-chip {
+  min-height: 40px;
+  padding: 8px 15px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-surface) 60%, transparent);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    color 0.2s,
+    background 0.2s;
+}
+.research-chip:hover,
+.research-chip.is-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.research-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+.research-orbit {
+  position: relative;
+  padding-bottom: 150px;
+}
+.research-orbit__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.research-orbit__halo-in {
+  stop-color: var(--color-accent);
+  stop-opacity: 0.2;
+}
+.research-orbit__halo-out {
+  stop-color: var(--color-accent);
+  stop-opacity: 0;
+}
+.research-orbit__ring {
+  stroke: var(--color-border);
+}
+.research-orbit__sphere {
+  stroke: color-mix(in srgb, var(--color-border-strong) 70%, transparent);
+}
+.research-orbit__cone,
+.research-orbit__moment {
+  stroke: var(--color-accent);
+}
+.research-orbit__cone {
+  stroke-opacity: 0.4;
+}
+.research-orbit__moment {
+  stroke-width: 2.4;
+}
+.research-orbit__axis {
+  stroke: var(--color-text-muted);
+  stroke-opacity: 0.35;
+}
+.research-orbit__label {
+  fill: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+}
+.research-orbit__node {
+  cursor: pointer;
+  transition: opacity 0.3s;
+}
+.research-orbit__hit {
+  fill: transparent;
+}
+.research-orbit__dot {
+  fill: var(--color-bg);
+  stroke: var(--color-accent);
+  stroke-width: 1.6;
+}
+.research-orbit__node.is-active .research-orbit__dot {
+  fill: var(--color-accent);
+}
+.research-orbit__name {
+  fill: var(--color-text-secondary);
+  font-size: 15px;
+  font-weight: 600;
+}
+.research-orbit__node.is-active .research-orbit__name {
+  fill: var(--color-text-primary);
+}
+.research-orbit__alt {
+  fill: var(--color-text-muted);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+}
+
+/* the card always opens in the same place: front-right, under the chosen node */
+.research-orbit__card {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: min(360px, 100%);
+  padding: 18px 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 28%);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+.research-orbit__card.is-open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.research-orbit__card-index {
+  color: var(--color-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.research-orbit__card-title {
+  margin: 4px 0 8px;
+  font-size: 21px;
+  line-height: 1.25;
+}
+.research-orbit__card-title small {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.research-orbit__card p {
+  margin: 0 0 10px;
+  color: var(--color-text-secondary);
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+.research-orbit__card .research-orbit__card-formula {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-accent-soft);
+  color: var(--color-text-primary);
+  font-family: "STIX Two Math", "Cambria Math", "Times New Roman", serif;
+  font-size: 15px;
+}
+.research-orbit__card button {
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.research-index__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 24px;
+}
+.research-index__head p {
+  margin: 0 0 18px;
+  max-width: 46em;
+  color: var(--color-text-muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-align: right;
+}
+.research-index__item {
+  transition: background 0.25s;
+}
+.research-index__item.is-active {
+  background: var(--color-accent-soft);
+}
+
+@media (max-width: 1000px) {
+  .research-index-hero--orbit {
+    grid-template-columns: 1fr;
+  }
+  .research-orbit {
+    padding-bottom: 0;
+  }
+  .research-orbit__card {
+    position: static;
+    width: 100%;
+    margin-top: 8px;
+    display: none;
+  }
+  .research-orbit__card.is-open {
+    display: block;
+  }
+  .research-index__head {
+    flex-direction: column;
+    align-items: start;
+    gap: 0;
+  }
+  .research-index__head p {
+    text-align: left;
+  }
+}
+@media (max-width: 600px) {
+  .research-orbit__alt {
+    display: none;
+  }
+  .research-orbit__name {
+    font-size: 19px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .research-orbit__card,
+  .research-orbit__node,
+  .research-chip {
+    transition: none;
+  }
+}
+.research-orbit__node.is-active .research-orbit__alt {
+  display: none;
+}

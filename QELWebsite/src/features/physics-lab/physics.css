@@ -1,0 +1,621 @@
+.phy-lab {
+  color: var(--color-text-primary);
+}
+.phy-lab [hidden] {
+  display: none !important;
+}
+.phy-intro {
+  margin: 0 0 1.4rem;
+  color: var(--color-text-secondary);
+  font-size: 1rem;
+}
+.phy-model-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+.il-page .phy-model-picker button {
+  display: flex;
+  justify-content: flex-start;
+  gap: 1rem;
+  padding: 1.3rem;
+  text-align: left;
+  border-radius: 16px;
+  min-height: 128px;
+  background: var(--color-surface);
+}
+.phy-model-picker button > span:nth-child(2) {
+  display: grid;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+}
+.phy-model-picker strong {
+  font-size: 1.05rem;
+  line-height: 1.35;
+  font-weight: 550;
+  color: var(--color-text-primary);
+}
+.phy-model-picker small {
+  font: 0.65rem var(--font-mono, monospace);
+  color: var(--color-accent);
+}
+.phy-model-picker button > span:nth-child(2) > span {
+  font-size: 0.77rem;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.phy-picker-icon {
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.phy-picker-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.il-page .phy-model-picker button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--color-accent) 8%, transparent);
+}
+.phy-module {
+  display: grid;
+  gap: 1.25rem;
+}
+.phy-module-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 0.35rem 0.2rem;
+}
+.phy-kicker {
+  font: 0.66rem var(--font-mono, monospace);
+  color: var(--color-accent);
+  letter-spacing: 0.14em;
+}
+.phy-module h2 {
+  margin: 0.7rem 0 0.6rem;
+  font-size: 1.8rem;
+  font-weight: 550;
+  line-height: 1.25;
+}
+.phy-module-heading p {
+  color: var(--color-text-secondary);
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+.phy-model-badge {
+  flex-shrink: 0;
+  font: 0.63rem var(--font-mono, monospace);
+  border: 1px solid var(--color-border);
+  padding: 0.6rem 0.75rem;
+  border-radius: 24px;
+  color: var(--color-text-muted);
+}
+.phy-glass {
+  border: 1px solid var(--color-border-strong);
+  border-radius: 18px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-surface) 96%, var(--color-accent) 4%),
+    var(--color-surface)
+  );
+  padding: 1.3rem;
+  box-shadow: inset 0 1px 0
+    color-mix(in srgb, var(--color-text-primary) 4%, transparent);
+}
+.phy-lab h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 550;
+}
+.phy-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+}
+.phy-section-heading > div:first-child {
+  flex: 1;
+}
+.phy-section-heading .phy-kicker {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+.phy-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  width: fit-content;
+}
+.il-page .phy-toggle button {
+  min-height: 40px;
+  padding: 0.55rem 1rem;
+  border-color: transparent;
+  background: transparent;
+}
+.il-page .phy-toggle button[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+.phy-waveguide {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 220px;
+}
+.phy-waveguide text {
+  font: 14px var(--font-mono, monospace);
+  fill: var(--color-text-secondary);
+}
+.phy-guide-edge {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 4;
+}
+.phy-guide-core {
+  stroke: var(--color-accent);
+  stroke-width: 3;
+}
+.phy-direction {
+  fill: none;
+  stroke: var(--color-info);
+  stroke-width: 2;
+}
+.phy-yig {
+  fill: var(--color-accent);
+  stroke: var(--color-scene-bg);
+  stroke-width: 5;
+}
+.phy-yig-1 {
+  fill: var(--color-info);
+}
+.phy-yig-outline {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1;
+  opacity: 0.3;
+}
+.phy-system-meta {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 2rem;
+  color: var(--color-text-secondary);
+  font: 0.75rem var(--font-mono, monospace);
+}
+.phy-experiment-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2.25fr) minmax(250px, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.phy-controls {
+  display: grid;
+  gap: 1.3rem;
+  min-width: 0;
+}
+.phy-controls fieldset {
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  padding: 0 0 1rem;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 1rem;
+}
+.phy-controls legend {
+  margin: 0 0 1rem;
+  font: 0.7rem var(--font-mono, monospace);
+  color: var(--color-accent);
+}
+.phy-slider {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+.phy-slider > span:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+  color: var(--color-text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+.phy-slider output {
+  color: var(--color-accent);
+  font: 0.75rem var(--font-mono, monospace);
+}
+.phy-lab input[type="range"] {
+  width: 100%;
+  accent-color: var(--color-accent);
+  min-height: 28px;
+  cursor: pointer;
+}
+.phy-controls details {
+  border-top: 1px solid var(--color-border);
+  padding-top: 1rem;
+}
+.phy-lab summary {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+.phy-controls details .phy-slider {
+  margin-top: 1.2rem;
+}
+.phy-chart {
+  min-width: 0;
+}
+.phy-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 1.2rem;
+  margin-bottom: 0.55rem;
+  font-size: 0.72rem;
+  color: var(--color-text-secondary);
+}
+.phy-chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.phy-chart-legend i {
+  display: inline-block;
+  width: 17px;
+  height: 2px;
+}
+.phy-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: color-mix(in srgb, var(--color-scene-bg) 75%, transparent);
+  border-radius: 12px;
+}
+.phy-chart svg line,
+.phy-eigen svg line {
+  stroke: var(--color-border);
+  stroke-width: 0.7;
+}
+.phy-chart svg text,
+.phy-eigen svg text {
+  fill: var(--color-text-muted);
+  font: 13px var(--font-mono, monospace);
+}
+.phy-chart svg path {
+  fill: none;
+  stroke-width: 1.7;
+  vector-effect: non-scaling-stroke;
+}
+.phy-chart svg .phy-cursor {
+  stroke: var(--color-accent);
+  stroke-width: 1;
+  stroke-dasharray: 5 3;
+}
+.phy-chart svg .phy-hover {
+  stroke: var(--color-text-muted);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 4;
+}
+.phy-inspect {
+  min-height: 30px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  padding: 0.6rem 0;
+  font: 0.72rem var(--font-mono, monospace);
+  color: var(--color-text-muted);
+}
+.phy-power {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-block: 1px solid var(--color-border);
+  gap: 0.5rem;
+  padding: 0.8rem 0;
+  margin: 0.5rem 0;
+}
+.phy-power span {
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+}
+.phy-power strong {
+  font: 1rem var(--font-mono, monospace);
+  color: var(--color-text-secondary);
+}
+.phy-footnote {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  line-height: 1.8;
+  margin: 0.8rem 0 0;
+}
+.phy-scalar-readout {
+  display: block;
+  margin-top: 0.8rem;
+  color: var(--color-accent);
+  font: 0.75rem var(--font-mono, monospace);
+}
+.phy-model {
+  color: var(--color-text-secondary);
+  font-size: 0.83rem;
+  line-height: 1.95;
+}
+.phy-model p {
+  margin: 1rem 0;
+}
+.phy-model a {
+  color: var(--color-accent);
+}
+.phy-equation {
+  font:
+    0.88rem/1.9 "Cambria Math",
+    Georgia,
+    serif;
+  padding: 1rem;
+  margin: 0.8rem 0;
+  background: var(--color-accent-soft);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.phy-dynamics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr);
+  gap: 1.25rem;
+  align-items: stretch;
+}
+.phy-dynamics-grid > .phy-controls {
+  grid-column: 1/-1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+.phy-dynamics-grid > .phy-controls > h3 {
+  grid-column: 1/-1;
+}
+.phy-modes {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin: 1rem 0;
+}
+.phy-modes text {
+  fill: var(--color-text-secondary);
+  font: 14px var(--font-mono, monospace);
+}
+.phy-mode-reference {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 5;
+}
+.phy-mode-amplitude {
+  fill: var(--color-accent-soft);
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+}
+.phy-mode-1 .phy-mode-amplitude {
+  fill: color-mix(in srgb, var(--color-info) 14%, transparent);
+  stroke: var(--color-info);
+}
+.phy-mode-phasor {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+.phy-mode-1 .phy-mode-phasor {
+  stroke: var(--color-info);
+}
+.phy-mode-tip {
+  fill: var(--color-accent);
+}
+.phy-mode-1 .phy-mode-tip {
+  fill: var(--color-info);
+}
+.phy-coupling-link {
+  stroke: var(--color-text-muted);
+  opacity: 0.4;
+}
+.phy-norm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.9rem 0;
+  border-block: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: 0.78rem;
+}
+.phy-norm output {
+  font: 1.2rem var(--font-mono, monospace);
+  color: var(--color-accent);
+}
+.phy-law {
+  padding: 0.8rem;
+  border-radius: 8px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 0.78rem;
+  line-height: 1.8;
+}
+.phy-time .phy-section-heading output {
+  color: var(--color-accent);
+  font: 0.85rem var(--font-mono, monospace);
+}
+.phy-time-slider {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  margin: 0.4rem 0 0.7rem;
+}
+.phy-playback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.il-page .phy-lab .phy-primary {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.phy-select {
+  display: grid;
+  gap: 0.7rem;
+  color: var(--color-text-secondary);
+  font-size: 0.78rem;
+}
+.phy-select select {
+  width: 100%;
+  min-height: 42px;
+  color: var(--color-text-primary);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 0.5rem;
+}
+.phy-eigen {
+  padding-top: 1rem;
+}
+.phy-eigen svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  max-width: 800px;
+  margin: auto;
+}
+.phy-eigen svg .phy-eigen-zero {
+  stroke: var(--color-text-muted);
+  stroke-dasharray: 5 4;
+}
+.phy-eigen-0 {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+.phy-eigen-1 {
+  fill: var(--color-info);
+}
+.phy-eigen-values {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.7rem 2rem;
+  font: 0.9rem var(--font-mono, monospace);
+  color: var(--color-accent);
+}
+@media (min-width: 1650px) {
+  .phy-dynamics-grid {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.7fr) minmax(250px, 1fr);
+  }
+  .phy-dynamics-grid > .phy-controls {
+    grid-column: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .phy-dynamics-grid > .phy-controls > * {
+    width: 100%;
+  }
+}
+@media (max-width: 1000px) {
+  .phy-experiment-grid {
+    grid-template-columns: 1fr;
+  }
+  .phy-experiment-grid > .phy-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .phy-experiment-grid > .phy-controls > h3 {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 700px) {
+  .phy-model-picker {
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+  }
+  .il-page .phy-model-picker button {
+    min-height: 100px;
+    padding: 1rem;
+  }
+  .phy-module-heading {
+    flex-direction: column;
+  }
+  .phy-module h2 {
+    font-size: 1.4rem;
+  }
+  .phy-dynamics-grid {
+    grid-template-columns: 1fr;
+  }
+  .phy-dynamics-grid > .phy-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .phy-glass {
+    padding: 1rem;
+    border-radius: 14px;
+  }
+  .phy-waveguide text {
+    font-size: 14px;
+  }
+  .phy-waveguide {
+    min-height: 130px;
+  }
+  .phy-chart svg text,
+  .phy-eigen svg text,
+  .phy-modes text {
+    font-size: 16px;
+  }
+  .phy-picker-icon {
+    padding: 0.6rem;
+  }
+  .phy-section-heading h3 {
+    line-height: 1.6;
+  }
+}
+@media (max-width: 450px) {
+  .phy-experiment-grid > .phy-controls,
+  .phy-dynamics-grid > .phy-controls {
+    grid-template-columns: 1fr;
+  }
+  .phy-controls {
+    gap: 1.1rem;
+  }
+  .phy-section-heading .phy-toggle {
+    width: 100%;
+  }
+  .phy-toggle button {
+    flex: 1;
+  }
+  .phy-model-picker strong {
+    font-size: 0.95rem;
+  }
+  .phy-model-picker button > svg {
+    display: none;
+  }
+  .phy-power {
+    grid-template-columns: 1fr;
+    gap: 0.9rem;
+  }
+  .phy-power span {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .phy-lab *,
+  .phy-lab *::before,
+  .phy-lab *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

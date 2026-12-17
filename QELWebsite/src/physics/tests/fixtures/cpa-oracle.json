@@ -1,0 +1,3932 @@
+{
+  "oracle": {
+    "precisionDigits": 160,
+    "method": "Decimal pivoted real steady-state equations and direct through-background output boundary; no TS imports",
+    "phase": "independent Decimal sine/cosine Taylor series",
+    "inputs": "exact binary Float64 values lifted with Decimal.from_float",
+    "phase1SourceSha256": "cfc4bd42e1f36f0fd8a5a3d26742b89988c45706ead0c11fc3e0988cc987ebe0",
+    "seed": 20261019
+  },
+  "cases": [
+    {
+      "id": "critical",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 5e-160,
+            "im": 0.0
+          },
+          {
+            "re": 5e-160,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.00028209479177387816,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 5e-319,
+        "absorbedPower": 1.0,
+        "absorptionFraction": 1.0,
+        "internalDissipationPower": 1.0,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 7.071067811865475e-160
+      }
+    },
+    {
+      "id": "dark",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 3.141592653589793,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": -0.7071067811865476,
+            "im": 8.659560562354933e-17
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.7071067811865476,
+            "im": 4.3297802811774664e-17
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": -4.3297802811774664e-17
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1.0576860590020836e-36,
+          "im": 1.7273324190100948e-20
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 1.0,
+        "absorbedPower": 3.749399456654644e-33,
+        "absorptionFraction": 3.749399456654644e-33,
+        "internalDissipationPower": 3.749399456654644e-33,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 1.0
+      }
+    },
+    {
+      "id": "quarter-phase",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 1.5707963267948966,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 4.3297802811774664e-17,
+            "im": 0.7071067811865476
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.35355339059327373,
+            "im": 0.3535533905932738
+          },
+          {
+            "re": 0.35355339059327373,
+            "im": -0.3535533905932738
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.00014104739588693908,
+          "im": 0.00014104739588693908
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.49999999999999994,
+        "absorbedPower": 0.5,
+        "absorptionFraction": 0.5,
+        "internalDissipationPower": 0.5,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 0.7071067811865475
+      }
+    },
+    {
+      "id": "left-only",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 1.0,
+            "im": 0.0
+          },
+          {
+            "re": 0.0,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.5,
+            "im": 0.0
+          },
+          {
+            "re": 0.5,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.00019947114020071635,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.5,
+        "absorbedPower": 0.5,
+        "absorptionFraction": 0.5,
+        "internalDissipationPower": 0.5,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 0.7071067811865476
+      }
+    },
+    {
+      "id": "amplitude-mismatch",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 2.3,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.39872611141445,
+            "im": 0.0
+          },
+          {
+            "re": 0.917070056253235,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.2591719724193925,
+            "im": 0.0
+          },
+          {
+            "re": -0.2591719724193925,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.00026246336183640605,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.13434022257551667,
+        "absorbedPower": 0.8656597774244833,
+        "absorptionFraction": 0.8656597774244833,
+        "internalDissipationPower": 0.8656597774244833,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 0.36652451838249056
+      }
+    },
+    {
+      "id": "right-only-limit",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1e300,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 1e-300,
+            "im": 0.0
+          },
+          {
+            "re": 1.0,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.5,
+            "im": 0.0
+          },
+          {
+            "re": -0.5,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.00019947114020071635,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.5,
+        "absorbedPower": 0.5,
+        "absorptionFraction": 0.5,
+        "internalDissipationPower": 0.5,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 0.7071067811865476
+      }
+    },
+    {
+      "id": "detuned",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31420626535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 4700000.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.43864014009055163,
+              "im": -0.16405760435474195
+            },
+            {
+              "re": 0.5613598599094484,
+              "im": -0.16405760435474195
+            }
+          ],
+          [
+            {
+              "re": 0.5613598599094484,
+              "im": -0.16405760435474195
+            },
+            {
+              "re": -0.43864014009055163,
+              "im": -0.16405760435474195
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.08677594606925501,
+            "im": -0.23201248908891542
+          },
+          {
+            "re": 0.08677594606925501,
+            "im": -0.23201248908891542
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0002474761979650178,
+          "im": 9.255959147874443e-5
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.1227197198188967,
+        "absorbedPower": 0.8772802801811033,
+        "absorptionFraction": 0.8772802801811033,
+        "internalDissipationPower": 0.8772802801811033,
+        "singularValues": [0.3503137448329664, 1.0],
+        "cpaResidual": 0.3503137448329664
+      }
+    },
+    {
+      "id": "lossless",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 0,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -1.0,
+              "im": 0.0
+            },
+            {
+              "re": 2e-160,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 2e-160,
+              "im": 0.0
+            },
+            {
+              "re": -1.0,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": -0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0005641895835477563,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 1.0,
+        "absorbedPower": 8e-160,
+        "absorptionFraction": 8e-160,
+        "internalDissipationPower": 0.0,
+        "singularValues": [1.0, 1.0],
+        "cpaResidual": 1.0
+      }
+    },
+    {
+      "id": "under-coupled",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 3700000.0,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.772536843791459,
+              "im": 0.0
+            },
+            {
+              "re": 0.2274631562085409,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.2274631562085409,
+              "im": 0.0
+            },
+            {
+              "re": -0.772536843791459,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.3854253007362391,
+            "im": 0.0
+          },
+          {
+            "re": -0.3854253007362391,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.00043585724017400134,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.29710532489524066,
+        "absorbedPower": 0.7028946751047593,
+        "absorptionFraction": 0.7028946751047593,
+        "internalDissipationPower": 0.7028946751047593,
+        "singularValues": [0.5450736875829182, 1.0],
+        "cpaResidual": 0.5450736875829182
+      }
+    },
+    {
+      "id": "over-damped",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 81000000.0,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.13430435029004612,
+              "im": 0.0
+            },
+            {
+              "re": 0.8656956497099538,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.8656956497099538,
+              "im": 0.0
+            },
+            {
+              "re": -0.13430435029004612,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.5171717475206574,
+            "im": 0.0
+          },
+          {
+            "re": 0.5171717475206574,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 7.57731154587931e-5,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.5349332328671411,
+        "absorbedPower": 0.4650667671328588,
+        "absorptionFraction": 0.4650667671328588,
+        "internalDissipationPower": 0.4650667671328588,
+        "singularValues": [0.7313912994199078, 1.0],
+        "cpaResidual": 0.7313912994199078
+      }
+    },
+    {
+      "id": "zero-input",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.0,
+            "im": 0.0
+          },
+          {
+            "re": 0.0,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.0,
+            "im": 0.0
+          },
+          {
+            "re": 0.0,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0,
+          "im": 0.0
+        },
+        "incidentPower": 0.0,
+        "outgoingPower": 0.0,
+        "absorbedPower": 0.0,
+        "absorptionFraction": null,
+        "internalDissipationPower": 0.0,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": null
+      }
+    },
+    {
+      "id": "uncoupled",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 0,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": 0.0,
+              "im": 0.0
+            },
+            {
+              "re": 1.0,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 1.0,
+              "im": 0.0
+            },
+            {
+              "re": 0.0,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 1.0,
+        "absorbedPower": 0.0,
+        "absorptionFraction": 0.0,
+        "internalDissipationPower": 0.0,
+        "singularValues": [1.0, 1.0],
+        "cpaResidual": 1.0
+      }
+    },
+    {
+      "id": "zero-linewidth",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 0,
+        "gammaInternal": 0,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": 0.0,
+              "im": 0.0
+            },
+            {
+              "re": 1.0,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 1.0,
+              "im": 0.0
+            },
+            {
+              "re": 0.0,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 1.0,
+        "absorbedPower": 0.0,
+        "absorptionFraction": 0.0,
+        "internalDissipationPower": 0.0,
+        "singularValues": [1.0, 1.0],
+        "cpaResidual": 1.0
+      }
+    },
+    {
+      "id": "zero-linewidth-detuned",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31416926535.89793,
+        "kappaExternal": 0,
+        "gammaInternal": 0,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1000000.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": 0.0,
+              "im": 0.0
+            },
+            {
+              "re": 1.0,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 1.0,
+              "im": 0.0
+            },
+            {
+              "re": 0.0,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 1.0,
+        "absorbedPower": 0.0,
+        "absorptionFraction": 0.0,
+        "internalDissipationPower": 0.0,
+        "singularValues": [1.0, 1.0],
+        "cpaResidual": 1.0
+      }
+    },
+    {
+      "id": "weak-drive",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1e-120,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 7.071067811865475e-61,
+            "im": 0.0
+          },
+          {
+            "re": 7.071067811865475e-61,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 1e-220,
+            "im": 0.0
+          },
+          {
+            "re": 1e-220,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 2.8209479177387817e-64,
+          "im": 0.0
+        },
+        "incidentPower": 1e-120,
+        "outgoingPower": 0.0,
+        "absorbedPower": 1e-120,
+        "absorptionFraction": 1.0,
+        "internalDissipationPower": 1e-120,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 1.414213562373095e-160
+      }
+    },
+    {
+      "id": "strong-reference-drive",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 31415926535.89793,
+        "omega": 31415926535.89793,
+        "kappaExternal": 12566370.614359172,
+        "gammaInternal": 12566370.614359172,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1e120,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 7.071067811865475e59,
+            "im": 0.0
+          },
+          {
+            "re": 7.071067811865475e59,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 3e-100,
+            "im": 0.0
+          },
+          {
+            "re": 3e-100,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 2.8209479177387813e56,
+          "im": 0.0
+        },
+        "incidentPower": 1e120,
+        "outgoingPower": 1.8e-199,
+        "absorbedPower": 1e120,
+        "absorptionFraction": 1.0,
+        "internalDissipationPower": 1e120,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 4.2426406871192854e-160
+      }
+    },
+    {
+      "id": "matched-rate-1e-300",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0,
+        "kappaExternal": 1e-300,
+        "gammaInternal": 1e-300,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 5e-160,
+            "im": 0.0
+          },
+          {
+            "re": 5e-160,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1e150,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 5e-319,
+        "absorbedPower": 1.0,
+        "absorptionFraction": 1.0,
+        "internalDissipationPower": 1.0,
+        "singularValues": [6e-160, 1.0],
+        "cpaResidual": 7.071067811865475e-160
+      }
+    },
+    {
+      "id": "scaled-detuned-1e-300",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 7.3e-301,
+        "kappaExternal": 1e-300,
+        "gammaInternal": 2.1e-301,
+        "inputAmplitudeRatio": 0.71,
+        "relativePhase": 1.3,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 7.3e-301,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.3365130572628417,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            }
+          ],
+          [
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": -0.3365130572628417,
+              "im": -0.40604054843285037
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.8153829846202769,
+            "im": 0.0
+          },
+          {
+            "re": 0.15486093521910424,
+            "im": 0.557824953847346
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.054860737652976346,
+            "im": -0.023848800114548832
+          },
+          {
+            "re": 0.715382787054149,
+            "im": -0.5816737539618948
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1.4142163563800703e149,
+          "im": 8.226109117293823e149
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.8536953538642172,
+        "absorbedPower": 0.14630464613578276,
+        "absorptionFraction": 0.14630464613578276,
+        "internalDissipationPower": 0.14630464613578276,
+        "singularValues": [0.8754356799153042, 1.0],
+        "cpaResidual": 0.9239563592855549
+      }
+    },
+    {
+      "id": "matched-rate-1e-150",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0,
+        "kappaExternal": 1e-150,
+        "gammaInternal": 1e-150,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.0,
+            "im": 0.0
+          },
+          {
+            "re": 0.0,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1e75,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.0,
+        "absorbedPower": 1.0,
+        "absorptionFraction": 1.0,
+        "internalDissipationPower": 1.0,
+        "singularValues": [2e-160, 1.0],
+        "cpaResidual": 0.0
+      }
+    },
+    {
+      "id": "scaled-detuned-1e-150",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 7.3e-151,
+        "kappaExternal": 1e-150,
+        "gammaInternal": 2.1e-151,
+        "inputAmplitudeRatio": 0.71,
+        "relativePhase": 1.3,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 7.3e-151,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.33651305726284175,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            }
+          ],
+          [
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": -0.33651305726284175,
+              "im": -0.40604054843285037
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.8153829846202769,
+            "im": 0.0
+          },
+          {
+            "re": 0.15486093521910424,
+            "im": 0.557824953847346
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.05486073765297632,
+            "im": -0.02384880011454885
+          },
+          {
+            "re": 0.715382787054149,
+            "im": -0.5816737539618948
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1.4142163563800707e74,
+          "im": 8.226109117293824e74
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.8536953538642172,
+        "absorbedPower": 0.14630464613578276,
+        "absorptionFraction": 0.14630464613578276,
+        "internalDissipationPower": 0.14630464613578276,
+        "singularValues": [0.8754356799153042, 1.0],
+        "cpaResidual": 0.9239563592855548
+      }
+    },
+    {
+      "id": "matched-rate-1e+150",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0,
+        "kappaExternal": 1e150,
+        "gammaInternal": 1e150,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 1e-160,
+            "im": 0.0
+          },
+          {
+            "re": 1e-160,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1e-75,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 2e-320,
+        "absorbedPower": 1.0,
+        "absorptionFraction": 1.0,
+        "internalDissipationPower": 1.0,
+        "singularValues": [0.0, 1.0],
+        "cpaResidual": 1.414213562373095e-160
+      }
+    },
+    {
+      "id": "scaled-detuned-1e+150",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 7.3e149,
+        "kappaExternal": 1e150,
+        "gammaInternal": 2.0999999999999997e149,
+        "inputAmplitudeRatio": 0.71,
+        "relativePhase": 1.3,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 7.3e149,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.33651305726284175,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            }
+          ],
+          [
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": -0.33651305726284175,
+              "im": -0.40604054843285037
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.8153829846202769,
+            "im": 0.0
+          },
+          {
+            "re": 0.15486093521910424,
+            "im": 0.557824953847346
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.05486073765297633,
+            "im": -0.023848800114548842
+          },
+          {
+            "re": 0.715382787054149,
+            "im": -0.5816737539618948
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1.4142163563800704e-76,
+          "im": 8.226109117293824e-76
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.8536953538642172,
+        "absorbedPower": 0.14630464613578276,
+        "absorptionFraction": 0.14630464613578276,
+        "internalDissipationPower": 0.14630464613578276,
+        "singularValues": [0.8754356799153042, 1.0],
+        "cpaResidual": 0.9239563592855549
+      }
+    },
+    {
+      "id": "matched-rate-1e+300",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0,
+        "kappaExternal": 1e300,
+        "gammaInternal": 1e300,
+        "inputAmplitudeRatio": 1.0,
+        "relativePhase": 0.0,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.5,
+              "im": 0.0
+            },
+            {
+              "re": 0.5,
+              "im": 0.0
+            }
+          ],
+          [
+            {
+              "re": 0.5,
+              "im": 0.0
+            },
+            {
+              "re": -0.5,
+              "im": 0.0
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          },
+          {
+            "re": 0.7071067811865476,
+            "im": 0.0
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 2e-160,
+            "im": 0.0
+          },
+          {
+            "re": 2e-160,
+            "im": 0.0
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1e-150,
+          "im": 0.0
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 8e-320,
+        "absorbedPower": 1.0,
+        "absorptionFraction": 1.0,
+        "internalDissipationPower": 1.0,
+        "singularValues": [4e-160, 1.0],
+        "cpaResidual": 2.82842712474619e-160
+      }
+    },
+    {
+      "id": "scaled-detuned-1e+300",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 7.3e299,
+        "kappaExternal": 1e300,
+        "gammaInternal": 2.1e299,
+        "inputAmplitudeRatio": 0.71,
+        "relativePhase": 1.3,
+        "inputPower": 1.0,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 7.3e299,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.3365130572628417,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            }
+          ],
+          [
+            {
+              "re": 0.6634869427371582,
+              "im": -0.40604054843285037
+            },
+            {
+              "re": -0.3365130572628417,
+              "im": -0.40604054843285037
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.8153829846202769,
+            "im": 0.0
+          },
+          {
+            "re": 0.15486093521910424,
+            "im": 0.557824953847346
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.05486073765297635,
+            "im": -0.023848800114548825
+          },
+          {
+            "re": 0.715382787054149,
+            "im": -0.5816737539618948
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1.4142163563800702e-151,
+          "im": 8.226109117293824e-151
+        },
+        "incidentPower": 1.0,
+        "outgoingPower": 0.8536953538642172,
+        "absorbedPower": 0.14630464613578276,
+        "absorptionFraction": 0.14630464613578276,
+        "internalDissipationPower": 0.14630464613578276,
+        "singularValues": [0.8754356799153042, 1.0],
+        "cpaResidual": 0.9239563592855549
+      }
+    },
+    {
+      "id": "seeded-00",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 1048.4781700630779,
+        "kappaExternal": 135.95380860859956,
+        "gammaInternal": 573070.9572313625,
+        "inputAmplitudeRatio": 0.0013166057428038289,
+        "relativePhase": 1.5712735928961727,
+        "inputPower": 0.0015912014269224804,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1048.4781700630779,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.00023717786114293922,
+              "im": -8.67665078843695e-7
+            },
+            {
+              "re": 0.999762822138857,
+              "im": -8.67665078843695e-7
+            }
+          ],
+          [
+            {
+              "re": 0.999762822138857,
+              "im": -8.67665078843695e-7
+            },
+            {
+              "re": -0.00023717786114293922,
+              "im": -8.67665078843695e-7
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.03988983164489496,
+            "im": 0.0
+          },
+          {
+            "re": -2.5065624008451738e-8,
+            "im": 5.2519175441660165e-5
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -9.48599906083098e-6,
+            "im": 5.2472108063789256e-5
+          },
+          {
+            "re": 0.039880370711458134,
+            "im": -4.706737787090661e-8
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 1.1475015890151314e-6,
+          "im": 5.708727501181986e-9
+        },
+        "incidentPower": 0.0015912014269224804,
+        "outgoingPower": 0.001590446811391846,
+        "absorbedPower": 7.546155306344994e-7,
+        "absorptionFraction": 0.0004742426181039759,
+        "internalDissipationPower": 7.546155306344994e-7,
+        "singularValues": [0.9995256442792205, 1.0],
+        "cpaResidual": 0.9997628505710222
+      }
+    },
+    {
+      "id": "seeded-01",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 5.091222504958547e-12,
+        "kappaExternal": 4.618872163514531e-12,
+        "gammaInternal": 2.9581037529500445e-10,
+        "inputAmplitudeRatio": 0.008724743904465003,
+        "relativePhase": 5.711780772582564,
+        "inputPower": 0.001803694542499495,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 5.091222504958547e-12,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.015356602035271897,
+              "im": -0.0005204811351961566
+            },
+            {
+              "re": 0.9846433979647281,
+              "im": -0.0005204811351961566
+            }
+          ],
+          [
+            {
+              "re": 0.9846433979647281,
+              "im": -0.0005204811351961566
+            },
+            {
+              "re": -0.015356602035271897,
+              "im": -0.0005204811351961566
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.04246830881535169,
+            "im": 0.0
+          },
+          {
+            "re": 0.0003116643181635881,
+            "im": -0.00020038516961240894
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.000345395001027986,
+            "im": -0.00021957410328909383
+          },
+          {
+            "re": 0.041811249496160115,
+            "im": -1.918893367668489e-5
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 432.36607067261855,
+          "im": 12.62693277738404
+        },
+        "incidentPower": 0.001803694542499495,
+        "outgoingPower": 0.0017483484631388956,
+        "absorbedPower": 5.534607936059951e-5,
+        "absorptionFraction": 0.03068484050736379,
+        "internalDissipationPower": 5.534607936059951e-5,
+        "singularValues": [0.9692873548982467, 1.0],
+        "cpaResidual": 0.9845380437000066
+      }
+    },
+    {
+      "id": "seeded-02",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 2.39477536242437e-5,
+        "kappaExternal": 3.797642684069199e-5,
+        "gammaInternal": 0.0005286091371838412,
+        "inputAmplitudeRatio": 0.0019823605129717873,
+        "relativePhase": -16.787367705445813,
+        "inputPower": 0.06895184810536074,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 2.39477536242437e-5,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.0665512465537077,
+              "im": -0.005625815259159974
+            },
+            {
+              "re": 0.9334487534462923,
+              "im": -0.005625815259159974
+            }
+          ],
+          [
+            {
+              "re": 0.9334487534462923,
+              "im": -0.005625815259159974
+            },
+            {
+              "re": -0.0665512465537077,
+              "im": -0.005625815259159974
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.2625863232209164,
+            "im": 0.0
+          },
+          {
+            "re": -0.0002456190003735315,
+            "im": 0.00045894878560764153
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.017702137926946943,
+            "im": -0.0010474751650815608
+          },
+          {
+            "re": 0.245129804294343,
+            "im": -0.0015064239506892025
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 4.006042860058524,
+          "im": 0.345704601087052
+        },
+        "incidentPower": 0.06895184810536074,
+        "outgoingPower": 0.06040535315790823,
+        "absorbedPower": 0.008546494947452514,
+        "absorptionFraction": 0.12394874368549459,
+        "internalDissipationPower": 0.008546494947452514,
+        "singularValues": [0.8669705223627269, 1.0],
+        "cpaResidual": 0.9359760981534226
+      }
+    },
+    {
+      "id": "seeded-03",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 29949506.78721821,
+        "kappaExternal": 191656456.5027305,
+        "gammaInternal": 519236369.6390392,
+        "inputAmplitudeRatio": 44.67034240018418,
+        "relativePhase": -6.570396045212155,
+        "inputPower": 6002.86855409898,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 29949506.78721821,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.26769910484068693,
+              "im": -0.022556019311297738
+            },
+            {
+              "re": 0.7323008951593131,
+              "im": -0.022556019311297738
+            }
+          ],
+          [
+            {
+              "re": 0.7323008951593131,
+              "im": -0.022556019311297738
+            },
+            {
+              "re": -0.26769910484068693,
+              "im": -0.022556019311297738
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 1.7340089747856018,
+            "im": 0.0
+          },
+          {
+            "re": 74.2858883634056,
+            "im": -21.94239178015885
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 53.44049688316158,
+            "im": -17.78313941494979
+          },
+          {
+            "re": -19.111382505458426,
+            "im": 4.159252365209058
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0021294297946193573,
+          "im": -0.00042488220565256173
+        },
+        "incidentPower": 6002.86855409898,
+        "outgoingPower": 3554.6710760781825,
+        "absorbedPower": 2448.1974780207975,
+        "absorptionFraction": 0.4078379288097318,
+        "internalDissipationPower": 2448.1974780207975,
+        "singularValues": [0.4667868031510309, 1.0],
+        "cpaResidual": 0.7695206762591037
+      }
+    },
+    {
+      "id": "seeded-04",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 426.89815396142745,
+        "kappaExternal": 58.76144380321795,
+        "gammaInternal": 5.141766790523023,
+        "inputAmplitudeRatio": 2.3911316244746836e-5,
+        "relativePhase": 3.335418519457413,
+        "inputPower": 1.000092596395121e-6,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 426.89815396142745,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.005122482674260018,
+              "im": -0.06844032958666971
+            },
+            {
+              "re": 0.99487751732574,
+              "im": -0.06844032958666971
+            }
+          ],
+          [
+            {
+              "re": 0.99487751732574,
+              "im": -0.06844032958666971
+            },
+            {
+              "re": -0.005122482674260018,
+              "im": -0.06844032958666971
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.0010000462968399598,
+            "im": 0.0
+          },
+          {
+            "re": -2.3464651209245907e-8,
+            "im": -4.605879931504029e-9
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -5.146379510901102e-6,
+            "im": -6.844647451558433e-5
+          },
+          {
+            "re": 0.000994923381980268,
+            "im": -6.844186863565283e-5
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 9.451177224486393e-7,
+          "im": 1.2626722242451635e-5
+        },
+        "incidentPower": 1.000092596395121e-6,
+        "outgoingPower": 9.992682304890769e-7,
+        "absorbedPower": 8.243659060441049e-10,
+        "absorptionFraction": 0.0008242895798004795,
+        "internalDissipationPower": 8.243659060441049e-10,
+        "singularValues": [0.9991753316979359, 1.0],
+        "cpaResidual": 0.9995877702434136
+      }
+    },
+    {
+      "id": "seeded-05",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 1209830.9123736017,
+        "kappaExternal": 174609.93477036603,
+        "gammaInternal": 7186.065664586188,
+        "inputAmplitudeRatio": 6.157758729424811,
+        "relativePhase": -9.337137477386626,
+        "inputPower": 0.004392025159202173,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1209830.9123736017,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.005391371476347475,
+              "im": -0.0717578808837252
+            },
+            {
+              "re": 0.9946086285236525,
+              "im": -0.0717578808837252
+            }
+          ],
+          [
+            {
+              "re": 0.9946086285236525,
+              "im": -0.0717578808837252
+            },
+            {
+              "re": -0.005391371476347475,
+              "im": -0.0717578808837252
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.010623244918086668,
+            "im": 0.0
+          },
+          {
+            "re": -0.06516431688967023,
+            "im": -0.005725699163871436
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.06528112974853036,
+            "im": -0.0017810780469096166
+          },
+          {
+            "re": 0.010506432059226547,
+            "im": 0.003944621116961819
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 3.9534038029818884e-7,
+          "im": -1.3350139939468094e-5
+        },
+        "incidentPower": 0.004392025159202173,
+        "outgoingPower": 0.004390743290625162,
+        "absorbedPower": 1.2818685770108312e-6,
+        "absorptionFraction": 0.0002918627581914142,
+        "internalDissipationPower": 1.2818685770108312e-6,
+        "singularValues": [0.9995736868865074, 1.0],
+        "cpaResidual": 0.9998540579713664
+      }
+    },
+    {
+      "id": "seeded-06",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 8.866462992589885e-7,
+        "kappaExternal": 1.0288889185960529e-6,
+        "gammaInternal": 4.176398998220807e-5,
+        "inputAmplitudeRatio": 0.878381728987323,
+        "relativePhase": -1.2192088158021654,
+        "inputPower": 0.000704492311381545,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 8.866462992589885e-7,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.024002244723970213,
+              "im": -0.0009946281720259241
+            },
+            {
+              "re": 0.9759977552760298,
+              "im": -0.0009946281720259241
+            }
+          ],
+          [
+            {
+              "re": 0.9759977552760298,
+              "im": -0.0009946281720259241
+            },
+            {
+              "re": -0.024002244723970213,
+              "im": -0.0009946281720259241
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.019941640136872673,
+            "im": 0.0
+          },
+          {
+            "re": 0.0060324396356042104,
+            "im": -0.016444846368263988
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.005392646908942782,
+            "im": -0.016075967692768978
+          },
+          {
+            "re": 0.019301847410211244,
+            "im": 0.00036887867549501073
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.8920106745469115,
+          "im": -0.5142973691984504
+        },
+        "incidentPower": 0.000704492311381545,
+        "outgoingPower": 0.0006602147628677955,
+        "absorbedPower": 4.427754851374955e-5,
+        "absorptionFraction": 0.06285029346440849,
+        "internalDissipationPower": 4.427754851374955e-5,
+        "singularValues": [0.9519975888898453, 1.0],
+        "cpaResidual": 0.9680649288842105
+      }
+    },
+    {
+      "id": "seeded-07",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 5.4476025524559427e-8,
+        "kappaExternal": 1.3981005204988787e-7,
+        "gammaInternal": 8.624262364164722e-9,
+        "inputAmplitudeRatio": 89014.518879931,
+        "relativePhase": 3.6462431957050683,
+        "inputPower": 0.0008648489973533745,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 5.4476025524559427e-8,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.6121118654896518,
+              "im": -0.44929532284945933
+            },
+            {
+              "re": 0.3878881345103482,
+              "im": -0.44929532284945933
+            }
+          ],
+          [
+            {
+              "re": 0.3878881345103482,
+              "im": -0.44929532284945933
+            },
+            {
+              "re": -0.6121118654896518,
+              "im": -0.44929532284945933
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 3.303766112971433e-7,
+            "im": 0.0
+          },
+          {
+            "re": -0.025742377216471886,
+            "im": -0.014218966646317686
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.016373880113745826,
+            "im": 0.0060504127986160386
+          },
+          {
+            "re": 0.00936882747933736,
+            "im": 0.020269379444933726
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -35.43363652865476,
+          "im": -76.66307797695525
+        },
+        "incidentPower": 0.0008648489973533745,
+        "outgoingPower": 0.0008033341164332664,
+        "absorbedPower": 6.151488092010808e-5,
+        "absorptionFraction": 0.07112788603369717,
+        "internalDissipationPower": 6.151488092010808e-5,
+        "singularValues": [0.9261433096837004, 1.0],
+        "cpaResidual": 0.9637801170216694
+      }
+    },
+    {
+      "id": "seeded-08",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 854.9796050038009,
+        "kappaExternal": 149.9845858567974,
+        "gammaInternal": 559108.6616895429,
+        "inputAmplitudeRatio": 0.07512561964424451,
+        "relativePhase": 9.183004706678886,
+        "inputPower": 0.0011607786971195237,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 854.9796050038009,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.00026818214563952095,
+              "im": -8.199793296893916e-7
+            },
+            {
+              "re": 0.9997318178543605,
+              "im": -8.199793296893916e-7
+            }
+          ],
+          [
+            {
+              "re": 0.9997318178543605,
+              "im": -8.199793296893916e-7
+            },
+            {
+              "re": -0.00026818214563952095,
+              "im": -8.199793296893916e-7
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.033974463838009616,
+            "im": 0.0
+          },
+          {
+            "re": -0.0024781173199622387,
+            "im": 0.000611096218122614
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.0024865635766649873,
+            "im": 0.0006109065066745401
+          },
+          {
+            "re": 0.033966017581306865,
+            "im": -1.8971144807385263e-7
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 9.75339830908879e-7,
+          "im": 2.1907116749792664e-8
+        },
+        "incidentPower": 0.0011607786971195237,
+        "outgoingPower": 0.0011602465555503318,
+        "absorbedPower": 5.321415691917538e-7,
+        "absorptionFraction": 0.00045843498895376433,
+        "internalDissipationPower": 5.321415691917538e-7,
+        "singularValues": [0.9994636357100665, 1.0],
+        "cpaResidual": 0.9997707562291699
+      }
+    },
+    {
+      "id": "seeded-09",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0.0001703225946961497,
+        "kappaExternal": 4.0407091830030106e-5,
+        "gammaInternal": 0.0007990573488540981,
+        "inputAmplitudeRatio": 1157.6830990815022,
+        "relativePhase": 3.7113182464700323,
+        "inputPower": 221535.97031712785,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0001703225946961497,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.041328958577154476,
+              "im": -0.016770824634844434
+            },
+            {
+              "re": 0.9586710414228455,
+              "im": -0.016770824634844434
+            }
+          ],
+          [
+            {
+              "re": 0.9586710414228455,
+              "im": -0.016770824634844434
+            },
+            {
+              "re": -0.041328958577154476,
+              "im": -0.016770824634844434
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.40656713628168095,
+            "im": 0.0
+          },
+          {
+            "re": -396.3321833832726,
+            "im": -253.88305464315562
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -384.22681817694536,
+            "im": -236.75033331584618
+          },
+          {
+            "re": 12.511932342608937,
+            "im": 17.132721327309422
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -2693.1720378497016,
+          "im": -3811.6459292664467
+        },
+        "incidentPower": 221535.97031712785,
+        "outgoingPower": 204131.04672256895,
+        "absorbedPower": 17404.92359455891,
+        "absorptionFraction": 0.07856477469389658,
+        "internalDissipationPower": 17404.92359455891,
+        "singularValues": [0.9179550856089864, 1.0],
+        "cpaResidual": 0.959914176010597
+      }
+    },
+    {
+      "id": "seeded-10",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 2.1340627865325777e-5,
+        "kappaExternal": 3.0117922169476226e-6,
+        "gammaInternal": 0.009298419270990087,
+        "inputAmplitudeRatio": 0.009903200678807506,
+        "relativePhase": 17.90496120945719,
+        "inputPower": 0.7756634221636888,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 2.1340627865325777e-5,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.00032379198229516294,
+              "im": -1.485776576309916e-6
+            },
+            {
+              "re": 0.9996762080177048,
+              "im": -1.485776576309916e-6
+            }
+          ],
+          [
+            {
+              "re": 0.9996762080177048,
+              "im": -1.485776576309916e-6
+            },
+            {
+              "re": -0.00032379198229516294,
+              "im": -1.485776576309916e-6
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.8806743766496089,
+            "im": 0.0
+          },
+          {
+            "re": 0.005111418097540312,
+            "im": -0.007066674008585688
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.004824597259671522,
+            "im": -0.0070657019559856775
+          },
+          {
+            "re": 0.8803875558117401,
+            "im": 9.720526000102876e-7
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.23372931951035805,
+          "im": -0.0007921223381706076
+        },
+        "incidentPower": 0.7756634221636888,
+        "outgoingPower": 0.7751554493119637,
+        "absorbedPower": 0.000507972851725142,
+        "absorptionFraction": 0.0006548882378753501,
+        "internalDissipationPower": 0.000507972851725142,
+        "singularValues": [0.9993524160398276, 1.0],
+        "cpaResidual": 0.9996725022536754
+      }
+    },
+    {
+      "id": "seeded-11",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 1.1331717789727955e-9,
+        "kappaExternal": 2.2484462749773002e-10,
+        "gammaInternal": 5.843012106543943e-12,
+        "inputAmplitudeRatio": 122.40096585300486,
+        "relativePhase": 12.608555727540633,
+        "inputPower": 0.008671565809773381,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1.1331717789727955e-9,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.009994908459459165,
+              "im": -0.09819293499300037
+            },
+            {
+              "re": 0.9900050915405408,
+              "im": -0.09819293499300037
+            }
+          ],
+          [
+            {
+              "re": 0.9900050915405408,
+              "im": -0.09819293499300037
+            },
+            {
+              "re": -0.009994908459459165,
+              "im": -0.09819293499300037
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.0007607630729231342,
+            "im": 0.0
+          },
+          {
+            "re": 0.09303529143677744,
+            "im": 0.003927034070917262
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.09248341545933542,
+            "im": -0.00532232615820968
+          },
+          {
+            "re": 0.00020888709548111143,
+            "im": -0.009249360229126943
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 52.04934043167476,
+          "im": 872.3392918322799
+        },
+        "incidentPower": 0.008671565809773381,
+        "outgoingPower": 0.008667103589225218,
+        "absorbedPower": 4.462220548164121e-6,
+        "absorptionFraction": 0.0005145807165685035,
+        "internalDissipationPower": 4.462220548164121e-6,
+        "singularValues": [0.9994935561937224, 1.0],
+        "cpaResidual": 0.9997426765340327
+      }
+    },
+    {
+      "id": "seeded-12",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 9.418555660726267e-6,
+        "kappaExternal": 1.930309556108827e-6,
+        "gammaInternal": 2.0365985343535577e-8,
+        "inputAmplitudeRatio": 293.0294733763078,
+        "relativePhase": -7.0540389292542915,
+        "inputPower": 5.447259900858976,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 9.418555660726267e-6,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.010499073475466317,
+              "im": -0.10138652565573182
+            },
+            {
+              "re": 0.9895009265245337,
+              "im": -0.10138652565573182
+            }
+          ],
+          [
+            {
+              "re": 0.9895009265245337,
+              "im": -0.10138652565573182
+            },
+            {
+              "re": -0.010499073475466317,
+              "im": -0.10138652565573182
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.007964806236522681,
+            "im": 0.0
+          },
+          {
+            "re": 1.6741606949655712,
+            "im": -1.6261557213726447
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 1.491629656968332,
+            "im": -1.7796274532551901
+          },
+          {
+            "re": -0.17456623176071642,
+            "im": -0.1534717318825455
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 185.79680478199901,
+          "im": 156.21758206715452
+        },
+        "incidentPower": 5.447259900858976,
+        "outgoingPower": 5.446059847685182,
+        "absorbedPower": 0.0012000531737937706,
+        "absorptionFraction": 0.00022030400524941627,
+        "internalDissipationPower": 0.0012000531737937706,
+        "singularValues": [0.9997807452695162, 1.0],
+        "cpaResidual": 0.9998898419299751
+      }
+    },
+    {
+      "id": "seeded-13",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 2508399430.352294,
+        "kappaExternal": 325503316.29606205,
+        "gammaInternal": 13690077573.642807,
+        "inputAmplitudeRatio": 0.0003105345115235586,
+        "relativePhase": 17.909041563105895,
+        "inputPower": 1.8109679586146012,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 2508399430.352294,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.020586731434910174,
+              "im": -0.0073689054787895525
+            },
+            {
+              "re": 0.9794132685650898,
+              "im": -0.0073689054787895525
+            }
+          ],
+          [
+            {
+              "re": 0.9794132685650898,
+              "im": -0.0073689054787895525
+            },
+            {
+              "re": -0.020586731434910174,
+              "im": -0.0073689054787895525
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 1.3457220307254876,
+            "im": 0.0
+          },
+          {
+            "re": 0.00024629475118469077,
+            "im": -0.00033759971346266796
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.0274652814256775,
+            "im": -0.01024896300671136
+          },
+          {
+            "re": 1.3180104545486255,
+            "im": -0.009911363293248692
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 2.1721935374437672e-6,
+          "im": 7.769099511137939e-7
+        },
+        "incidentPower": 1.8109679586146012,
+        "outgoingPower": 1.7381091763483096,
+        "absorbedPower": 0.07285878226629165,
+        "absorptionFraction": 0.04023195546873671,
+        "internalDissipationPower": 0.07285878226629165,
+        "singularValues": [0.9589397954912879, 1.0],
+        "cpaResidual": 0.9796775206828333
+      }
+    },
+    {
+      "id": "seeded-14",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0.04510456088633523,
+        "kappaExternal": 0.01860848373013924,
+        "gammaInternal": 60.99837938997156,
+        "inputAmplitudeRatio": 5.946885639713557,
+        "relativePhase": -9.422328696074977,
+        "inputPower": 0.018098306424738315,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.04510456088633523,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.0003049715121198031,
+              "im": -4.5087791503172655e-7
+            },
+            {
+              "re": 0.9996950284878802,
+              "im": -4.5087791503172655e-7
+            }
+          ],
+          [
+            {
+              "re": 0.9996950284878802,
+              "im": -4.5087791503172655e-7
+            },
+            {
+              "re": -0.0003049715121198031,
+              "im": -4.5087791503172655e-7
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.022308711778597605,
+            "im": 0.0
+          },
+          {
+            "re": -0.13266695978790655,
+            "im": -0.00032493715047735277
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.13263330381264324,
+            "im": -0.00032478829580645876
+          },
+          {
+            "re": 0.02234236775386091,
+            "im": 1.4885467089396968e-7
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -0.00034891664196846933,
+          "im": -1.543199134873125e-6
+        },
+        "incidentPower": 0.018098306424738315,
+        "outgoingPower": 0.01809088016456494,
+        "absorbedPower": 7.42626017337416e-6,
+        "absorptionFraction": 0.00041032901085282273,
+        "internalDissipationPower": 7.42626017337416e-6,
+        "singularValues": [0.9993900569761672, 1.0],
+        "cpaResidual": 0.9997948144440174
+      }
+    },
+    {
+      "id": "seeded-15",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 1.180261834800462e-10,
+        "kappaExternal": 4.13871612427286e-11,
+        "gammaInternal": 3.718543785162309e-14,
+        "inputAmplitudeRatio": 1349.323357999023,
+        "relativePhase": 19.937149223683036,
+        "inputPower": 293983.94327104324,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1.180261834800462e-10,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.029849142125964213,
+              "im": -0.17009225769794004
+            },
+            {
+              "re": 0.9701508578740358,
+              "im": -0.17009225769794004
+            }
+          ],
+          [
+            {
+              "re": 0.9701508578740358,
+              "im": -0.17009225769794004
+            },
+            {
+              "re": -0.029849142125964213,
+              "im": -0.17009225769794004
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.4018330444045779,
+            "im": 0.0
+          },
+          {
+            "re": 251.91706873435405,
+            "im": 480.1266210923306
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 326.05138693657057,
+            "im": 422.87776167747285
+          },
+          {
+            "re": 74.53615124662112,
+            "im": -57.248859414857776
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -16296767.741621178,
+          "im": 12584878.204609497
+        },
+        "incidentPower": 293983.94327104324,
+        "outgoingPower": 293968.1779915721,
+        "absorbedPower": 15.765279471133688,
+        "absorptionFraction": 5.362632834881949e-5,
+        "internalDissipationPower": 15.765279471133688,
+        "singularValues": [0.9999464091409583, 1.0],
+        "cpaResidual": 0.999973186476343
+      }
+    },
+    {
+      "id": "seeded-16",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 1.367328144188751e-6,
+        "kappaExternal": 2.0005812356098997e-7,
+        "gammaInternal": 9.592420209771697e-10,
+        "inputAmplitudeRatio": 1832.910508468059,
+        "relativePhase": 14.321006936584986,
+        "inputPower": 393.70103231292984,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1.367328144188751e-6,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.005348647173070733,
+              "im": -0.07276342311921415
+            },
+            {
+              "re": 0.9946513528269293,
+              "im": -0.07276342311921415
+            }
+          ],
+          [
+            {
+              "re": 0.9946513528269293,
+              "im": -0.07276342311921415
+            },
+            {
+              "re": -0.005348647173070733,
+              "im": -0.07276342311921415
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.010825350108565406,
+            "im": 0.0
+          },
+          {
+            "re": -3.62722195873521,
+            "im": 19.507541515700893
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -2.188443631915196,
+            "im": 19.666343955519775
+          },
+          {
+            "re": 1.4496036769285792,
+            "im": 0.15880243981887804
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -4549.155576053423,
+          "im": -502.10445287261336
+        },
+        "incidentPower": 393.70103231292984,
+        "outgoingPower": 393.68093914193656,
+        "absorbedPower": 0.020093170993265123,
+        "absorptionFraction": 5.1036622574294497e-5,
+        "internalDissipationPower": 0.020093170993265123,
+        "singularValues": [0.9999489518921194, 1.0],
+        "cpaResidual": 0.9999744813631124
+      }
+    },
+    {
+      "id": "seeded-17",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 880645527920.0732,
+        "kappaExternal": 583906043049.743,
+        "gammaInternal": 284191975796.9873,
+        "inputAmplitudeRatio": 1.2331662925257711,
+        "relativePhase": -19.289151484903133,
+        "inputPower": 0.501542012907125,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 880645527920.0732,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.13146312579804162,
+              "im": -0.26672659378774577
+            },
+            {
+              "re": 0.8685368742019584,
+              "im": -0.26672659378774577
+            }
+          ],
+          [
+            {
+              "re": 0.8685368742019584,
+              "im": -0.26672659378774577
+            },
+            {
+              "re": -0.13146312579804162,
+              "im": -0.26672659378774577
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.44605987230417465,
+            "im": 0.0
+          },
+          {
+            "re": 0.49776784415549535,
+            "im": -0.23409352095241512
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.31125033486346143,
+            "im": -0.4550628068926954
+          },
+          {
+            "re": 0.25954236301214073,
+            "im": -0.22096928594028029
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 3.451939060636007e-7,
+          "im": 4.089549084337241e-7
+        },
+        "incidentPower": 0.501542012907125,
+        "outgoingPower": 0.42014859269655863,
+        "absorbedPower": 0.08139342021056634,
+        "absorptionFraction": 0.16228634514341012,
+        "internalDissipationPower": 0.08139342021056634,
+        "singularValues": [0.9098626346436329, 1.0],
+        "cpaResidual": 0.9152669855602735
+      }
+    },
+    {
+      "id": "seeded-18",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 2433.7903913723385,
+        "kappaExternal": 1706.2536341402626,
+        "gammaInternal": 24970.663133201848,
+        "inputAmplitudeRatio": 0.042638870370132594,
+        "relativePhase": 10.04866899602371,
+        "inputPower": 1.7409479175508946e-6,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 2433.7903913723385,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.061899109255523076,
+              "im": -0.011294367985210626
+            },
+            {
+              "re": 0.9381008907444769,
+              "im": -0.011294367985210626
+            }
+          ],
+          [
+            {
+              "re": 0.9381008907444769,
+              "im": -0.011294367985210626
+            },
+            {
+              "re": -0.061899109255523076,
+              "im": -0.011294367985210626
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.0013182520588844637,
+            "im": 0.0
+          },
+          {
+            "re": -4.561968963651251e-5,
+            "im": -3.283703268012104e-5
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.0001247653732333383,
+            "im": -4.517802789480385e-5
+          },
+          {
+            "re": 0.0012391063752876378,
+            "im": -1.2340995214682813e-5
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 2.709695172889778e-6,
+          "im": 4.225162212538275e-7
+        },
+        "incidentPower": 1.7409479175508946e-6,
+        "outgoingPower": 1.5531443620038752e-6,
+        "absorbedPower": 1.8780355554701934e-7,
+        "absorptionFraction": 0.1078743101121686,
+        "internalDissipationPower": 1.8780355554701934e-7,
+        "singularValues": [0.8764929052064014, 1.0],
+        "cpaResidual": 0.9445240546898905
+      }
+    },
+    {
+      "id": "seeded-19",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 6.329046096881601e-11,
+        "kappaExternal": 6.486179151308557e-11,
+        "gammaInternal": 4.996076993351159e-7,
+        "inputAmplitudeRatio": 10154.116741172935,
+        "relativePhase": -18.77547141560737,
+        "inputPower": 0.15820408391928806,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 6.329046096881601e-11,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.00012980858345380784,
+              "im": -3.2884115413407624e-8
+            },
+            {
+              "re": 0.9998701914165462,
+              "im": -3.2884115413407624e-8
+            }
+          ],
+          [
+            {
+              "re": 0.9998701914165462,
+              "im": -3.2884115413407624e-8
+            },
+            {
+              "re": -0.00012980858345380784,
+              "im": -3.2884115413407624e-8
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 3.9171183280867196e-5,
+            "im": 0.0
+          },
+          {
+            "re": 0.3966577422255167,
+            "im": 0.029440073326369297
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.39660624852923737,
+            "im": 0.02943623870712694
+          },
+          {
+            "re": -1.2322512998457646e-5,
+            "im": -3.834619242356909e-6
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 9.042210123851515,
+          "im": 0.6733529623950717
+        },
+        "incidentPower": 0.15820408391928806,
+        "outgoingPower": 0.1581630086882068,
+        "absorbedPower": 4.10752310812614e-5,
+        "absorptionFraction": 0.00025963445483630503,
+        "internalDissipationPower": 4.10752310812614e-5,
+        "singularValues": [0.9997403828330945, 1.0],
+        "cpaResidual": 0.9998701743452315
+      }
+    },
+    {
+      "id": "seeded-20",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 61525.24955607569,
+        "kappaExternal": 9956.584010845698,
+        "gammaInternal": 188331.7926328152,
+        "inputAmplitudeRatio": 4.0415269119537316e-5,
+        "relativePhase": 16.36438175498168,
+        "inputPower": 3.3825680817090285,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 61525.24955607569,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.03625202995665108,
+              "im": -0.022496681124234662
+            },
+            {
+              "re": 0.9637479700433489,
+              "im": -0.022496681124234662
+            }
+          ],
+          [
+            {
+              "re": 0.9637479700433489,
+              "im": -0.022496681124234662
+            },
+            {
+              "re": -0.03625202995665108,
+              "im": -0.022496681124234662
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 1.839175923119907,
+            "im": 0.0
+          },
+          {
+            "re": -5.888359155165284e-5,
+            "im": -4.5362858946584225e-5
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.06673163011609365,
+            "im": -0.04141774795164102
+          },
+          {
+            "re": 1.772503176595365,
+            "im": -0.04137238509269443
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.0009449485488742888,
+          "im": 0.0005863681533266252
+        },
+        "incidentPower": 3.3825680817090285,
+        "outgoingPower": 3.1496477255922546,
+        "absorbedPower": 0.2329203561167737,
+        "absorptionFraction": 0.06885902973432294,
+        "internalDissipationPower": 0.2329203561167737,
+        "singularValues": [0.9285866257510548, 1.0],
+        "cpaResidual": 0.9649564602953219
+      }
+    },
+    {
+      "id": "seeded-21",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 860.4311579901477,
+        "kappaExternal": 324.67938823837767,
+        "gammaInternal": 566.038451200191,
+        "inputAmplitudeRatio": 35398.62264169287,
+        "relativePhase": -9.170573381182866,
+        "inputPower": 10246.47265582324,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 860.4311579901477,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.07702192663665362,
+              "im": -0.14880596883156677
+            },
+            {
+              "re": 0.9229780733633464,
+              "im": -0.14880596883156677
+            }
+          ],
+          [
+            {
+              "re": 0.9229780733633464,
+              "im": -0.14880596883156677
+            },
+            {
+              "re": -0.07702192663665362,
+              "im": -0.14880596883156677
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.0028595706344457495,
+            "im": 0.0
+          },
+          {
+            "re": -97.97186226441546,
+            "im": -25.45558587203407
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -94.21404404413211,
+            "im": -8.91657524319477
+          },
+          {
+            "re": 3.7606777909177946,
+            "im": 16.539010628839304
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -0.2949330256408819,
+          "im": -1.2980671655539726
+        },
+        "incidentPower": 10246.47265582324,
+        "outgoingPower": 9243.472979245182,
+        "absorbedPower": 1002.9996765780579,
+        "absorptionFraction": 0.0978873130557799,
+        "internalDissipationPower": 1002.9996765780579,
+        "singularValues": [0.8967801668325848, 1.0],
+        "cpaResidual": 0.9497961291478398
+      }
+    },
+    {
+      "id": "seeded-22",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0.10397927938941912,
+        "kappaExternal": 0.03593008835223779,
+        "gammaInternal": 0.017269290501910686,
+        "inputAmplitudeRatio": 0.0006714079386820116,
+        "relativePhase": 1.9773199258997387,
+        "inputPower": 8.161347560373898,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.10397927938941912,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.041484060033889644,
+              "im": -0.16216289593519875
+            },
+            {
+              "re": 0.9585159399661104,
+              "im": -0.16216289593519875
+            }
+          ],
+          [
+            {
+              "re": 0.9585159399661104,
+              "im": -0.16216289593519875
+            },
+            {
+              "re": -0.041484060033889644,
+              "im": -0.16216289593519875
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 2.856806588016233,
+            "im": 0.0
+          },
+          {
+            "re": -0.000758445633667305,
+            "im": 0.001761760814470725
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.11895322599632493,
+            "im": -0.46145636187602385
+          },
+          {
+            "re": 2.7386118076535753,
+            "im": -0.4632181226904946
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 0.88182854557088,
+          "im": 3.455981407646719
+        },
+        "incidentPower": 8.161347560373898,
+        "outgoingPower": 7.941657506099278,
+        "absorbedPower": 0.219690054274619,
+        "absorptionFraction": 0.026918355412442977,
+        "internalDissipationPower": 0.219690054274619,
+        "singularValues": [0.9726945502491433, 1.0],
+        "cpaResidual": 0.9864490075962148
+      }
+    },
+    {
+      "id": "seeded-23",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0.0015677102884386381,
+        "kappaExternal": 0.00021567527658531137,
+        "gammaInternal": 0.0027697484302445685,
+        "inputAmplitudeRatio": 0.00010753102643591533,
+        "relativePhase": -18.889688073748164,
+        "inputPower": 2.3043118337621102,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0015677102884386381,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.03435207233587359,
+              "im": -0.03607802611531024
+            },
+            {
+              "re": 0.9656479276641264,
+              "im": -0.03607802611531024
+            }
+          ],
+          [
+            {
+              "re": 0.9656479276641264,
+              "im": -0.03607802611531024
+            },
+            {
+              "re": -0.03435207233587359,
+              "im": -0.03607802611531024
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 1.5179959838937431,
+            "im": 0.0
+          },
+          {
+            "re": 0.00016310023429997158,
+            "im": -6.549079765901514e-6
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.05198904671890099,
+            "im": -0.05477850718967106
+          },
+          {
+            "re": 1.4658438369405422,
+            "im": -0.054771958109905164
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 5.022119099447292,
+          "im": 5.27440025018948
+        },
+        "incidentPower": 2.3043118337621102,
+        "outgoingPower": 2.157401667520433,
+        "absorbedPower": 0.14691016624167724,
+        "absorptionFraction": 0.06375446416981938,
+        "internalDissipationPower": 0.14691016624167724,
+        "singularValues": [0.9340869691977777, 1.0],
+        "cpaResidual": 0.9675978171896528
+      }
+    },
+    {
+      "id": "seeded-24",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 1.3740997441587793e-7,
+        "kappaExternal": 5.134092676750076e-8,
+        "gammaInternal": 5.976997487248452e-11,
+        "inputAmplitudeRatio": 1.6664935226987172,
+        "relativePhase": 11.850154964001852,
+        "inputPower": 0.0007146050815162877,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1.3740997441587793e-7,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.03376008334883065,
+              "im": -0.18050230768239728
+            },
+            {
+              "re": 0.9662399166511694,
+              "im": -0.18050230768239728
+            }
+          ],
+          [
+            {
+              "re": 0.9662399166511694,
+              "im": -0.18050230768239728
+            },
+            {
+              "re": -0.03376008334883065,
+              "im": -0.18050230768239728
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.013754601787157542,
+            "im": 0.0
+          },
+          {
+            "re": 0.017289931515952962,
+            "im": -0.01504906240822553
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.013525474990973278,
+            "im": -0.020144614709136564
+          },
+          {
+            "re": 0.00999014526217786,
+            "im": -0.005095552300911034
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 23.495540046998823,
+          "im": 31.803462824764154
+        },
+        "incidentPower": 0.0007146050815162877,
+        "outgoingPower": 0.0007145116311217393,
+        "absorbedPower": 9.345039454844844e-8,
+        "absorptionFraction": 0.0001307720823229529,
+        "internalDissipationPower": 9.345039454844844e-8,
+        "singularValues": [0.9999214828326476, 1.0],
+        "cpaResidual": 0.9999346118210315
+      }
+    },
+    {
+      "id": "seeded-25",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 2899904466368.7925,
+        "kappaExternal": 561645054403.2272,
+        "gammaInternal": 162502648.93709284,
+        "inputAmplitudeRatio": 0.7717491493734893,
+        "relativePhase": -15.054390532252908,
+        "inputPower": 88.95969898410402,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 2899904466368.7925,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.009293217472150152,
+              "im": -0.09593834228870099
+            },
+            {
+              "re": 0.9907067825278498,
+              "im": -0.09593834228870099
+            }
+          ],
+          [
+            {
+              "re": 0.9907067825278498,
+              "im": -0.09593834228870099
+            },
+            {
+              "re": -0.009293217472150152,
+              "im": -0.09593834228870099
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 7.466809663923196,
+            "im": 0.0
+          },
+          {
+            "re": -4.574947307811543,
+            "im": -3.503756492337203
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -4.937966603244519,
+            "im": -3.7486358018569046
+          },
+          {
+            "re": 7.1037903684902215,
+            "im": -0.24487930951970147
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 6.850365406133453e-7,
+          "im": 4.621001615384744e-7
+        },
+        "incidentPower": 88.95969898410402,
+        "outgoingPower": 88.95958802540684,
+        "absorbedPower": 0.00011095869718130585,
+        "absorptionFraction": 1.2472917337673632e-6,
+        "internalDissipationPower": 0.00011095869718130585,
+        "singularValues": [0.9999946238654256, 1.0],
+        "cpaResidual": 0.9999993763539387
+      }
+    },
+    {
+      "id": "seeded-26",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 1.795999962190708e-6,
+        "kappaExternal": 7.05137223483528e-6,
+        "gammaInternal": 5.820434869816047e-9,
+        "inputAmplitudeRatio": 1.9697411779317608,
+        "relativePhase": 15.315088084035537,
+        "inputPower": 0.2979836104077013,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 1.795999962190708e-6,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.7935851393793378,
+              "im": -0.40392233768500974
+            },
+            {
+              "re": 0.20641486062066214,
+              "im": -0.40392233768500974
+            }
+          ],
+          [
+            {
+              "re": 0.20641486062066214,
+              "im": -0.40392233768500974
+            },
+            {
+              "re": -0.7935851393793378,
+              "im": -0.40392233768500974
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.24711073015891102,
+            "im": 0.0
+          },
+          {
+            "re": -0.4496601767757511,
+            "im": 0.18634812279717616
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.21364977656766967,
+            "im": 0.12027926776838027
+          },
+          {
+            "re": 0.48312113036699245,
+            "im": -0.06606885502879588
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -125.69248674026571,
+          "im": 35.18640990960494
+        },
+        "incidentPower": 0.2979836104077013,
+        "outgoingPower": 0.2978844494942095,
+        "absorbedPower": 9.9160913491848e-5,
+        "absorptionFraction": 0.0003327730453234524,
+        "internalDissipationPower": 9.9160913491848e-5,
+        "singularValues": [0.9986901199978065, 1.0],
+        "cpaResidual": 0.9998335996327972
+      }
+    },
+    {
+      "id": "seeded-27",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 29510767388.89936,
+        "kappaExternal": 7438444863.004515,
+        "gammaInternal": 1583350.9321620122,
+        "inputAmplitudeRatio": 37.17465605842114,
+        "relativePhase": -2.875533817479578,
+        "inputPower": 185.7582948772896,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 29510767388.89936,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.015638279876460135,
+              "im": -0.12405803486934162
+            },
+            {
+              "re": 0.9843617201235398,
+              "im": -0.12405803486934162
+            }
+          ],
+          [
+            {
+              "re": 0.9843617201235398,
+              "im": -0.12405803486934162
+            },
+            {
+              "re": -0.015638279876460135,
+              "im": -0.12405803486934162
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.3664967056388276,
+            "im": 0.0
+          },
+          {
+            "re": -13.145009960528242,
+            "im": -3.582274163106278
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -13.389585886881406,
+            "im": -1.940976314195995
+          },
+          {
+            "re": 0.12192077928566357,
+            "im": 1.641297848910283
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 4.01039943917904e-6,
+          "im": -2.6912951208823712e-5
+        },
+        "incidentPower": 185.7582948772896,
+        "outgoingPower": 185.75712257970272,
+        "absorbedPower": 0.0011722975868490666,
+        "absorptionFraction": 6.3108761179331284e-6,
+        "internalDissipationPower": 0.0011722975868490666,
+        "singularValues": [0.9999933438512021, 1.0],
+        "cpaResidual": 0.9999968445569626
+      }
+    },
+    {
+      "id": "seeded-28",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0.00014568943139797692,
+        "kappaExternal": 2.6343431736386145e-5,
+        "gammaInternal": 0.0001794814988947698,
+        "inputAmplitudeRatio": 0.0004727427212446795,
+        "relativePhase": -5.195715583685875,
+        "inputPower": 1.3270789346328766,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.00014568943139797692,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.04260489406486033,
+              "im": -0.060314197818959164
+            },
+            {
+              "re": 0.9573951059351397,
+              "im": -0.060314197818959164
+            }
+          ],
+          [
+            {
+              "re": 0.9573951059351397,
+              "im": -0.060314197818959164
+            },
+            {
+              "re": -0.04260489406486033,
+              "im": -0.060314197818959164
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 1.151988992156524,
+            "im": 0.0
+          },
+          {
+            "re": 0.0002530878876298278,
+            "im": 0.00048221322423088104
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -0.04880897956592849,
+            "im": -0.06903488817021623
+          },
+          {
+            "re": 1.1029269247029658,
+            "im": -0.06951710139444711
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 13.51838056271836,
+          "im": 19.15448494209466
+        },
+        "incidentPower": 1.3270789346328766,
+        "outgoingPower": 1.228428560891969,
+        "absorbedPower": 0.09865037374090775,
+        "absorptionFraction": 0.07433647778321371,
+        "internalDissipationPower": 0.09865037374090775,
+        "singularValues": [0.922709239992669, 1.0],
+        "cpaResidual": 0.9621140900209217
+      }
+    },
+    {
+      "id": "seeded-29",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 5.932706152163967e-5,
+        "kappaExternal": 2.0133918460483058e-5,
+        "gammaInternal": 0.0009613275360671076,
+        "inputAmplitudeRatio": 13754.349817891727,
+        "relativePhase": -1.5254411736002638,
+        "inputPower": 10.768158889232835,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 5.932706152163967e-5,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.020218711979917776,
+              "im": -0.0024443481992846294
+            },
+            {
+              "re": 0.9797812880200822,
+              "im": -0.0024443481992846294
+            }
+          ],
+          [
+            {
+              "re": 0.9797812880200822,
+              "im": -0.0024443481992846294
+            },
+            {
+              "re": -0.020218711979917776,
+              "im": -0.0024443481992846294
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.00023857814677715036,
+            "im": 0.0
+          },
+          {
+            "re": 0.14878133705345895,
+            "im": -3.278112711005814
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.1377554974065545,
+            "im": -3.2121977508256574
+          },
+          {
+            "re": -0.01078726150012731,
+            "im": 0.06591496018015675
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 3.475061678034076,
+          "im": -20.77470373836914
+        },
+        "incidentPower": 10.768158889232835,
+        "outgoingPower": 10.341652114461363,
+        "absorbedPower": 0.4265067747714722,
+        "absorptionFraction": 0.0396081427808369,
+        "internalDissipationPower": 0.4265067747714722,
+        "singularValues": [0.9595750292130959, 1.0],
+        "cpaResidual": 0.9799958455111751
+      }
+    },
+    {
+      "id": "seeded-30",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 2.1547154790085933e-9,
+        "kappaExternal": 5.7512660119546004e-9,
+        "gammaInternal": 1.8328657674516723e-8,
+        "inputAmplitudeRatio": 17489.78489278039,
+        "relativePhase": 8.382538590041673,
+        "inputPower": 142774.91066423187,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 2.1547154790085933e-9,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.2314285180483096,
+              "im": -0.041417291567487226
+            },
+            {
+              "re": 0.7685714819516903,
+              "im": -0.041417291567487226
+            }
+          ],
+          [
+            {
+              "re": 0.7685714819516903,
+              "im": -0.041417291567487226
+            },
+            {
+              "re": -0.2314285180483096,
+              "im": -0.041417291567487226
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 0.021604363694741942,
+            "im": 0.0
+          },
+          {
+            "re": -190.54798632928131,
+            "im": 326.2918557110173
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": -132.94062317779975,
+            "im": 258.6697018057509
+          },
+          {
+            "re": 57.628967515176306,
+            "im": -67.62215390526647
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": -1074264.605447392,
+          "im": 1261020.8575859044
+        },
+        "incidentPower": 142774.91066423187,
+        "outgoingPower": 92477.07751883061,
+        "absorbedPower": 50297.83314540125,
+        "absorptionFraction": 0.3522876177011815,
+        "internalDissipationPower": 50297.83314540125,
+        "singularValues": [0.5434925315347522, 1.0],
+        "cpaResidual": 0.80480580409116
+      }
+    },
+    {
+      "id": "seeded-31",
+      "input": {
+        "frequencyUnit": "rad/s",
+        "omega0": 0,
+        "omega": 0.0002964427108776992,
+        "kappaExternal": 3.781765849447931e-5,
+        "gammaInternal": 0.008989032790178526,
+        "inputAmplitudeRatio": 0.029713920386304986,
+        "relativePhase": -6.619105152951693,
+        "inputPower": 9.982559449513964,
+        "configRevision": 17
+      },
+      "expected": {
+        "detuning": 0.0002964427108776992,
+        "scatteringMatrix": [
+          [
+            {
+              "re": -0.0041714680271740575,
+              "im": -0.0002739828907870989
+            },
+            {
+              "re": 0.995828531972826,
+              "im": -0.0002739828907870989
+            }
+          ],
+          [
+            {
+              "re": 0.995828531972826,
+              "im": -0.0002739828907870989
+            },
+            {
+              "re": -0.0041714680271740575,
+              "im": -0.0002739828907870989
+            }
+          ]
+        ],
+        "incidentAmplitudes": [
+          {
+            "re": 3.1581249899887593,
+            "im": 0.0
+          },
+          {
+            "re": 0.08859530634103348,
+            "im": -0.030933296248565504
+          }
+        ],
+        "outgoingAmplitudes": [
+          {
+            "re": 0.07504324123778891,
+            "im": -0.03169380480465509
+          },
+          {
+            "re": 3.1445729248855145,
+            "im": -0.0007605085560895888
+          }
+        ],
+        "resonatorAmplitude": {
+          "re": 3.116543257723475,
+          "im": 0.17489274105941033
+        },
+        "incidentPower": 9.982559449513964,
+        "outgoingPower": 9.894975443614774,
+        "absorbedPower": 0.08758400589919059,
+        "absorptionFraction": 0.008773702409901994,
+        "internalDissipationPower": 0.08758400589919059,
+        "singularValues": [0.9916572153419791, 1.0],
+        "cpaResidual": 0.9956034841191035
+      }
+    }
+  ]
+}

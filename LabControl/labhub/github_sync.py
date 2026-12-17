@@ -29,7 +29,8 @@ from .packages import PackageError, binary_prefixes, identify_binary
 log = logging.getLogger(__name__)
 
 PREFIXES = ("labcontrol-v", "hub-v", "lablogviewer-v", "hfss-v", "netmeter-v",   # 1.0.17 模擬；1.0.30 流量監看；1.0.36 Hub
-            "qelapp-v")                                                           # 1.0.54：量子工程平台桌面版
+            "qelapp-v",                                                           # 1.0.54：量子工程平台桌面版
+            "qelweb-v")                                                           # 1.0.67：實驗室網站
 CACHE_S = 60.0
 AUTO_EVERY_S = 30 * 60.0
 DAILY_LIMIT = 8 * 1024 ** 3            # 1.0.62：一天最多從 GitHub 下載 8 GB（全部程式一套約 1.5 GB）

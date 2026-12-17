@@ -42,12 +42,14 @@ TARGETS: Dict[str, tuple] = {
     "hfss": ("module", "模擬工具 HFSS 自動化工具"),
     "netmeter": ("module", "流量監看 QEL NetMeter"),
     "qelapp": ("module", "量子工程平台（桌面版）QELApp"),
+    "qelweb": ("module", "實驗室網站 QELWebsite（qel-web 容器對外提供）"),
 }
 MANIFEST = "qel-module.json"
 #: 安裝檔檔名的開頭 → 模塊
 BINARY_PREFIX = {"qellauncher": "launcher", "labcontrol": "labcontrol", "labcontrolmonitor": "monitor",
                  "labmonitor": "monitor", "lablogviewer": "lablogviewer", "qelsetup": "setup",
-                 "hfsstool": "hfss", "qelnetmeter": "netmeter", "qelapp": "qelapp"}
+                 "hfsstool": "hfss", "qelnetmeter": "netmeter", "qelapp": "qelapp",
+                 "qelwebsite": "qelweb"}
 BINARY_EXT = (".exe", ".msi", ".dmg", ".pkg", ".apk")     # 1.0.61：Android（QELApp_v<版本>_android.apk）
 _BIN = re.compile(r"^(?P<name>[A-Za-z]+)[_-]v?(?P<ver>\d+(?:\.\d+){1,3})[_-](?P<plat>windows|win64|win|macos|mac|osx|android)"
                   r"(?:[_-][A-Za-z0-9]+)*\.(?:exe|msi|dmg|pkg|zip|apk)$", re.I)

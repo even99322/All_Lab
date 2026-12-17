@@ -1,0 +1,7 @@
+{
+  "policyVersion": 1,
+  "limits": { "member": 30, "staff": 2, "owner": 1 },
+  "authenticationEnabled": false,
+  "cloudStorageEnabled": false,
+  "contentEditorEnabled": false
+}

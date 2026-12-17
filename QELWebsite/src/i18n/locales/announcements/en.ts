@@ -1,0 +1,68 @@
+const announcements = {
+  title: "Lab announcements",
+  summary: "One board for public news and internal announcements.",
+  prototype:
+    "Local prototype. Changes are saved only in this browser and origin; public news updates here are a local preview. Shared publishing and staff permissions await the account system.",
+  publicPreview:
+    "Local announcement preview — visible in this browser only. This is not a shared publication.",
+  publicReadError:
+    "Local announcement preview is unavailable. Existing approved news is still shown.",
+  new: "New announcement",
+  guestNews: "Guest news & events",
+  all: "All",
+  public: "Public",
+  internal: "Internal",
+  filterLabel: "Announcement audience",
+  search: "Search announcements",
+  searchHint: "Title or content",
+  empty: "No announcements yet",
+  emptyBody: "Create an announcement and choose its audience.",
+  filtered: "No matching announcements",
+  clear: "Clear filters",
+  draft: "Draft",
+  published: "Published",
+  scope: "Audience",
+  scopeHelp:
+    "Only published public announcements appear in guest news. Internal announcements stay on this board.",
+  status: "Publication status",
+  date: "Announcement date",
+  dateHelp: "Display date only; this does not schedule publication.",
+  category: "Category",
+  categoryAnnouncement: "Announcement",
+  categoryEvent: "Event",
+  categoryPublication: "Publication",
+  categoryAward: "Award",
+  categoryOther: "Other",
+  edit: "Edit announcement",
+  preview: "Preview in guest news",
+  titleField: "Title *",
+  summaryField: "Summary (optional)",
+  bodyField: "Content *",
+  author: "Byline / unit (optional)",
+  language: "Content language",
+  translationHelp:
+    "Complete the title and content in at least one language. An omitted translation displays the original text.",
+  save: "Save announcement",
+  savePublic: "Save & update guest preview",
+  saving: "Saving…",
+  saved: "Announcement saved in this browser.",
+  cancel: "Cancel",
+  close: "Close editor",
+  discardTitle: "Discard unsaved changes?",
+  discardBody: "Your saved announcement will remain unchanged.",
+  keepEditing: "Keep editing",
+  discard: "Discard changes",
+  reload: "Reload saved announcements",
+  loading: "Loading announcements…",
+  validation:
+    "Complete a title and content in the same language. Check the date and text limits.",
+  storage:
+    "Browser storage could not be accessed. Your edits remain here and were not reported as saved.",
+  conflict:
+    "Another tab updated the board. Copy your edits, close the editor and reload the latest saved announcements.",
+  corrupt: "Saved announcements are invalid and have not been overwritten.",
+  version: "This saved data version is unsupported and has been preserved.",
+  limit:
+    "The local prototype supports up to 100 announcements. Existing announcements are unchanged.",
+} as const;
+export default announcements;

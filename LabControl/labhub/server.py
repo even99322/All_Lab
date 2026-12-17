@@ -766,7 +766,32 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 基本工具 ------------------------------------------------------------
     @property
+    def via_gate(self) -> bool:
+        """1.0.67：實驗室網站的對外入口（qel-web 容器）轉來的請求（帶 data/web/gate_secret）。"""
+        v = getattr(self, "_via_gate", None)
+        if v is None:
+            given = self.headers.get("X-QEL-Gate", "")
+            v = False
+            if given:
+                from .webgate import gate_secret
+
+                sec = getattr(self.hub, "_gate_secret", "") or ""
+                if not sec:
+                    try:
+                        sec = gate_secret(self.hub.cfg.data_dir)
+                        self.hub._gate_secret = sec
+                    except (OSError, AttributeError):
+                        sec = ""
+                v = bool(sec) and hmac.compare_digest(given.encode(), sec.encode())
+            self._via_gate = v
+        return v
+
+    @property
     def ip(self) -> str:
+        if self.headers.get("X-QEL-Gate") and self.via_gate:     # 1.0.67：外網訪客真正的 IP（登入失敗依它鎖定）
+            from .webgate import valid_ip
+
+            return valid_ip(self.headers.get("X-QEL-Client-IP", "")) or self.client_address[0]
         return self.client_address[0]
 
     @property
@@ -888,6 +913,8 @@ class Handler(BaseHTTPRequestHandler):
             sess = plat.session(given)
             if sess is not None:
                 p = dict(sess, kind="user")
+        elif self.headers.get("X-QEL-Gate"):
+            p = None                                        # 1.0.67：外網入口只認使用者登入，不認裝置 token
         elif tok is None or (given and hmac.compare_digest(given.encode(), tok.encode())):
             p = {"kind": "device", "user": {"username": "", "owner": False}}
         self._principal = p
@@ -943,6 +970,13 @@ class Handler(BaseHTTPRequestHandler):
 
         path = urllib.parse.urlsplit(self.path).path
         self._principal = False
+        self._via_gate = None
+        if self.headers.get("X-QEL-Gate"):                      # 1.0.67：外網入口只能用登入的三個網址
+            from .webgate import GATE_PATHS
+
+            if not self.via_gate or (method, path) not in GATE_PATHS:
+                self._json({"ok": False, "error": "外網不能使用這個網址"}, 403)
+                return
         from .platform import REQUEST
 
         REQUEST.host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
@@ -1390,6 +1424,13 @@ def serve(cfg: Config, host: str = "0.0.0.0", port: int = DEFAULT_PORT) -> None:
         except Exception:  # noqa: BLE001
             log.exception("掃描上傳檔失敗")
     threading.Thread(target=rescan, daemon=True).start()
+    try:                                              # 1.0.67：實驗室網站對外入口（qel-web）用的密碼
+        from .webgate import gate_secret
+
+        state._gate_secret = gate_secret(cfg.data_dir)
+        (cfg.data_dir / "modules" / "qelweb").mkdir(parents=True, exist_ok=True)   # qel-web 容器要掛的資料夾
+    except OSError:
+        log.exception("建立 data/web/gate_secret 失敗")
     try:
         netusage.start(state)                         # 1.0.29：網路用量（路由器 Traffic Meter、NAS SNMP）
     except Exception:  # noqa: BLE001

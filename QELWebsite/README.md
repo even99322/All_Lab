@@ -1,0 +1,58 @@
+# 實驗室網站（QELWebsite）
+
+QEL 的對外網站：首頁、成員與校友、老師、研究、論文書目（含 QEL 畢業論文與壁報）、聯絡，以及登入後的實驗室工作區。
+React + Vite + TypeScript 單頁網站，原本在另一個專案開發，2026-12 併進 All_Lab。
+
+## 放在哪裡、怎麼對外
+
+```
+外網 ── Cloudflare Tunnel ──▶ qel-web（NAS 容器，labhub/webgate.py）──▶ 只轉登入給 Hub
+                                  ├ 網站畫面：Hub 平台上最新一版的 qelweb（GitHub qelweb-v<版本>）
+                                  ├ /site-content/*：NAS 網站資料夾 site/（content.json）
+                                  ├ 照片、說明 PDF：NAS 網站資料夾 site/public/（蓋過網站裡同路徑的檔）
+                                  └ /api/web/library：NAS 網站資料夾 library/（論文、壁報；檔案要登入）
+```
+
+Hub 本身不對外；外網只碰得到 qel-web 開放的這幾樣。架設步驟見 `LabControl/deploy/platform/README.md`「實驗室網站」。
+
+## 內容不放在 repo
+
+All_Lab 是公開的 repo，**真實人名、照片、聯絡方式、論文書目、VPN 內部網址都不能進來**。這些放在 NAS 網站資料夾的
+`site/content.json`（格式：`src/content/siteContent.ts`），網站開啟時先載入（`src/main.tsx`），各頁面再從 `siteContent()` 讀。
+repo 裡只有假的 `src/content/exampleContent.ts`，給測試和本機開發用。
+
+- 改成員、老師、書目：改 NAS 上的 `site/content.json`，重新整理網頁就生效，不用重新發佈網站。
+- 照片、說明 PDF：放在 NAS 的 `site/public/`，路徑跟原本的 `public/` 一樣（例如 `site/public/people/alumni/alumni-photo-01.png`）。
+- 論文、壁報：放在 NAS 的 `library/論文/<學士|碩士|博士>/`、`library/壁報/`，檔名 `<年>[-<月>]_<作者>_<題目>.pdf`。
+
+## 登入
+
+用實驗室原本的帳號（論文庫帳號）。`src/features/auth/authConnector.ts` 的 `hubAuth` 呼叫 `/api/web/login`，
+qel-web 轉給 Hub（Hub 依訪客真正的 IP 鎖定登入失敗、檢查帳號是否停用），設定 HttpOnly cookie；網站程式拿不到 token。
+`src/features/auth/session.ts` 查 `/api/web/me`：
+
+- 沒登入：工作區（/workspace）導到登入頁，登入後回原本的頁面；論文、壁報的檔案也是。
+- 沒有帳號服務回應（本機預覽）：工作區照舊開放。
+
+## 開發
+
+```
+cd QELWebsite
+npm ci
+npm run dev                       # 示範內容（假資料）
+npx vitest run --maxWorkers 2     # 測試
+npm run build:site                # 發佈用的建置（dist-review/）
+```
+
+想用真實內容在本機看：把 NAS 的 `site/content.json` 複製到 `public/site-content/content.json`（已在 .gitignore，**不要提交**）。
+
+發佈：改 `package.json` 的版本，在下面「版本」寫更新說明，Actions → **Build QEL website** → Run workflow（勾 release）。
+
+## 版本
+
+### v0.1.0
+
+- 併進 All_Lab：內容（成員、校友、照片、老師、領域論文書目、VPN 網址）改從 NAS 網站資料夾讀取，repo 裡只有假資料。
+- 登入接上實驗室帳號；工作區要登入才能進。
+- 論文書目加上 NAS 上的 QEL 畢業論文與壁報（書目公開，開啟檔案要登入）。
+- 修正 GS200 教學的數字位數測試（10 的負次方不精確）。

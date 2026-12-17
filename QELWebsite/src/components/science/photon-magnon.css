@@ -1,0 +1,75 @@
+.photon-magnon-diagram {
+  --pm-photon: #1d2d4f;
+  --pm-magnon: #a8461e;
+  --pm-letter: #ffffff;
+  --pm-coherent: #2f86c4;
+  --pm-dissipative: #3d7f2e;
+  --pm-loss: #2b2f36;
+  --pm-wave: #b8321f;
+  --pm-surface: #eadcb0;
+  width: 100%;
+  height: auto;
+  display: block;
+  color: var(--color-text-primary);
+  font-family: inherit;
+}
+[data-theme="dark"] .photon-magnon-diagram {
+  --pm-photon: #4f6f9f;
+  --pm-magnon: #c0663a;
+  --pm-coherent: #5fb0e6;
+  --pm-dissipative: #7cc46a;
+  --pm-loss: #c9d2dc;
+  --pm-wave: #e0604a;
+  --pm-surface: #5b4c2b;
+}
+.pm-small {
+  font-size: 19px;
+  fill: currentColor;
+}
+.pm-label {
+  font-size: 24px;
+  font-family: Georgia, serif;
+  font-style: italic;
+  fill: currentColor;
+}
+.pm-mode-letter {
+  font-size: 34px;
+  font-family: Georgia, serif;
+  font-style: italic;
+  fill: var(--pm-letter);
+}
+.pm-photon-surface {
+  fill: var(--pm-photon);
+}
+.pm-magnon-surface {
+  fill: var(--pm-magnon);
+}
+.pm-coherent,
+.pm-dissipative,
+.pm-loss,
+.pm-wave {
+  fill: none;
+  stroke-width: 2.4;
+}
+.pm-coherent {
+  stroke: var(--pm-coherent);
+}
+.pm-coherent-text {
+  fill: var(--pm-coherent);
+}
+.pm-dissipative {
+  stroke: var(--pm-dissipative);
+  stroke-dasharray: 7 5;
+}
+.pm-dissipative-text {
+  fill: var(--pm-dissipative);
+}
+.pm-loss {
+  stroke: var(--pm-loss);
+}
+.pm-wave {
+  stroke: var(--pm-wave);
+}
+.pm-reservoir-surface {
+  fill: var(--pm-surface);
+}

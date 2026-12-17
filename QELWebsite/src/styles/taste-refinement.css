@@ -1,0 +1,549 @@
+/* Public editorial refinement; native instrument panels and scientific plots keep their conventions. */
+.app-shell .overview-home .editorial-hero {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(2rem, 4vw, 4rem);
+  padding-block: clamp(2rem, 4vw, 4rem) 2.5rem;
+}
+.app-shell .overview-home .editorial-hero h1 {
+  max-width: 12ch;
+  font-size: clamp(2.5rem, 4.3vw, 4.5rem);
+  line-height: 1.14;
+  font-weight: 600;
+}
+.app-shell .overview-home .editorial-hero h1:lang(zh-TW) {
+  max-width: none;
+}
+.app-shell .overview-home .editorial-hero h1:lang(zh-TW) span {
+  display: inline-block;
+  white-space: nowrap;
+}
+.app-shell .overview-home .editorial-hero__summary {
+  margin-top: 1.25rem;
+  max-width: 32rem;
+  font-size: 1.0625rem;
+  line-height: 1.85;
+}
+.app-shell .overview-home .overview-apparatus-image {
+  aspect-ratio: 1.5;
+}
+.app-shell .overview-apparatus-views {
+  top: auto;
+  bottom: 6rem;
+  left: 1rem;
+}
+.app-shell .overview-apparatus figcaption small {
+  display: none;
+}
+.app-shell .overview-apparatus figcaption strong {
+  font-size: 1rem;
+}
+.app-shell .overview-apparatus figcaption > span > span {
+  font-size: 0.8125rem;
+}
+.app-shell .overview-home-profile {
+  padding-block: 1.5rem;
+}
+.app-shell .overview-professor--compact {
+  grid-template-columns: 160px minmax(0, 1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: 2.5rem;
+  padding-block: 2.5rem;
+}
+.overview-professor--compact > div:first-child {
+  grid-column: 2;
+}
+.overview-professor-portrait {
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.app-shell .overview-professor--compact h2 {
+  margin-top: 0;
+}
+.app-shell .overview-professor--compact .overview-topics {
+  padding: 0;
+}
+.app-shell :is(.overview-professor, .overview-about, .editorial-home) p {
+  font-size: 1rem;
+  line-height: 1.85;
+}
+.app-shell .overview-professor .overview-affiliation {
+  font-size: 0.875rem;
+}
+.app-shell .overview-topics li {
+  padding-block: 0.75rem;
+  font-size: 1rem;
+}
+.app-shell .overview-home .editorial-section--research {
+  background: var(--color-surface-subtle);
+  padding-block: 3.5rem;
+}
+.app-shell .overview-home .overview-links--visual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem 3rem;
+  margin-top: 2rem;
+}
+.app-shell .overview-home .overview-links--visual .overview-entry {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  gap: 0.5rem 1.5rem;
+  padding: 1rem 0;
+  border: 0;
+  background: transparent;
+}
+.overview-entry-preview {
+  grid-row: 1 / 4;
+  width: 100%;
+  height: 132px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--color-brand-panel-strong);
+}
+.app-shell .overview-home .overview-links--visual .overview-entry-top {
+  display: none;
+}
+.app-shell .overview-home .overview-links--visual .overview-entry h3 {
+  font-size: 1.25rem;
+}
+.app-shell .overview-home .overview-links--visual .overview-entry p {
+  grid-column: 2;
+  font-size: 1rem;
+}
+.app-shell .overview-home .overview-links--visual .overview-entry-action {
+  grid-column: 2;
+  font-size: 0.875rem;
+}
+.app-shell :is(.overview-stats dt, .overview-guide-grid small) {
+  font-size: 0.875rem;
+}
+.app-shell .overview-stats dd {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.app-shell :is(.overview-entry-action, .editorial-text-link) {
+  font-size: 0.9375rem;
+}
+.app-shell :is(.overview-about .v02b-hero__summary, .overview-entry p) {
+  font-size: 1rem;
+}
+.app-shell .overview-about .v02b-hero {
+  padding-block: 2rem;
+}
+.app-shell .overview-about .v02b-hero__statement {
+  max-width: 26ch;
+  font-size: clamp(1.4rem, 2.1vw, 2rem);
+}
+.app-shell .overview-about-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.app-shell .overview-about-grid .overview-entry {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.65fr) minmax(0, 1.5fr) auto;
+  align-items: start;
+  gap: 2rem;
+  padding-block: 1.5rem;
+}
+.app-shell .overview-about-grid .overview-entry > svg {
+  display: none;
+}
+.app-shell .overview-about-grid .overview-entry h3 {
+  font-size: 1.25rem;
+}
+.app-shell :is(.overview-contact-card dd, .overview-guide-grid strong) {
+  font-size: 1rem;
+}
+.app-shell :is(.overview-source-note, .overview-contact-card dt) {
+  font-size: 0.875rem;
+}
+.app-shell .overview-dashboard-hero {
+  padding-block: 1.5rem;
+}
+.app-shell .overview-dashboard .overview-entry p,
+.app-shell .overview-dashboard-learning p {
+  font-size: 1rem;
+}
+.app-shell .overview-dashboard .overview-entry-top small {
+  display: none;
+}
+.app-shell .overview-dashboard .overview-entry h3 {
+  font-size: 1.2rem;
+}
+.app-shell .overview-dashboard .overview-entry-action {
+  font-size: 0.875rem;
+}
+.app-shell .editorial-footer :is(p, a) {
+  font-size: 0.875rem;
+}
+
+/* Libraries: the filters remain complete; the compact phone selects share the same state. */
+.vl-mobile-filters {
+  display: none;
+}
+.app-shell .vl-hero {
+  padding-block: 1rem 1.25rem;
+}
+.app-shell .vl-hero h1 {
+  margin-block: 0 0.75rem;
+}
+.app-shell .vl-hero-copy > .vl-eyebrow,
+.app-shell .vl-hero-caption,
+.app-shell .vl-discovery-top > span,
+.app-shell .vl-results-heading .vl-eyebrow {
+  display: none;
+}
+.app-shell .vl-hero-description {
+  margin-bottom: 0;
+  font-size: 1rem;
+}
+.app-shell .vl-discovery {
+  padding: 1rem;
+}
+.app-shell .vl-results {
+  margin-top: 1.5rem;
+}
+.app-shell .vl-results-heading {
+  margin-bottom: 1rem;
+}
+.app-shell .vl-results-heading h2 {
+  font-size: 1.5rem;
+}
+.app-shell .vl-results-meta,
+.app-shell .vl-category-control button,
+.app-shell .vl-topics button {
+  font-size: 0.875rem;
+}
+
+/* Instrument explanations are available on demand; the live task stays visible. */
+.app-shell .instrument-studio {
+  padding-block: 1rem 2rem;
+}
+.app-shell .studio-hero {
+  padding-block: 1.25rem;
+  margin-bottom: 0;
+}
+.app-shell .studio-hero h1 {
+  font-size: clamp(1.75rem, 3vw, 2.75rem);
+  margin-block: 0 0.5rem;
+}
+.app-shell .studio-hero .studio-kicker,
+.app-shell .studio-hero__badge > span {
+  display: none;
+}
+.app-shell .studio-hero p {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+.app-shell .studio-hero__badge {
+  border: 0;
+  padding: 0;
+}
+.app-shell .studio-learning-access {
+  padding: 12px 16px;
+  margin-block: 0 1rem;
+}
+.app-shell .studio-instruments {
+  margin-block: 0 1rem;
+}
+.app-shell .zna-course {
+  margin: 12px 18px;
+  padding: 16px;
+}
+.app-shell .zna-course > header {
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.app-shell .zna-course > header h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+.app-shell .zna-course__task {
+  padding: 8px 0;
+  background: transparent;
+  border: 0;
+}
+.app-shell .zna-course__task p {
+  margin-block: 6px;
+  font-size: 0.9375rem;
+}
+.zna-course__details > summary {
+  cursor: pointer;
+  color: var(--color-accent);
+  font-size: 0.875rem;
+  min-height: 36px;
+  padding-block: 6px;
+}
+.zna-course__details > summary:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
+.zna-course__details footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+  font-size: 0.875rem;
+}
+.zna-course__details > p {
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 1100px) {
+  .app-shell .overview-professor--compact {
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+  .overview-professor--compact .overview-topics {
+    grid-column: 1 / -1;
+  }
+  .app-shell .overview-home .overview-links--visual {
+    gap: 1rem 2rem;
+  }
+}
+@media (max-width: 768px) {
+  .app-shell .site-header:not(.setup-public-header) {
+    min-height: 68px;
+    flex-wrap: nowrap;
+    column-gap: 8px;
+    padding-block: 8px;
+  }
+  .app-shell .site-header > .brand {
+    flex: 1 1 auto;
+    gap: 7px;
+    min-width: 0;
+  }
+  .app-shell .site-header > .global-search {
+    order: 1;
+  }
+  .app-shell .site-header > .header-controls {
+    order: 2;
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+  .app-shell .site-header > .mobile-nav-toggle {
+    order: 3;
+  }
+  .app-shell .header-controls .account-placeholder {
+    display: none;
+  }
+  .app-shell .site-header .language-switch__option {
+    min-width: 36px;
+    padding-inline: 6px;
+  }
+  .app-shell .overview-home .editorial-hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 1.75rem 1.5rem;
+    gap: 1.5rem;
+  }
+  .app-shell .overview-home .editorial-hero h1 {
+    font-size: clamp(2.25rem, 7vw, 3.5rem);
+    max-width: 14ch;
+  }
+  .app-shell .overview-home .editorial-hero__summary {
+    font-size: 1rem;
+    margin-top: 1rem;
+  }
+  .app-shell .editorial-hero__actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 1.25rem;
+  }
+  .app-shell .editorial-hero__actions a {
+    flex: 1 1 140px;
+    width: auto;
+    font-size: 0.875rem;
+    padding-inline: 12px;
+  }
+  .app-shell .overview-home .overview-apparatus-image {
+    aspect-ratio: 1.65;
+  }
+  .app-shell .overview-home .overview-links--visual {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+  .app-shell .overview-home .overview-links--visual .overview-entry {
+    grid-template-columns: 100px minmax(0, 1fr);
+    gap: 0.4rem 1rem;
+  }
+  .overview-entry-preview {
+    height: 110px;
+  }
+  .app-shell .overview-about-grid .overview-entry {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+  .app-shell .overview-about .v02b-hero {
+    padding-top: 1.5rem;
+  }
+  .app-shell .overview-home .editorial-section--research {
+    padding-block: 2rem;
+  }
+  .app-shell .overview-dashboard .overview-entry p {
+    font-size: 0.9375rem;
+  }
+}
+@media (max-width: 600px) {
+  .app-shell .vl-hero h1 {
+    font-size: clamp(1.4rem, 6.4vw, 2rem);
+    margin-bottom: 0.5rem;
+  }
+  .app-shell .vl-hero-description {
+    font-size: 0.875rem;
+    line-height: 1.7;
+  }
+  .app-shell .vl-discovery-top,
+  .app-shell .vl-category-control,
+  .app-shell .vl-topic-row {
+    display: none;
+  }
+  .app-shell .vl-mobile-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .vl-mobile-filters label {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    color: var(--color-text-secondary);
+    font-size: 0.8125rem;
+  }
+  .vl-mobile-filters select {
+    min-width: 0;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    color: var(--color-text-primary);
+    background: var(--color-surface);
+    font-size: 0.875rem;
+  }
+  .app-shell .vl-results-heading {
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+  }
+  .app-shell .vl-results-meta {
+    font-size: 0.8125rem;
+  }
+  .app-shell .studio-hero {
+    gap: 8px;
+  }
+  .app-shell .studio-hero__badge p {
+    font-size: 0.8125rem;
+  }
+  .app-shell .studio-learning-access {
+    gap: 8px;
+    padding: 12px;
+  }
+  .app-shell .studio-learning-access > div {
+    flex-basis: 100%;
+  }
+  .app-shell .studio-learning-access p {
+    display: none;
+  }
+  .app-shell .studio-learning-access button {
+    width: 100%;
+    padding: 8px;
+    font-size: 0.875rem;
+  }
+  .app-shell .zna-course {
+    margin: 8px;
+    padding: 12px;
+  }
+  .app-shell .studio-model__header {
+    padding-block: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .app-shell .site-header > .brand > span:last-child {
+    display: none;
+  }
+  .app-shell .site-header:not(.setup-public-header) {
+    column-gap: 5px;
+  }
+  .app-shell .overview-professor--compact {
+    grid-template-columns: 76px minmax(0, 1fr);
+    gap: 1rem;
+  }
+}
+
+/* Playlist artwork has no photograph behind its labels. */
+.app-shell .vl-collection-preview .vl-youtube-label {
+  color: var(--color-text-secondary);
+}
+
+.app-shell .overview-home .editorial-contact {
+  padding-block: 2.5rem;
+}
+.app-shell .overview-home .editorial-contact__inner {
+  min-height: auto;
+  padding-block: 1.5rem;
+}
+
+/* Light scenes use separately rendered ivory backdrops, with matching captions. */
+[data-theme="light"] .app-shell .overview-apparatus,
+[data-theme="light"] .app-shell .overview-apparatus-image,
+[data-theme="light"] .app-shell .overview-apparatus img,
+[data-theme="light"] .app-shell .overview-entry-preview {
+  background: var(--color-scene-bg);
+  color: var(--color-text-primary);
+}
+[data-theme="light"] .app-shell .overview-apparatus figcaption {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+}
+[data-theme="light"] .app-shell .overview-apparatus figcaption > span > span {
+  color: var(--color-text-secondary);
+}
+[data-theme="light"] .app-shell .overview-apparatus figcaption > .qel-icon {
+  color: var(--color-accent);
+}
+[data-theme="light"] .app-shell .overview-apparatus-views {
+  background: var(--glass-fill);
+  border-color: var(--color-border-strong);
+}
+[data-theme="light"] .app-shell .overview-apparatus-views button {
+  color: var(--color-text-primary);
+}
+[data-theme="light"]
+  .app-shell
+  .overview-apparatus-views
+  button[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+[data-theme="light"] .app-shell .il-stage {
+  background: var(--color-scene-bg);
+}
+[data-theme="light"]
+  .app-shell
+  .setup-instruments
+  .media-slot:has(.media-slot__image),
+[data-theme="light"] .app-shell .setup-entry__media {
+  background: var(--color-scene-bg);
+}
+
+/* Editorial sections are separated by spacing and tone; controls retain edges. */
+.app-shell
+  :is(
+    .site-header,
+    .editorial-shortcuts,
+    .editorial-footer,
+    .editorial-footer__bottom
+  ),
+.app-shell .overview-home .overview-topics li,
+.app-shell .overview-apparatus figcaption {
+  border-color: transparent;
+}
+.app-shell .overview-apparatus-views button,
+.app-shell .editorial-footer__bottom {
+  font-size: 0.8125rem;
+}

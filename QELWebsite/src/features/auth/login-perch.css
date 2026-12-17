@@ -1,0 +1,147 @@
+.auth-page.login-page {
+  --login-panel: color-mix(in srgb, var(--color-surface) 91%, transparent);
+  --login-rim: color-mix(in srgb, var(--glass-rim) 70%, var(--color-border));
+  --login-depth: 0 24px 68px rgb(74 52 33 / 11%), 0 4px 16px rgb(74 52 33 / 5%);
+  --login-field: color-mix(
+    in srgb,
+    var(--color-surface-elevated) 80%,
+    var(--color-bg)
+  );
+  min-height: calc(100svh - 5rem);
+  padding-block: clamp(7rem, 15vh, 10rem) 3rem;
+  box-sizing: border-box;
+}
+[data-theme="dark"] .auth-page.login-page {
+  --login-panel: color-mix(in srgb, var(--color-surface) 86%, transparent);
+  --login-rim: color-mix(in srgb, var(--glass-rim) 36%, var(--color-border));
+  --login-depth: 0 28px 78px rgb(0 6 15 / 32%), 0 5px 19px rgb(0 9 19 / 19%);
+  --login-field: color-mix(in srgb, var(--color-bg) 84%, var(--color-surface));
+}
+
+.login-page .auth-card {
+  position: relative;
+  z-index: 1;
+  gap: 0.86rem;
+  width: 100%;
+  padding: clamp(1.4rem, 5.2vw, 2.5rem);
+  border-radius: 1.65rem;
+  border-color: var(--login-rim);
+  background: var(--login-panel);
+  box-shadow:
+    inset 0 1px var(--glass-reflection),
+    var(--login-depth);
+  backdrop-filter: blur(14px);
+  animation: login-card-enter 250ms ease-out both;
+}
+.login-page .auth-brand {
+  justify-self: start;
+  gap: 0.4rem;
+  min-height: 1.75rem;
+  font-size: 1rem;
+  color: var(--color-text-primary);
+}
+.login-page .auth-brand .brand-mark {
+  width: 1.55rem;
+  height: 1.55rem;
+}
+.login-page .auth-heading {
+  display: grid;
+  gap: 0.42rem;
+  min-width: 0;
+  margin-block-end: 0.2rem;
+}
+.login-page .auth-card h1 {
+  font-size: clamp(1.62rem, 4vw, 2.16rem);
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  text-wrap: pretty;
+}
+.login-page .auth-lead {
+  font-size: 0.96rem;
+  line-height: 1.45;
+}
+.login-page .auth-preview {
+  width: fit-content;
+  padding: 0.44rem 0.65rem;
+  background: color-mix(in srgb, var(--color-accent-soft) 64%, transparent);
+  border: 0;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+.login-page .auth-google,
+.login-page .auth-submit {
+  min-height: 2.8rem;
+  border-radius: 0.72rem;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+.login-page :is(.auth-google, .auth-form input) {
+  background: var(--login-field);
+}
+.login-page .auth-google:not(:disabled):hover {
+  border-color: var(--color-border-strong);
+}
+.login-page .auth-submit:not(:disabled):hover {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
+}
+.login-page .auth-form {
+  gap: 0.75rem;
+}
+.login-page .auth-form input {
+  min-height: 2.8rem;
+  border-radius: 0.72rem;
+  font-size: 1rem;
+}
+.login-page .auth-password button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border-radius: inherit;
+}
+.login-page .auth-link {
+  min-height: 2rem;
+}
+.login-page .auth-footer {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.7rem 1rem;
+  align-items: start;
+  line-height: 1.45;
+}
+.login-page .auth-footer a {
+  white-space: nowrap;
+}
+@keyframes login-card-enter {
+  from {
+    opacity: 0.75;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (max-width: 600px) {
+  .auth-page.login-page {
+    min-height: 0;
+    padding-block: clamp(5.25rem, 12vh, 7rem) 2.25rem;
+  }
+  .login-page .auth-card {
+    border-radius: 1.3rem;
+  }
+  .login-page .auth-footer {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  .auth-page.login-page {
+    min-height: 0;
+    padding-block: 4.75rem 2rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-page .auth-card,
+  .login-page :is(.auth-google, .auth-submit) {
+    animation: none;
+    transition: none;
+  }
+}

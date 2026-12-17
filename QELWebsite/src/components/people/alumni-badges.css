@@ -1,0 +1,378 @@
+.alumni-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 1.75rem 1.25rem;
+  align-items: start;
+}
+.alumni-badge {
+  --badge-surface: #102434;
+  --badge-glass: rgb(13 32 47 / 88%);
+  --badge-rim: rgb(180 220 236 / 34%);
+  --badge-light: rgb(204 244 249 / 18%);
+  --badge-halo: rgb(79 208 194 / 20%);
+  position: relative;
+  width: 100%;
+  max-width: 184px;
+  aspect-ratio: 1;
+  justify-self: center;
+  perspective: 1000px;
+  border-radius: 50%;
+  outline: none;
+}
+[data-theme="light"] .alumni-badge {
+  --badge-surface: #eaf2f6;
+  --badge-glass: rgb(237 247 250 / 90%);
+  --badge-rim: rgb(64 121 146 / 30%);
+  --badge-light: rgb(255 255 255 / 75%);
+  --badge-halo: rgb(23 139 152 / 14%);
+}
+.alumni-badge:has(:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 5px;
+}
+.alumni-badge__tilt,
+.alumni-badge__flip {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  border-radius: inherit;
+  transform-style: preserve-3d;
+}
+.alumni-badge__flip {
+  transition: transform 650ms cubic-bezier(0.22, 0.68, 0.16, 1);
+}
+.alumni-badge[data-flipped="true"] .alumni-badge__flip {
+  transform: rotateY(180deg);
+}
+.alumni-badge__face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 1px solid var(--badge-rim);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background:
+    linear-gradient(
+      140deg,
+      var(--badge-light),
+      transparent 34% 65%,
+      rgb(0 0 0 / 12%)
+    ),
+    var(--badge-surface);
+  box-shadow:
+    inset 0 1px 1px rgb(240 255 255 / 28%),
+    inset 0 -3px 6px rgb(0 0 0 / 20%),
+    0 6px 0 -3px color-mix(in srgb, var(--badge-surface) 72%, #172938),
+    0 12px 22px rgb(0 0 0 / 12%);
+}
+.alumni-badge__face::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: inherit;
+  border: 1px solid color-mix(in srgb, var(--badge-rim) 45%, transparent);
+  pointer-events: none;
+}
+.alumni-badge__front {
+  transform: translateZ(0.2px);
+}
+.alumni-badge__photo {
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 35% 20%, var(--badge-light), transparent 70%),
+    var(--badge-surface);
+  border: 1px solid var(--badge-rim);
+  box-shadow: inset 0 2px 9px rgb(0 0 0 / 12%);
+}
+.alumni-badge__portrait-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+.alumni-badge__photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: none;
+  display: block;
+}
+.alumni-badge__placeholder {
+  width: 86%;
+  height: 86%;
+  fill: color-mix(in srgb, var(--color-text-muted) 55%, var(--badge-surface));
+}
+.alumni-badge__names {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--color-text-primary);
+  pointer-events: none;
+  overflow: visible;
+}
+.alumni-badge__chinese-name {
+  font-weight: 550;
+  letter-spacing: 0.07em;
+}
+.alumni-badge__roman-name {
+  fill: var(--color-text-secondary);
+  font-weight: 450;
+  letter-spacing: 0.015em;
+}
+.alumni-badge__open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+  background: transparent;
+  outline: none;
+}
+.alumni-badge__breath {
+  position: absolute;
+  inset: 1px;
+  border-radius: inherit;
+  box-shadow: inset 0 0 8px var(--badge-halo);
+  opacity: 0.18;
+  animation: alumni-rim-breathe 5s ease-in-out infinite;
+  animation-play-state: paused;
+  pointer-events: none;
+}
+.alumni-wall[data-page-visible="true"]
+  .alumni-badge[data-in-view="true"][data-flipped="false"]
+  .alumni-badge__breath {
+  animation-play-state: running;
+}
+@keyframes alumni-rim-breathe {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+.alumni-badge__sweep {
+  background: linear-gradient(
+    125deg,
+    transparent 37%,
+    var(--badge-light) 50%,
+    transparent 63%
+  );
+}
+.alumni-badge[data-hovered="true"] .alumni-badge__sweep,
+.alumni-badge[data-hovered="true"] .alumni-badge__tilt::before {
+  opacity: 1;
+}
+.alumni-badge__back {
+  transform: rotateY(180deg) translateZ(0.2px);
+  cursor: pointer;
+}
+.alumni-badge__back::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--badge-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+.alumni-badge__info {
+  position: absolute;
+  inset: 20% 16%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  text-align: center;
+}
+.alumni-badge[data-flipped="true"] .alumni-badge__info {
+  opacity: 1;
+  transition-delay: 240ms;
+}
+.alumni-badge__info h3 {
+  margin: 0;
+  font-size: clamp(0.78rem, 1.15vw, 1rem);
+  line-height: 1.3;
+  font-weight: 550;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.alumni-badge__cohort {
+  margin: 0;
+  font-size: 0.66rem;
+  line-height: 1.35;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.alumni-badge__return {
+  position: absolute;
+  top: 9%;
+  right: 17%;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  z-index: 1;
+}
+.alumni-badge__research {
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  font-size: 0.65rem;
+  cursor: pointer;
+  padding: 1px 0;
+  max-width: 100%;
+}
+.alumni-badge__research > span {
+  display: block;
+}
+.alumni-badge__research-summary {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+.alumni-badge__links {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+}
+.alumni-badge__links a,
+.alumni-badge__links button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+.alumni-badge__links svg {
+  width: 15px;
+  height: 15px;
+}
+.alumni-badge__return:focus-visible,
+.alumni-badge__research:focus-visible,
+.alumni-badge__links :focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.alumni-badge-details {
+  max-height: 60svh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.alumni-badge-details h3 {
+  font-size: 1rem;
+  margin-top: 1.5rem;
+}
+.alumni-badge-details li {
+  margin-bottom: 0.5rem;
+}
+.alumni-badge-details__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.alumni-badge-details__links a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--color-accent);
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+}
+.alumni-badge-details__links svg {
+  width: 20px;
+  height: 20px;
+}
+@media (max-width: 600px) {
+  .alumni-wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.3rem 0.9rem;
+  }
+  .alumni-badge__research-summary {
+    display: none;
+  }
+  .alumni-badge__info {
+    gap: 3px;
+    inset: 20% 15%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .alumni-badge__breath {
+    animation: none;
+  }
+  .alumni-badge__flip,
+  .alumni-badge__info {
+    transition: none;
+  }
+}
+/* Self-contained optical layers, scoped to badges rather than member cards. */
+.alumni-badge .alumni-badge__tilt::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 1px var(--badge-halo),
+    0 8px 24px var(--badge-halo);
+  opacity: 0;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+}
+.alumni-badge .alumni-badge__sweep {
+  position: absolute;
+  inset: -30%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+.alumni-badge[data-hovered="true"] .alumni-badge__sweep,
+.alumni-badge[data-hovered="true"] .alumni-badge__tilt::before {
+  opacity: 1;
+}
+.alumni-badge__cohort {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .alumni-badge .alumni-badge__sweep,
+  .alumni-badge .alumni-badge__tilt::before {
+    transition: none;
+  }
+}
+
+.alumni-badge__portrait-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

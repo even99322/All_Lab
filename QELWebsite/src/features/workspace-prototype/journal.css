@@ -1,0 +1,266 @@
+/* P01 work journal */
+.wj {
+  display: grid;
+  gap: 1.1rem;
+}
+.wj-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+}
+.wj-head h2 {
+  margin: 0 0 0.3rem;
+}
+.wj-lead,
+.wj-muted {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.92rem;
+}
+.wj-role {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+.wj-role select {
+  min-height: 40px;
+  font: inherit;
+  padding: 0 0.6rem;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+.wj-role small {
+  color: var(--color-text-muted);
+}
+.wj-error,
+.wj-notice {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+.wj-error {
+  background: var(--color-error-soft);
+  color: var(--color-error);
+}
+.wj-notice {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+.wj-composer,
+.wj-raw,
+.wj-close,
+.wj-closed {
+  display: grid;
+  gap: 0.7rem;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+}
+.wj-raw h3,
+.wj-close h3,
+.wj-closed h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.wj-kinds,
+.wj-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.wj-kinds button,
+.wj-filter button {
+  min-height: 38px;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.wj-kinds button[aria-pressed="true"],
+.wj-filter button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.wj-field {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.88rem;
+  color: var(--color-text-secondary);
+}
+.wj textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 1rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  resize: vertical;
+}
+.wj-composer-foot,
+.wj-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.wj-actions {
+  justify-content: flex-start;
+}
+.wj-attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+.wj-attach input {
+  max-width: 220px;
+}
+.wj-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.wj-thumbs figure {
+  margin: 0;
+  display: grid;
+  gap: 0.2rem;
+  justify-items: center;
+}
+.wj-thumbs img {
+  width: 96px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+}
+.wj-thumbs button {
+  font-size: 0.75rem;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.wj-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.wj-entries li {
+  padding: 0.8rem 0.9rem;
+  border-left: 3px solid var(--color-border-strong);
+  border-radius: 0 10px 10px 0;
+  background: var(--color-surface);
+}
+.wj-entries li[data-kind="problem"] {
+  border-left-color: var(--color-warning);
+}
+.wj-entries li[data-kind="discussion"] {
+  border-left-color: var(--color-info);
+}
+.wj-entries li[data-kind="finding"] {
+  border-left-color: var(--color-success);
+}
+.wj-entry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: baseline;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+.wj-entry-meta b {
+  color: var(--color-text-primary);
+}
+.wj-entry-meta button {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+}
+.wj-text {
+  margin: 0.35rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wj-pre {
+  margin: 0;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.9rem;
+}
+.wj-article {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.8rem;
+  border-radius: 10px;
+  background: var(--color-accent-soft);
+}
+.wj-article p {
+  margin: 0;
+}
+.wj-check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-size: 0.9rem;
+}
+.wj-check input {
+  margin-top: 0.25rem;
+}
+.wj-link {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+.wj-badge {
+  margin: 0;
+  justify-self: start;
+  padding: 0.2rem 0.7rem;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.wj-summary {
+  margin: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.wj-summary dt {
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+.wj-summary dd {
+  margin: 0.15rem 0 0;
+  white-space: pre-wrap;
+}
+.wj-windows {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--color-text-secondary);
+  font-size: 0.9rem;
+}

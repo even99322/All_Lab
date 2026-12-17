@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+dist-member/
+
+dist-review/
+
+out/
+# 本機測試用的真實內容（從 NAS 複製來，不能提交）
+public/site-content/

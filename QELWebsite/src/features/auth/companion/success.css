@@ -1,0 +1,144 @@
+/* Sign-in success: curtain over the workspace, opened by the companion. */
+.companion-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+  overflow: hidden;
+}
+.companion-exit.companion-exit--show {
+  z-index: 1001;
+  animation: none;
+}
+.curtain-sheet {
+  position: absolute;
+  inset: 0;
+  background: var(--color-bg, #0b1324);
+}
+/* Qubi: its orbit opens a portal from the centre */
+.curtain-sheet--portal {
+  -webkit-mask: radial-gradient(
+    circle at 50% 50%,
+    transparent var(--portal-r),
+    #000 calc(var(--portal-r) + 1px)
+  );
+  mask: radial-gradient(
+    circle at 50% 50%,
+    transparent var(--portal-r),
+    #000 calc(var(--portal-r) + 1px)
+  );
+}
+.curtain-portal-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  border-radius: 50%;
+  border: 3px solid #8fe9ff;
+  box-shadow:
+    0 0 28px rgb(143 233 255 / 80%),
+    inset 0 0 28px rgb(143 233 255 / 60%);
+}
+/* Pola: a jelly sheet with a wavy hem lifts away */
+.curtain-sheet--jelly {
+  transform-origin: 50% 0;
+  background: linear-gradient(
+    var(--color-bg, #0b1324) 60%,
+    color-mix(in srgb, var(--color-bg, #0b1324) 70%, #9b84f0)
+  );
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 96%,
+    95% 100%,
+    90% 96%,
+    85% 100%,
+    80% 96%,
+    75% 100%,
+    70% 96%,
+    65% 100%,
+    60% 96%,
+    55% 100%,
+    50% 96%,
+    45% 100%,
+    40% 96%,
+    35% 100%,
+    30% 96%,
+    25% 100%,
+    20% 96%,
+    15% 100%,
+    10% 96%,
+    5% 100%,
+    0% 96%
+  );
+}
+.curtain-jelly-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5%;
+  height: 24px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24' viewBox='0 0 80 24'%3E%3Cpath d='M0 12c10-12 30-12 40 0s30 12 40 0' fill='none' stroke='%23ffb3e3' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E")
+    repeat-x;
+  filter: drop-shadow(0 0 6px rgb(255 160 220 / 70%));
+}
+/* Spin: blue and pink twins pull two doors apart */
+.curtain-door--left {
+  right: 50%;
+  box-shadow: inset -8px 0 22px rgb(143 233 255 / 70%);
+}
+.curtain-door--right {
+  left: 50%;
+  box-shadow: inset 8px 0 22px rgb(255 179 214 / 70%);
+}
+/* Enti: the gift wrap — ribbon cross, then four flaps fold out */
+.curtain-flap--top {
+  clip-path: polygon(0 0, 100% 0, 50% 50%);
+}
+.curtain-flap--right {
+  clip-path: polygon(100% 0, 100% 100%, 50% 50%);
+  filter: brightness(1.08);
+}
+.curtain-flap--bottom {
+  clip-path: polygon(0 100%, 100% 100%, 50% 50%);
+  filter: brightness(1.14);
+}
+.curtain-flap--left {
+  clip-path: polygon(0 0, 0 100%, 50% 50%);
+  filter: brightness(1.04);
+}
+.curtain-ribbon {
+  position: absolute;
+  background: linear-gradient(
+    90deg,
+    rgb(159 183 255 / 75%),
+    rgb(211 188 255 / 85%),
+    rgb(154 174 255 / 75%)
+  );
+  box-shadow: 0 0 18px rgb(185 160 255 / 55%);
+  border: 1px solid rgb(214 226 255 / 70%);
+}
+.curtain-ribbon--h {
+  left: 0;
+  right: 0;
+  top: calc(50% - 26px);
+  height: 52px;
+}
+.curtain-ribbon--v {
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 26px);
+  width: 52px;
+}
+/* the account icon glows when the companion lands in it */
+.companion-received {
+  animation: companion-received 1.2s ease;
+}
+@keyframes companion-received {
+  30% {
+    transform: scale(1.18);
+    box-shadow:
+      0 0 0 6px rgb(95 211 184 / 35%),
+      0 0 22px rgb(95 211 184 / 70%);
+  }
+}

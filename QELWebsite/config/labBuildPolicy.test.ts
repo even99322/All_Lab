@@ -1,0 +1,101 @@
+import { expect, it } from "vitest";
+import { labBuildPolicy } from "./labBuildPolicy";
+it.each([
+  {
+    command: "serve",
+    mode: "development",
+    isPreview: false,
+    siteReview: false,
+    localPreview: true,
+    privateLab: true,
+  },
+  {
+    command: "serve",
+    mode: "private",
+    isPreview: false,
+    siteReview: false,
+    localPreview: true,
+    privateLab: true,
+  },
+  {
+    command: "serve",
+    mode: "test",
+    isPreview: false,
+    siteReview: false,
+    localPreview: false,
+    privateLab: false,
+  },
+  {
+    command: "build",
+    mode: "production",
+    isPreview: false,
+    siteReview: false,
+    localPreview: false,
+    privateLab: false,
+  },
+  {
+    command: "build",
+    mode: "development",
+    isPreview: false,
+    siteReview: false,
+    localPreview: false,
+    privateLab: false,
+  },
+  {
+    command: "build",
+    mode: "private",
+    isPreview: false,
+    siteReview: false,
+    localPreview: false,
+    privateLab: true,
+  },
+  {
+    command: "serve",
+    mode: "production",
+    isPreview: true,
+    siteReview: false,
+    localPreview: false,
+    privateLab: false,
+  },
+  {
+    command: "serve",
+    mode: "private",
+    isPreview: true,
+    siteReview: false,
+    localPreview: false,
+    privateLab: true,
+  },
+  {
+    command: "build",
+    mode: "review",
+    isPreview: false,
+    localPreview: false,
+    siteReview: true,
+    privateLab: true,
+  },
+  {
+    command: "serve",
+    mode: "review",
+    isPreview: true,
+    localPreview: false,
+    siteReview: true,
+    privateLab: true,
+  },
+  {
+    command: "serve",
+    mode: "review",
+    isPreview: false,
+    localPreview: true,
+    siteReview: true,
+    privateLab: true,
+  },
+] as const)(
+  "$command / $mode / preview=$isPreview has development=$localPreview",
+  ({ localPreview, privateLab, siteReview = false, ...context }) => {
+    expect(labBuildPolicy(context)).toEqual({
+      localPreview,
+      privateLab,
+      siteReview,
+    });
+  },
+);

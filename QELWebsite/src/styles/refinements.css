@@ -1,0 +1,248 @@
+/* Motion-enhanced foundation: semantic colors and shared icon geometry. */
+.qel-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+.primary-nav a,
+.public-mobile-dialog__nav a,
+.ui-navigation-item {
+  gap: var(--space-3);
+}
+.primary-nav > a > .qel-icon {
+  display: none;
+}
+.account-placeholder {
+  display: grid;
+  place-items: center;
+}
+.hero-action {
+  min-height: 2.75rem;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--color-accent);
+  color: var(--color-surface);
+  text-decoration: none;
+}
+.hero-action:hover,
+.hero-action:focus-visible {
+  background: var(--color-accent-hover);
+  color: var(--color-surface);
+}
+.hero-meta {
+  position: absolute;
+  bottom: var(--space-8);
+  left: clamp(2rem, 6vw, 5rem);
+  margin: 0;
+}
+.hero-meta::before {
+  display: none;
+}
+.preview-dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+}
+.home-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+.home-shortcut {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  text-decoration: none;
+  font-size: var(--font-size-body-small);
+  font-weight: var(--weight-semibold);
+  transition:
+    border-color var(--motion-fast),
+    background-color var(--motion-fast);
+}
+.home-shortcut:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.home-shortcut__icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.home-shortcut__arrow {
+  margin-left: auto;
+  color: var(--color-text-muted);
+}
+.health-inline {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-caption);
+}
+.health-inline .health-indicator {
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0;
+  box-shadow: none;
+}
+.health-inline p {
+  margin: 0;
+}
+.compact-preview {
+  min-height: 12rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+}
+.compact-preview h2 {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-body);
+  font-weight: var(--weight-semibold);
+}
+.compact-preview .page-preview-card__mark {
+  margin: 0;
+}
+.compact-preview .qel-icon {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+@media (max-width: 64rem) {
+  .primary-nav {
+    gap: var(--space-4);
+  }
+  .site-header {
+    gap: var(--space-4);
+  }
+}
+@media (max-width: 48rem) {
+  .home-shortcut {
+    padding: var(--space-4);
+    gap: var(--space-3);
+  }
+  .home-shortcut__icon {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+  .home-shortcut__arrow {
+    width: 1rem;
+  }
+}
+@media (max-width: 40rem) {
+  .home-shortcuts {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+  .home-shortcut {
+    min-height: 4.5rem;
+  }
+  .health-inline {
+    justify-content: flex-start;
+  }
+  .hero-card {
+    min-height: 24rem;
+    padding-bottom: var(--space-16);
+  }
+  .hero-meta {
+    left: var(--space-6);
+    bottom: var(--space-6);
+  }
+  .hero-card h1 {
+    max-width: 10ch;
+  }
+  .header-controls .ui-select {
+    min-height: 2.75rem;
+  }
+  .language-switch__option {
+    min-height: 2.75rem;
+  }
+  .account-placeholder {
+    width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+
+/* Workspace account menu */
+.account-menu {
+  position: relative;
+}
+.account-menu__panel {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  gap: 0.15rem;
+  min-width: 14rem;
+  padding: 0.5rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.25);
+}
+.account-menu__panel[hidden] {
+  display: none;
+}
+.account-menu__status {
+  margin: 0 0 0.25rem;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+.account-menu__panel a,
+.account-menu__panel button {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.account-menu__panel a:hover,
+.account-menu__panel a:focus-visible {
+  background: var(--color-bg);
+}
+.account-menu__panel button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Sign-in entry in the public mobile menu (the header icon is hidden on phones) */
+.public-mobile-dialog__nav a.public-mobile-dialog__signin {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-accent);
+}
+.public-mobile-dialog__signin .qel-icon,
+.public-mobile-dialog__signin svg {
+  display: inline-block;
+  width: 1.1rem;
+  height: 1.1rem;
+}

@@ -1,0 +1,422 @@
+/* Spacious profile / directory layouts; shared QEL tokens and theme are retained. */
+.personnel-width {
+  max-width: 1160px;
+}
+.professor-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: clamp(1.5rem, 5vw, 5rem);
+  margin-top: 2rem;
+  height: 340px;
+  padding-inline: clamp(1.5rem, 4vw, 3.5rem);
+  overflow: hidden;
+  isolation: isolate;
+  background: #102033;
+  color: #f2f4f7;
+}
+.professor-identity h1 {
+  font-size: clamp(2.4rem, 4vw, 3.4rem);
+  letter-spacing: -0.045em;
+  line-height: 1.12;
+  margin: 0;
+  font-weight: 550;
+}
+.professor-roman-name {
+  font-size: 1.15rem;
+  color: #a8bacf;
+  margin: 1rem 0 0;
+}
+.professor-role {
+  font-size: clamp(1.1rem, 2.1vw, 1.65rem);
+  letter-spacing: -0.025em;
+  margin: 0.9rem 0 0;
+  font-weight: 350;
+}
+.professor-affiliation {
+  font-size: 0.95rem;
+  line-height: 1.8;
+  color: var(--color-text-secondary);
+  max-width: 27rem;
+}
+.professor-portrait {
+  height: 340px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.professor-portrait img {
+  display: block;
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+  mix-blend-mode: lighten;
+  mask-image: linear-gradient(90deg, transparent, #000 8% 92%, transparent);
+}
+[data-theme="light"] .professor-hero {
+  background: #f3f0e7;
+  color: #20201e;
+}
+[data-theme="light"] .professor-roman-name {
+  color: #706a61;
+}
+[data-theme="light"] .professor-portrait img {
+  mix-blend-mode: multiply;
+}
+.professor-biography-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5rem;
+  padding-block: 4rem;
+}
+.professor-profile-copy {
+  min-width: 0;
+}
+.professor-profile-copy > section + section {
+  margin-top: 3.5rem;
+}
+.professor-research-image {
+  margin: 0;
+  align-self: start;
+}
+.professor-research-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.professor-research-column {
+  min-width: 0;
+}
+.professor-research-details {
+  padding-top: 0.5rem;
+}
+.professor-research-details h3 {
+  margin-top: 1.8rem;
+}
+.professor-biography-grid h2,
+.professor-contact h2 {
+  font-size: 1.4rem;
+  letter-spacing: -0.025em;
+  margin: 1rem 0 1.6rem;
+}
+.professor-biography {
+  font-size: 1.03rem;
+  line-height: 1.95;
+  color: var(--color-text-secondary);
+}
+.professor-biography-grid h3 {
+  font-size: 1rem;
+  margin-top: 2rem;
+}
+.professor-interests {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.2rem;
+  font-size: 0.9rem;
+  color: var(--color-text-secondary);
+}
+.professor-interests li {
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 0.4rem;
+}
+.professor-academic-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 1rem 1.8rem;
+  margin-top: 1.6rem;
+}
+.professor-academic-links a {
+  font-size: 0.8rem;
+  padding-block: 0.3rem;
+}
+.professor-career {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.professor-career li {
+  padding: 1.1rem 0;
+  border-top: 1px solid var(--color-border);
+}
+.professor-career span {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+.professor-career p {
+  font-size: 0.93rem;
+  line-height: 1.8;
+  margin: 0.5rem 0 0;
+}
+.professor-contact {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5rem;
+  border-top: 1px solid var(--color-border);
+  padding-block: 3rem;
+}
+.professor-email {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+  color: var(--color-accent);
+  font-size: 1.1rem;
+}
+.professor-contact dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.8rem 1.2rem;
+  margin: 0;
+}
+.professor-contact dt {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  margin-bottom: 0.6rem;
+}
+.professor-contact dd {
+  font-size: 0.87rem;
+  margin: 0;
+  line-height: 1.65;
+}
+.personnel-next {
+  padding: 1.5rem 0 3rem;
+}
+.personnel-directory-hero {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6rem;
+  padding-block: 4rem 3rem;
+  align-items: start;
+}
+.personnel-directory-hero h1 {
+  font-size: clamp(2.7rem, 4.8vw, 4.4rem);
+  line-height: 1.08;
+  letter-spacing: -0.045em;
+  max-width: 10ch;
+  margin: 1.2rem 0 0;
+  font-weight: 550;
+}
+.personnel-directory-hero > div > p:not(.eyebrow) {
+  font-family: Georgia, "Noto Serif TC", serif;
+  font-size: 1.2rem;
+  line-height: 1.85;
+  margin: 2.2rem 0 1.3rem;
+}
+.personnel-category-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.6rem;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  padding: 1rem 0;
+  margin-bottom: 3rem;
+}
+.personnel-category-nav a {
+  color: var(--color-text-secondary);
+  font-size: 0.83rem;
+  text-decoration: none;
+  padding: 0.55rem 0;
+}
+.personnel-category-nav a:hover {
+  color: var(--color-accent);
+}
+.personnel-section {
+  padding-bottom: 4rem;
+  scroll-margin-top: 8rem;
+}
+.personnel-section > header {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+.personnel-section h2 {
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  letter-spacing: -0.035em;
+  margin: 0;
+}
+.personnel-section > header > span {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+}
+.personnel-member-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2.5rem;
+}
+.personnel-profile-space {
+  display: grid;
+  grid-template-columns: 0.95fr 1fr;
+  gap: 1.5rem;
+  min-width: 0;
+}
+.personnel-photo-space {
+  aspect-ratio: 4 / 5;
+  background: color-mix(
+    in srgb,
+    var(--color-surface-subtle) 75%,
+    var(--color-bg)
+  );
+  border-radius: 0.25rem;
+  display: grid;
+  place-items: center;
+}
+.personnel-photo-space span {
+  font-size: 0.7rem;
+  letter-spacing: 0.23em;
+  color: color-mix(in srgb, var(--color-text-muted) 38%, transparent);
+}
+.personnel-profile-space__copy {
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  padding-block: 1rem;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.personnel-profile-space__copy > span {
+  font-size: 0.65rem;
+  color: var(--color-text-muted);
+}
+.personnel-profile-space__copy h3 {
+  font-size: 1.15rem;
+  font-weight: 500;
+  margin: 0.7rem 0 1.8rem;
+}
+.personnel-profile-space__copy p {
+  font-family: Georgia, "Noto Serif TC", serif;
+  line-height: 1.8;
+  font-size: 0.87rem;
+  color: var(--color-text-secondary);
+  margin: 0;
+}
+.personnel-profile-space__copy small {
+  font-size: 0.65rem;
+  margin-top: auto;
+  padding-top: 1.2rem;
+  color: var(--color-text-muted);
+}
+@media (max-width: 900px) {
+  .professor-hero,
+  .professor-biography-grid,
+  .professor-contact,
+  .personnel-directory-hero {
+    gap: 2.5rem;
+  }
+  .personnel-member-grid {
+    gap: 1.5rem;
+  }
+  .personnel-profile-space {
+    gap: 1rem;
+  }
+}
+@media (max-width: 700px) {
+  .professor-hero,
+  .professor-biography-grid,
+  .professor-contact,
+  .personnel-directory-hero {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+  }
+  .professor-hero {
+    padding-top: 2.5rem;
+  }
+  .professor-biography-grid {
+    padding-block: 2.5rem;
+    gap: 2.8rem;
+  }
+  .professor-contact {
+    padding-block: 2.5rem;
+  }
+  .personnel-directory-hero {
+    padding-block: 2.5rem 2rem;
+    gap: 1rem;
+  }
+  .personnel-directory-hero > div > p:not(.eyebrow) {
+    margin-top: 0;
+    font-size: 1.03rem;
+  }
+  .personnel-member-grid {
+    grid-template-columns: 1fr;
+  }
+  .personnel-section {
+    padding-bottom: 3rem;
+    scroll-margin-top: 10rem;
+  }
+  .personnel-section > header {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .personnel-profile-space {
+    gap: 1.2rem;
+  }
+}
+
+.personnel-photo-space {
+  overflow: hidden;
+}
+.personnel-photo-space img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+.setup-code-generators__photos img {
+  object-position: center;
+}
+
+@media (max-width: 700px) {
+  .professor-hero {
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    gap: 1.5rem;
+    padding-top: 0;
+  }
+  .professor-identity h1 {
+    font-size: 2.3rem;
+  }
+}
+@media (max-width: 560px) {
+  .professor-hero {
+    height: 360px;
+    grid-template-columns: 1fr;
+    grid-template-rows: 220px 1fr;
+    gap: 0;
+    padding: 0 1rem 1rem;
+  }
+  .professor-portrait {
+    height: 220px;
+  }
+  .professor-portrait img {
+    width: 220px;
+    max-width: 100%;
+  }
+  .professor-identity {
+    text-align: center;
+  }
+  .professor-identity h1 {
+    font-size: 1.9rem;
+  }
+  .professor-role {
+    margin-top: 0.45rem;
+    font-size: 1.1rem;
+  }
+  .professor-roman-name {
+    margin-top: 0.5rem;
+    font-size: 0.85rem;
+  }
+}
+
+/* Directory counts are derived from the visible roster, never reserved capacity. */
+.personnel-category-nav a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.personnel-category-nav a > span {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+}

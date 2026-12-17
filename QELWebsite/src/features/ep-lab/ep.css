@@ -1,0 +1,534 @@
+/* EP topic — follows the site tokens; layout: header → view switch → stage
+   (visual | step text) → theory grid. */
+.ep-lab {
+  display: grid;
+  gap: 2rem;
+  color: var(--color-text-primary);
+  min-width: 0;
+}
+.ep-lab [hidden] {
+  display: none !important;
+}
+.ep-eyebrow {
+  margin: 0;
+  font: 600 0.68rem/1.2 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+.ep-hero {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 62ch;
+}
+.ep-hero h2 {
+  margin: 0;
+  font-size: clamp(2.6rem, 6vw, 4.2rem);
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.ep-hero p:last-child {
+  margin: 0;
+  color: var(--color-text-secondary);
+  line-height: 1.7;
+}
+.ep-view-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  padding: 0.35rem;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-surface);
+}
+.ep-view-switch button {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.85rem 1.1rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  text-align: left;
+}
+.ep-view-switch button small {
+  font: 0.7rem var(--font-mono, ui-monospace, monospace);
+  color: var(--color-text-muted);
+}
+.ep-view-switch button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-text-primary);
+}
+.ep-view-switch button:focus-visible,
+.ep-steps button:focus-visible,
+.ep-controls button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.ep-section-head {
+  display: grid;
+  gap: 0.45rem;
+  margin-bottom: 1.1rem;
+}
+.ep-section-head h3 {
+  margin: 0;
+  font-size: clamp(1.4rem, 3vw, 2rem);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.ep-section-head p:not(.ep-eyebrow) {
+  margin: 0;
+  color: var(--color-text-secondary);
+  max-width: 68ch;
+  line-height: 1.6;
+}
+.ep-steps {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.ep-steps button {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.ep-steps button small {
+  font: 0.68rem var(--font-mono, ui-monospace, monospace);
+  color: var(--color-accent);
+}
+.ep-steps button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-text-primary);
+  background: var(--color-accent-soft);
+}
+/* Pinned preview: the scene stays on screen while the controls scroll. */
+.ep-lab {
+  --pin-top: 5.5rem;
+}
+.ep-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.ep-stage-scene {
+  position: sticky;
+  top: var(--pin-top);
+  z-index: 3;
+  min-width: 0;
+}
+.ep-stage-side {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.ep-stage-visual {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+.ep-scene {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-scene-bg, var(--color-bg));
+}
+.ep-scene canvas {
+  display: block;
+  width: 100%;
+  height: clamp(220px, 34vw, 320px);
+  border-radius: 12px;
+}
+.ep-traces {
+  margin: 0;
+}
+.ep-traces svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.ep-traces text {
+  fill: var(--color-text-muted);
+  font: 10px var(--font-mono, ui-monospace, monospace);
+}
+.ep-axis {
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+}
+.ep-cursor {
+  stroke: var(--color-text-muted);
+  stroke-dasharray: 3 3;
+}
+.ep-traces path {
+  fill: none;
+  stroke-width: 2;
+}
+.ep-trace-cavity {
+  stroke: var(--color-accent);
+}
+.ep-trace-magnon {
+  stroke: var(--color-warning);
+}
+.ep-trace-output {
+  stroke: var(--color-info);
+  stroke-dasharray: 5 4;
+}
+.ep-traces figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.72rem;
+  color: var(--color-text-secondary);
+}
+.ep-key::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  margin-right: 0.4rem;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+.ep-key-cavity::before {
+  background: var(--color-accent);
+}
+.ep-key-magnon::before {
+  background: var(--color-warning);
+}
+.ep-key-output::before {
+  background: var(--color-info);
+}
+.ep-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.ep-controls button {
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.ep-controls button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.ep-readouts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.6rem;
+}
+.ep-readouts div {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  min-width: 0;
+}
+.ep-readouts dt {
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+}
+.ep-readouts dd {
+  margin: 0.2rem 0 0;
+  font: 600 0.92rem var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ep-phase {
+  margin: 0;
+  padding: 0.55rem 0.8rem;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  border: 1px solid var(--color-border);
+}
+.ep-phase[data-phase="unbroken"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.ep-phase[data-phase="exceptional"] {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+}
+.ep-phase[data-phase="broken"] {
+  border-color: var(--color-info);
+  color: var(--color-info);
+}
+.ep-stage-text {
+  display: grid;
+  gap: 0.8rem;
+  padding: 1.2rem;
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-surface);
+  min-width: 0;
+}
+.ep-stage-text h4 {
+  margin: 0;
+  font-size: 1.1rem;
+  text-wrap: balance;
+}
+.ep-stage-text p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  line-height: 1.7;
+  font-size: 0.9rem;
+}
+.ep-step-formulas,
+.ep-theory-grid > div {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.ep-formula-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.55rem 0.7rem;
+  border-left: 2px solid var(--color-accent);
+  border-radius: 4px;
+  background: var(--color-accent-soft);
+  font-size: 0.92rem;
+}
+.ep-formula-display .katex-display {
+  margin: 0;
+}
+.ep-note {
+  font-size: 0.78rem !important;
+  color: var(--color-text-muted) !important;
+}
+.ep-disclaimer {
+  margin: 0.9rem 0 0;
+  font-size: 0.74rem;
+  color: var(--color-text-muted);
+  line-height: 1.6;
+}
+.ep-theory {
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--color-border);
+}
+.ep-theory-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 2rem;
+}
+.ep-theory h4 {
+  margin: 0.8rem 0 0.2rem;
+  font-size: 0.95rem;
+}
+.ep-theory p,
+.ep-theory li {
+  color: var(--color-text-secondary);
+  font-size: 0.86rem;
+  line-height: 1.7;
+}
+.ep-theory ul,
+.ep-theory ol {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.35rem;
+}
+.ep-misconceptions li::marker {
+  color: var(--color-warning);
+}
+.ep-refs a {
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ep-refs strong {
+  color: var(--color-accent);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+}
+.ep-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.ep-table caption {
+  text-align: left;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  padding-bottom: 0.4rem;
+}
+.ep-table th,
+.ep-table td {
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ep-symbols td:last-child {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  white-space: nowrap;
+}
+.ep-measure-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.ep-plots {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.ep-plot-note {
+  margin: 0 0 0.8rem;
+  font: 0.74rem/1.6 var(--font-mono, ui-monospace, monospace);
+  color: var(--color-text-muted);
+}
+.ep-panel {
+  display: grid;
+  gap: 0.9rem;
+  padding: 1.1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-surface);
+  min-width: 0;
+}
+.ep-select {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--color-text-secondary);
+}
+.ep-select select {
+  padding: 0.55rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font: inherit;
+}
+.ep-basic-cpa {
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  padding: 1rem 1.2rem;
+}
+.ep-basic-cpa summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.ep-basic-cpa > p {
+  color: var(--color-text-secondary);
+  font-size: 0.86rem;
+}
+@media (max-width: 960px) {
+  .ep-stage,
+  .ep-theory-grid,
+  .ep-measure-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ep-lab {
+    --pin-top: 4.25rem;
+  }
+  /* Phone/tablet: scene pinned on top, controls scroll underneath it. */
+  .ep-stage-scene {
+    padding-bottom: 0.5rem;
+    background: var(--color-bg);
+    box-shadow: 0 10px 14px -12px rgba(0, 0, 0, 0.45);
+  }
+  .ep-stage-scene .ep-scene canvas {
+    height: clamp(170px, 30vh, 260px);
+  }
+  .ep-stage-scene .ep-traces svg {
+    max-height: 18vh;
+  }
+  .ep-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 520px) {
+  .ep-formula-display {
+    font-size: 0.78rem;
+  }
+  .ep-view-switch {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ep-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+.ep-toggle-dot {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-top: 0.15rem;
+  border-radius: 4px;
+  border: 1.5px solid var(--color-border-strong);
+}
+.ep-toggle[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-text-primary);
+}
+.ep-toggle[aria-pressed="true"] .ep-toggle-dot {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+.ep-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Calculate view: keep the controls beside the plots on desktop, and the
+   first plot pinned on top on phones, so you can tune while you watch. */
+@media (min-width: 961px) {
+  .ep-panel {
+    position: sticky;
+    top: var(--pin-top);
+    max-height: calc(100vh - var(--pin-top) - 1rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+@media (max-width: 960px) {
+  .ep-plots > .phy-chart:first-of-type {
+    position: sticky;
+    top: var(--pin-top);
+    z-index: 3;
+    background: var(--color-bg);
+    padding-bottom: 0.4rem;
+  }
+}

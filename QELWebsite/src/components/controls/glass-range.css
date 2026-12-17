@@ -1,0 +1,100 @@
+/* The resting range keeps its native appearance and behavior. */
+.qel-range.qel-range {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  isolation: isolate;
+}
+.qel-range.qel-range > input[type="range"] {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.qel-range__rail,
+.qel-range__lens {
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  opacity: 0;
+}
+.qel-range__rail {
+  left: 0;
+  right: 0;
+  height: 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--color-accent) var(--range-progress),
+    var(--color-surface-subtle) var(--range-progress)
+  );
+  transform: translateY(-50%);
+  z-index: -1;
+}
+.qel-range__lens {
+  width: 44px;
+  height: 30px;
+  left: calc(var(--range-progress) + var(--range-inset));
+  border: 1px solid
+    color-mix(in srgb, var(--color-text-primary) 32%, transparent);
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--glass-highlight) 48%, transparent),
+    transparent 30%,
+    transparent 69%,
+    color-mix(in srgb, var(--glass-reflection) 48%, transparent)
+  );
+  box-shadow:
+    inset 0 2px 2px var(--glass-highlight),
+    inset 0 -2px 1px var(--glass-reflection),
+    inset 1px 0 2px
+      color-mix(in srgb, var(--color-text-primary) 14%, transparent),
+    0 5px 9px color-mix(in srgb, var(--glass-shadow) 55%, transparent);
+  -webkit-backdrop-filter: blur(0.5px) saturate(130%);
+  backdrop-filter: blur(0.5px) saturate(130%);
+  transform: translate(-50%, -50%) scale(0.62);
+  transition: transform 140ms ease-out;
+}
+.qel-range__lens::before {
+  content: "";
+  position: absolute;
+  inset: 1px 2px;
+  border-radius: inherit;
+  border-block: 1px solid var(--glass-highlight);
+  opacity: 0.6;
+}
+.qel-range[data-held="true"] > input {
+  opacity: 0;
+}
+.qel-range[data-held="true"] > .qel-range__rail,
+.qel-range[data-held="true"] > .qel-range__lens {
+  opacity: 1;
+}
+.qel-range[data-held="true"] > .qel-range__lens {
+  transform: translate(-50%, -50%) scale(1);
+}
+.qel-range:has(input:focus-visible) {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+  border-radius: 5px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qel-range__lens {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .qel-range[data-held="true"] > input {
+    opacity: 1;
+  }
+  .qel-range[data-held="true"] > .qel-range__rail,
+  .qel-range[data-held="true"] > .qel-range__lens {
+    display: none;
+  }
+}

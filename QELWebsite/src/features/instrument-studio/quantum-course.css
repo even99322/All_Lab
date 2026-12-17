@@ -1,0 +1,245 @@
+.studio-workbench.studio-workbench--quantum {
+  grid-template-columns: minmax(0, 1fr);
+}
+.studio-workbench--quantum .studio-model {
+  max-width: 720px;
+  margin-inline: auto;
+}
+.quantum-course {
+  padding: clamp(16px, 2.5vw, 26px);
+  margin-bottom: 24px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+.quantum-course header {
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+  align-items: start;
+}
+.quantum-course h3 {
+  margin: 8px 0 0;
+  font-size: clamp(18px, 2vw, 23px);
+}
+.quantum-course header > strong {
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.quantum-course__task {
+  margin-top: 20px;
+  padding: 14px 18px;
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-accent-soft);
+  border-radius: 0 8px 8px 0;
+}
+.quantum-course__task small {
+  color: var(--color-text-muted);
+}
+.quantum-course__task p {
+  margin: 7px 0 0;
+  font-weight: 600;
+}
+.quantum-course__explanation,
+.quantum-course details p {
+  line-height: 1.8;
+  color: var(--color-text-muted);
+}
+.quantum-course__navigation,
+.quantum-course footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  justify-content: space-between;
+  align-items: center;
+}
+.quantum-course a {
+  color: var(--color-accent);
+  text-underline-offset: 4px;
+}
+.quantum-course__navigation > button,
+.quantum-course__lessons > button {
+  min-height: 44px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 9px 13px;
+  background: var(--color-surface);
+  color: inherit;
+  cursor: pointer;
+}
+.quantum-course__navigation > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.quantum-course details {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+.quantum-course summary {
+  cursor: pointer;
+  min-height: 28px;
+}
+.quantum-course__lessons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+.quantum-course__lessons > button {
+  text-align: start;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  font-size: 13px;
+}
+.quantum-course__lessons > button[aria-current="step"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.quantum-course footer {
+  margin-bottom: 14px;
+}
+.quantum-course details > small {
+  color: var(--color-text-muted);
+  line-height: 1.6;
+}
+.quantum-panel .is-course-target {
+  position: relative;
+  outline: 1px solid var(--color-accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.quantum-panel button.is-course-target,
+.quantum-panel .is-course-target .quantum-confirm,
+.quantum-panel form.is-course-target button[type="submit"] {
+  position: relative;
+  isolation: isolate;
+}
+.quantum-panel form.studio-field.is-course-target label > div {
+  overflow: visible;
+}
+.quantum-panel button.is-course-target::before,
+.quantum-model-cue::before,
+.quantum-model-cue::after,
+.quantum-panel button.is-course-target::after,
+.quantum-panel .is-course-target .quantum-confirm::before,
+.quantum-panel .is-course-target .quantum-confirm::after,
+.quantum-panel form.is-course-target button[type="submit"]::before,
+.quantum-panel form.is-course-target button[type="submit"]::after {
+  content: "";
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  top: calc(50% - 17px);
+  left: calc(50% - 17px);
+  border: 1.5px solid var(--color-accent);
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  animation: quantum-key-wave 1.8s ease-out infinite;
+  z-index: 4;
+}
+.quantum-panel button.is-course-target::after,
+.quantum-model-cue::after,
+.quantum-panel .is-course-target .quantum-confirm::after,
+.quantum-panel form.is-course-target button[type="submit"]::after {
+  animation-delay: 0.9s;
+}
+.quantum-confirm {
+  min-height: 36px;
+  margin-top: 5px;
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.quantum-panel .studio-field span {
+  font-size: 12px;
+}
+.quantum-panel .studio-field input,
+.quantum-panel .studio-field select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.quantum-panel .studio-toolbar button,
+.quantum-panel .studio-tabs button {
+  min-height: 44px;
+  font-size: 13px;
+}
+.quantum-panel .studio-chart__metrics {
+  font-size: 12px;
+}
+@keyframes quantum-key-wave {
+  from {
+    transform: scale(0.45);
+    opacity: 0.95;
+  }
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+.instrument-training-model {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.quantum-model-cues {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.quantum-model-cue {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--color-accent);
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 34px;
+}
+.quantum-model-cue:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+@media (max-width: 700px) {
+  .quantum-course__lessons {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quantum-course header {
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quantum-panel button.is-course-target::before,
+  .quantum-model-cue::before,
+  .quantum-model-cue::after,
+  .quantum-panel button.is-course-target::after,
+  .quantum-panel .is-course-target .quantum-confirm::before,
+  .quantum-panel .is-course-target .quantum-confirm::after,
+  .quantum-panel form.is-course-target button[type="submit"]::before,
+  .quantum-panel form.is-course-target button[type="submit"]::after {
+    animation: none;
+    opacity: 0.7;
+    transform: scale(0.9);
+  }
+  .quantum-panel button.is-course-target::after,
+  .quantum-model-cue::after,
+  .quantum-panel .is-course-target .quantum-confirm::after,
+  .quantum-panel form.is-course-target button[type="submit"]::after {
+    display: none;
+  }
+}

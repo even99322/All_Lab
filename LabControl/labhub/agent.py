@@ -293,6 +293,8 @@ class AgentConfig:
         self.paperlib_verify_s = paperlib_verify_s
         # 1.0.4：NAS 上的數據索引（同一份 labhub 程式）；Hub 換程式後跟著重新啟動
         self.indexer_container = os.environ.get("INDEXER_CONTAINER", "qel-indexer")
+        # 1.0.67：實驗室網站對外入口（labhub/webgate.py）
+        self.webgate_container = os.environ.get("WEBGATE_CONTAINER", "qel-web")
         # 1.0.37：NAS 流量分流記帳（labhub/netacct.py）——控制代理自己建立、維持這個容器；NETACCT=off 關掉
         self.netacct_container = os.environ.get("NETACCT_CONTAINER", "labcontrol-netacct")
         self.netacct = os.environ.get("NETACCT", "on").lower() not in ("off", "0", "false", "no")
@@ -685,7 +687,8 @@ class Agent:
     def _restart_indexer(self, job: Job) -> None:
         """數據索引、NAS 流量記帳用同一份 labhub 程式：重新啟動讓它們用新版（沒有這個容器 → 略過）。"""
         for name, what in ((self.cfg.indexer_container, "數據索引"),
-                           (getattr(self.cfg, "netacct_container", ""), "NAS 流量記帳")):
+                           (getattr(self.cfg, "netacct_container", ""), "NAS 流量記帳"),
+                           (getattr(self.cfg, "webgate_container", ""), "實驗室網站入口")):
             if not name:
                 continue
             try:

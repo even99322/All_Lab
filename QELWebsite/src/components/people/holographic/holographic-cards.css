@@ -1,0 +1,159 @@
+/* Signature lettering is self-hosted and scoped to supplied alternate names only. */
+@font-face {
+  font-family: "QEL Signature Latin";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/allura-signature-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "QEL Member Cursive TC";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/member-cursive-tc.woff") format("woff");
+  unicode-range: U+3400-9FFF;
+}
+/* Opt-in portrait-card coating; existing settings previews and alumni remain intact. */
+.member-flip-card[data-holographic="true"] {
+  --holo-x: 0deg;
+  --holo-y: 0deg;
+  --holo-px: 50%;
+  --holo-py: 50%;
+  --holo-rim: rgb(133 237 226 / 45%);
+  --holo-ink: #122531;
+  border-radius: 1.15rem;
+}
+[data-theme="light"] .member-flip-card[data-holographic="true"] {
+  --holo-rim: rgb(160 123 76 / 42%);
+  --holo-ink: #faf4e9;
+}
+.member-flip-card[data-holographic="true"] .member-card__tilt {
+  transform: rotateX(var(--holo-y)) rotateY(var(--holo-x));
+  transition: transform 280ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.member-flip-card[data-holographic="true"][data-hovered="true"]
+  .member-card__tilt {
+  transition: none;
+}
+.member-flip-card[data-holographic="true"] .member-card__front {
+  border: 1px solid var(--holo-rim);
+  padding: 0.45rem;
+  background:
+    linear-gradient(
+      140deg,
+      rgb(168 226 224 / 22%),
+      transparent 28%,
+      rgb(177 169 229 / 14%) 72%,
+      rgb(202 228 202 / 25%)
+    ),
+    var(--member-paper);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 10%),
+    0 14px 38px var(--member-shadow);
+}
+.member-flip-card[data-holographic="true"] .member-card__portrait {
+  border-radius: 0.75rem;
+  isolation: isolate;
+}
+.member-holo__slot,
+.member-holo__fallback,
+.member-holo__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.member-holo__fallback {
+  opacity: 0.15;
+  background: repeating-linear-gradient(
+    125deg,
+    #80e5e2 0%,
+    #bfb0ee 16%,
+    #f4ce9f 32%,
+    #b1e6c8 48%,
+    #80e5e2 64%
+  );
+  background-size: 220% 220%;
+  background-position: var(--holo-px) var(--holo-py);
+  mix-blend-mode: soft-light;
+  mask-image: linear-gradient(120deg, #000, rgb(0 0 0 / 10%) 40%, #000 78%);
+}
+.member-flip-card[data-hovered="true"] .member-holo__fallback {
+  opacity: 0.5;
+}
+.member-flip-card[data-holo-renderer="webgl"] .member-holo__fallback {
+  opacity: 0;
+}
+.member-flip-card[data-holographic="true"] .member-card__identity {
+  height: 4.8rem;
+  border: 0;
+  background: radial-gradient(
+    ellipse at var(--holo-px) 0,
+    rgb(165 225 219 / 13%),
+    transparent 65%
+  );
+}
+.member-flip-card[data-holographic="true"] .member-card__identity h3 {
+  letter-spacing: -0.035em;
+}
+.member-flip-card[data-holographic="true"] .member-card__sweep {
+  display: none;
+}
+.member-flip-card[data-holographic="true"] .member-card__open {
+  touch-action: pan-y pinch-zoom;
+}
+.member-flip-card[data-holographic="true"] .member-card__back {
+  border-color: var(--holo-rim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .member-flip-card[data-holographic="true"] .member-card__tilt {
+    transform: none;
+    transition: none;
+  }
+  .member-holo__fallback {
+    background-position: 50% 50%;
+  }
+}
+
+/* Both layers share the exact panel center. Only the supplied alternate name is decorative. */
+.member-flip-card[data-holographic="true"] .member-card__identity {
+  position: relative;
+  isolation: isolate;
+}
+.member-flip-card[data-holographic="true"] .member-card__identity h3 {
+  position: relative;
+  z-index: 1;
+}
+.member-card__signature {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.1rem 0.65rem;
+  color: var(--color-text-primary);
+  opacity: 0.13;
+  font-family:
+    "QEL Signature Latin", "Snell Roundhand", "Segoe Script", cursive;
+  font-size: clamp(2rem, 4vw, 3rem);
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  overflow-wrap: anywhere;
+  letter-spacing: 0;
+  pointer-events: none;
+}
+.member-card__signature:lang(zh) {
+  font-family: "QEL Member Cursive TC", "Kaiti TC", "STKaiti", "KaiTi", cursive;
+  font-size: clamp(1.8rem, 3.5vw, 2.65rem);
+  letter-spacing: 0.04em;
+  padding-left: 0.69rem;
+}
+[data-theme="light"] .member-card__signature {
+  opacity: 0.12;
+}
