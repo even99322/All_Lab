@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.72 — 2026-12-18
+
+Cloudflare Tunnel token 改在 Hub「網站」分頁填，存在 NAS 的 data/tunnel/token；換 token 後控制代理自動重新啟動 qel-tunnel。詳見 [docs/releases/hub/v1.0.72.md](docs/releases/hub/v1.0.72.md)。
+
 ## 1.0.71 — 2026-12-18
 
 實驗室網站的個人設定、頭像、成員名單、畢業轉校友、校友卡片與還原存到 NAS 的 `edits/`；校友共用帳號；停權、已轉校友不能登入網站。詳見 [docs/releases/hub/v1.0.71.md](docs/releases/hub/v1.0.71.md)。

@@ -135,7 +135,7 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
    1. 網域的 DNS 交給 Cloudflare（免費方案）。
    2. Cloudflare → Zero Trust → Networks → Tunnels →「Create a tunnel」→ Cloudflared → 取名 → 選 Docker，複製 token。
    3. Public Hostname：網址填你要的（例如 `www.<網域>`），Service 填 `HTTP` ＋ `qel-web:8780`。**只指到 qel-web，不要指到 Hub（8765）或論文庫（8080）。**
-   4. 打開 `docker-compose.yml` 最後 `tunnel:` 那一段的註解，`TUNNEL_TOKEN` 貼上 token（只在 NAS 上填，不要提交到 git）→「建置」。
+   4. 1.0.72 起：Hub「網站」分頁 → 設定 → Cloudflare Tunnel token 貼上（存在 NAS 的 `data/tunnel/token`），控制代理會自動重新啟動 `qel-tunnel`。`docker-compose.yml` 裡不用寫 token。
    5. 不用在路由器或學校網路開任何埠：Tunnel 是 NAS 主動連到 Cloudflare。
 
 網站畫面（`/assets/…`）會被 Cloudflare 快取，訪客多也不太吃實驗室每天 100 GB 的流量；論文、壁報的檔案要登入、不快取。

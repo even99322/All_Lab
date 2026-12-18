@@ -184,12 +184,16 @@ function render() {
         <label class="f">管理員<input id="c-an" value="${esc(c.admin_name || "")}"></label>
         <label class="f">電話<input id="c-ph" value="${esc(c.admin_phone || "")}"></label>
         <label class="f" style="grid-column:1/-1">備註<textarea id="c-no" rows="2">${esc(c.notes || "")}</textarea></label>
+        <label class="f" style="grid-column:1/-1">Cloudflare Tunnel token（讓外網連得到網站；${c.has_tunnel_token ? `<b class='ok'>已設定</b>（${new Date(c.tunnel_token_at * 1000).toLocaleString()}），留空 = 不改` : "<b class='warn'>還沒設定</b>"}）
+          <input id="c-tt" type="password" autocomplete="off" placeholder="貼上 token，或整行 docker run … --token eyJ… 指令"></label>
         <label class="f" style="grid-column:1/-1">Cloudflare API token（選填，${c.has_cf_token ? "<b class='ok'>已設定</b>，留空 = 不改" : "還沒設定"}）
           <input id="c-tk" type="password" autocomplete="off" placeholder="${c.has_cf_token ? "••••••••（留空不改）" : "貼上 token"}"></label>
       </div>
-      <p class="small muted">token 建立方式：Cloudflare 右上角頭像 → My Profile → API Tokens → Create Token → Custom token，權限加
+      <p class="small muted">Tunnel token：Cloudflare → Zero Trust → Networks → Tunnels → 你的 tunnel →「Configure」或「Edit」，複製 Docker 那行指令整行貼上即可。
+        存在 NAS 的 data/tunnel/token，存好後 15 秒內 qel-tunnel 會自動重新啟動。</p>
+      <p class="small muted">API token 建立方式：Cloudflare 右上角頭像 → My Profile → API Tokens → Create Token → Custom token，權限加
         <b>Zone / Zone / Read</b>、<b>Zone / Analytics / Read</b>、<b>Account / Cloudflare Tunnel / Read</b>，Zone Resources 選你的網域。只存在 NAS，網頁上不會再顯示。</p>
-      <div class="row"><button class="btn pri" id="save">儲存</button>${c.has_cf_token ? ` <button class="btn" id="clr">移除 Cloudflare token</button>` : ""} <span id="msg" class="small"></span></div>
+      <div class="row"><button class="btn pri" id="save">儲存</button>${c.has_cf_token ? ` <button class="btn" id="clr">移除 Cloudflare API token</button>` : ""}${c.has_tunnel_token ? ` <button class="btn" id="clrt">移除 Tunnel token</button>` : ""} <span id="msg" class="small"></span></div>
       </details></div>`;
   }
   $("#app").innerHTML = h;
@@ -197,13 +201,16 @@ function render() {
   if (sv) sv.onclick = () => save(false);
   const cl = $("#clr");
   if (cl) cl.onclick = () => { if (confirm("移除 Cloudflare API token？")) save(true); };
+  const ct = $("#clrt");
+  if (ct) ct.onclick = () => { if (confirm("移除 Tunnel token？外網會連不到網站。")) save(false, true); };
 }
-async function save(clear) {
+async function save(clear, clearTunnel) {
   const v = (id) => $(id).value.trim();
   const body = {public_url: v("#c-url"), domain: v("#c-dom"), registrar: v("#c-reg"), dns_provider: v("#c-dns"),
     registered: v("#c-rd"), expires: v("#c-ex"), renew_days: +v("#c-rn") || 180, account_email: v("#c-em"),
     admin_name: v("#c-an"), admin_phone: v("#c-ph"), notes: $("#c-no").value};
   if (clear) body.cf_token_clear = true; else if (v("#c-tk")) body.cf_token = v("#c-tk");
+  if (clearTunnel) body.tunnel_token_clear = true; else if (v("#c-tt")) body.tunnel_token = v("#c-tt");
   $("#msg").textContent = "儲存中…";
   try { await api("/api/website/config", {method: "PUT", json: body}); $("#msg").textContent = "已儲存，重新檢查中…";
     D = await api("/api/website/check", {method: "POST"}); render(); }
