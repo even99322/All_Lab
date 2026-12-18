@@ -405,3 +405,13 @@
 .alumni-page input[aria-invalid="true"] {
   border-color: var(--color-error);
 }
+
+/* Change sent by the alumni account, waiting for staff approval. */
+.alumni-pending {
+  flex-basis: 100%;
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, #e67700 18%, transparent);
+  font-size: 0.85rem;
+}

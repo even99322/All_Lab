@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { useSession } from "../auth/session";
-import { WebDataError, webData } from "../../services/webData";
+import {
+  WebDataError,
+  webData,
+  type AlumniEntryServer,
+} from "../../services/webData";
 import { Link } from "react-router-dom";
 import { Breadcrumb } from "../../components/navigation/Breadcrumb";
 import { Icon } from "../../components/primitives/Icon";
@@ -26,7 +30,20 @@ import {
 } from "./alumniCards";
 import "./alumni-editor.css";
 
-const ACCOUNT = "qelgradduated";
+const ACCOUNT = "ccuqel_alumnus";
+
+/** The alumni account edits its pending version; staff edit the public one. */
+function fromServer(e: AlumniEntryServer, needsApproval: boolean) {
+  const shown = (needsApproval && e.pending?.fields) || e.current;
+  return shown
+    ? {
+        current: shown,
+        versions: e.versions
+          .filter((v) => v.fields)
+          .map((v) => ({ at: v.at, fields: v.fields! })),
+      }
+    : null;
+}
 
 /** Shared alumni account view: one task only — keep your own alumni card current. */
 export function AlumniEditorPage() {
@@ -71,6 +88,8 @@ export function AlumniEditorPage() {
     "idle" | "loading" | "ready" | "failed"
   >("idle");
   const [busy, setBusy] = useState(false);
+  const needsApproval = user?.role === "alumni";
+  const [pendingAt, setPendingAt] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!server || serverState !== "idle") return;
     queueMicrotask(() => setServerState("loading"));
@@ -79,22 +98,20 @@ export function AlumniEditorPage() {
       .then((r) => {
         const next: AlumniStore = {};
         const vers: Record<string, number> = {};
+        const pend: Record<string, string> = {};
         for (const [id, e] of Object.entries(r.cards)) {
           vers[id] = e.version;
-          if (!e.current) continue;
-          next[id] = {
-            current: e.current,
-            versions: e.versions
-              .filter((v) => v.fields)
-              .map((v) => ({ at: v.at, fields: v.fields! })),
-          };
+          if (e.pending) pend[id] = e.pending.at;
+          const local = fromServer(e, needsApproval);
+          if (local) next[id] = local;
         }
+        setPendingAt(pend);
         setStore(next);
         setServerVersions(vers);
         setServerState("ready");
       })
       .catch(() => setServerState("failed"));
-  }, [server, serverState]);
+  }, [server, serverState, needsApproval]);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<AlumniFields | null>(null);
@@ -186,21 +203,32 @@ export function AlumniEditorPage() {
         .then((r) => {
           const e = r.entry;
           setServerVersions((v) => ({ ...v, [selected.id]: e.version }));
-          setStore((st) => ({
-            ...st,
-            [selected.id]: {
-              current: e.current,
-              versions: e.versions
-                .filter((v) => v.fields)
-                .map((v) => ({ at: v.at, fields: v.fields! })),
-            },
-          }));
-          setDraft(structuredClone(e.current));
+          const local = fromServer(e, needsApproval);
+          if (local) {
+            setStore((st) => ({ ...st, [selected.id]: local }));
+            setDraft(structuredClone(local.current));
+          }
+          setPendingAt((m) => {
+            const n = { ...m };
+            if (e.pending) n[selected.id] = e.pending.at;
+            else delete n[selected.id];
+            return n;
+          });
           setStatus(
-            copy(
-              "Saved to the lab NAS. The previous version was kept; the public card updates after a reload.",
-              "已存到實驗室 NAS，舊版已保留；公開卡片重新整理後就會更新。",
-            ),
+            needsApproval
+              ? e.pending
+                ? copy(
+                    "Sent. It goes public after the owner or staff approve it.",
+                    "已送出，等站長或工作人員核准後才會公開。",
+                  )
+                : copy(
+                    "Same as the public card; nothing to approve.",
+                    "跟目前公開的一樣，不需要核准。",
+                  )
+              : copy(
+                  "Saved to the lab NAS. The previous version was kept; the public card updates after a reload.",
+                  "已存到實驗室 NAS，舊版已保留；公開卡片重新整理後就會更新。",
+                ),
           );
         })
         .catch((e: unknown) =>
@@ -364,6 +392,19 @@ export function AlumniEditorPage() {
                   "姓名與分類由工作人員維護。",
                 )}
               </span>
+              {server && pendingAt[selected.id] && (
+                <p className="alumni-pending" role="status">
+                  {needsApproval
+                    ? copy(
+                        `Waiting for approval (sent ${new Date(pendingAt[selected.id]!).toLocaleString("en")}). The public card is unchanged until then; saving again replaces the request.`,
+                        `等待核准中（${new Date(pendingAt[selected.id]!).toLocaleString("zh-TW")} 送出）。核准前公開卡片不會變；再儲存一次會取代這次的申請。`,
+                      )
+                    : copy(
+                        "The alumni account sent a change for this card. Review it on Approve and restore alumni cards.",
+                        "校友帳號送出了這張卡片的修改，請到「校友卡片核准與還原」審核。",
+                      )}
+                </p>
+              )}
             </div>
             <div className="alumni-editor-body">
               <form

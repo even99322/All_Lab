@@ -45,7 +45,7 @@ def data(tmp_path):
 ALICE = {"username": "alice", "display_name": "Alice", "owner": False}
 ADMIN = {"username": "admin", "display_name": "站長", "owner": True}
 NEW = {"username": "newbie", "display_name": "新同學", "owner": False}
-ALUM = {"username": "qelgradduated", "display_name": "校友", "owner": False}
+ALUM = {"username": "ccuqel_alumnus", "display_name": "校友", "owner": False}
 
 
 def test_accounts_link_to_cards_and_get_roles(data):
@@ -128,7 +128,7 @@ def test_roster_rules_graduation_and_staff_seats(data):
         data.roster_put({"username": "staffer"}, staff_w, cur["revision"], p3)
     assert e.value.code == 403
     for bad in (p3[:2], [dict(p3[0], id="../x")] + p3[1:], p3 + [dict(p3[0])],
-                [dict(p3[0], account="qelgradduated")] + p3[1:]):
+                [dict(p3[0], account="ccuqel_alumnus")] + p3[1:]):
         with pytest.raises(DataError):
             data.roster_put(ADMIN, owner_w, cur["revision"], bad)
     p4 = [dict(p) for p in cur["people"]] + [dict(p, id=f"x{i}", account="", name=f"x{i}") for i, p in
@@ -138,17 +138,31 @@ def test_roster_rules_graduation_and_staff_seats(data):
     assert e.value.reason == "seats"
 
 
-def test_alumni_cards_keep_versions_and_staff_restore(data):
-    aw = data.who(ALUM)
+def test_alumni_cards_need_approval_keep_versions_and_staff_restore(data):
+    aw, ow = data.who(ALUM), data.who(ADMIN)
     with pytest.raises(DataError):
         data.alumni_view(data.who(ALICE))
     v = data.alumni_view(aw)
-    assert v["ids"] == ["member-校友甲"] and v["cards"] == {}
+    assert v["ids"] == ["member-校友甲"] and v["cards"] == {} and v["needsApproval"]
     f1 = {"photo": "", "tag": "愛喝咖啡", "graduatedYear": "2024", "now": "示範公司",
           "links": [{"label": "", "url": "https://example.org/me"}]}
-    e = data.alumni_put(ALUM, aw, "member-校友甲", f1, 0)["entry"]
-    assert e["version"] == 1 and e["versions"] == []
-    e = data.alumni_put(ALUM, aw, "member-校友甲", dict(f1, tag="改了"), 1)["entry"]
+    # 校友帳號改的 → 待核准，還沒公開
+    r = data.alumni_put(ALUM, aw, "member-校友甲", f1, 0)
+    assert r["pending"] and r["entry"]["version"] == 0 and r["entry"]["pending"]["fields"] == f1
+    assert "member-校友甲" not in data.public()["alumni"] and data.alumni_pending() == 1
+    with pytest.raises(DataError):
+        data.alumni_review(ALUM, aw, "member-校友甲", True)         # 校友帳號不能核准自己的
+    e = data.alumni_review(ADMIN, ow, "member-校友甲", True)["entry"]
+    assert e["version"] == 1 and e["current"] == f1 and "pending" not in e and "核准" in e["by"]
+    assert data.public()["alumni"]["member-校友甲"]["tag"] == "愛喝咖啡" and data.alumni_pending() == 0
+    # 再改 → 退回 → 公開的不變
+    data.alumni_put(ALUM, aw, "member-校友甲", dict(f1, tag="亂改"), 1)
+    e = data.alumni_review(ADMIN, ow, "member-校友甲", False)["entry"]
+    assert e["current"]["tag"] == "愛喝咖啡" and "pending" not in e and e["version"] == 1
+    with pytest.raises(DataError):
+        data.alumni_review(ADMIN, ow, "member-校友甲", False)       # 沒有待核准的
+    # 工作人員自己改 → 直接公開，舊版留著
+    e = data.alumni_put(ADMIN, ow, "member-校友甲", dict(f1, tag="改了"), 1)["entry"]
     assert e["version"] == 2 and e["versions"][0]["fields"]["tag"] == "愛喝咖啡"
     with pytest.raises(DataError) as x:
         data.alumni_put(ALUM, aw, "member-校友甲", f1, 1)
@@ -161,9 +175,28 @@ def test_alumni_cards_keep_versions_and_staff_restore(data):
         data.alumni_put(ALUM, aw, "member-甲", f1, 0)              # 不是校友卡片
     with pytest.raises(DataError):
         data.alumni_restore(ALUM, aw, "member-校友甲", e["versions"][0]["at"])   # 校友帳號不能還原
-    e = data.alumni_restore(ADMIN, data.who(ADMIN), "member-校友甲", e["versions"][0]["at"])["entry"]
+    data.alumni_put(ALUM, aw, "member-校友甲", dict(f1, tag="待審"), 2)       # 還原不會丟掉待核准的
+    e = data.alumni_restore(ADMIN, ow, "member-校友甲", e["versions"][0]["at"])["entry"]
     assert e["current"]["tag"] == "愛喝咖啡" and e["version"] == 3 and e["versions"][0]["fields"]["tag"] == "改了"
+    assert e["pending"]["fields"]["tag"] == "待審"
     assert data.public()["alumni"]["member-校友甲"]["tag"] == "愛喝咖啡"
+
+
+def test_accounts_can_be_any_lab_username(data):
+    ow = data.who(ADMIN)
+    r = data.roster()
+    people = [dict(p) for p in r["people"]]
+    people[0]["account"] = "テスト利用者"
+    people[1]["account"] = "王小明"
+    out = data.roster_put(ADMIN, ow, r["revision"], people)
+    assert [p["account"] for p in out["people"][:2]] == ["テスト利用者", "王小明"]
+    assert data.who({"username": "テスト利用者", "display_name": "", "owner": False})["card"] == "member-甲"
+    for bad in ("有 空白", "a/b", "<x>"):
+        r = data.roster()
+        people = [dict(p) for p in r["people"]]
+        people[2]["account"] = bad
+        with pytest.raises(DataError):
+            data.roster_put(ADMIN, ow, r["revision"], people)
 
 
 def test_nothing_is_written_when_edits_is_not_mounted(tmp_path):
@@ -205,7 +238,7 @@ def site(tmp_path):
     from tests import fake_paperlib
 
     psrv, pstate, purl = fake_paperlib.start()
-    pstate.users[5] = {"id": 5, "username": "qelgradduated", "display_name": "校友共用", "role": "member", "owner": 0,
+    pstate.users[5] = {"id": 5, "username": "ccuqel_alumnus", "display_name": "校友共用", "role": "member", "owner": 0,
                        "disabled": 0, "pw": "alumpw", "email": "", "totp": None}
     hub_srv, _ = make_server(Config(tmp_path / "hub", token="dev", paperlib_url=purl), "127.0.0.1", 0)
     threading.Thread(target=hub_srv.serve_forever, daemon=True).start()
@@ -253,7 +286,7 @@ def test_http_flow_profile_roles_and_graduation(site):
     st, d, ack = _login(g, "admin", "adminpw")
     assert d["user"]["role"] == "owner"
     st, _, r = _req(g + "/api/web/roster", cookie=ack)
-    assert st == 200 and r["alumniAccount"] == "qelgradduated"
+    assert st == 200 and r["alumniAccount"] == "ccuqel_alumnus"
     people = [dict(p, status="alumni") if p["id"] == "member-alice" else p for p in r["people"]]
     st, _, out = _req(g + "/api/web/roster", "PUT", {"revision": r["revision"], "people": people}, ack)
     assert st == 200 and out["revision"] == r["revision"] + 1
@@ -262,7 +295,7 @@ def test_http_flow_profile_roles_and_graduation(site):
     assert st == 403 and d["reason"] == "not-allowed" and "校友" in d["error"]
     assert _req(g + "/api/web/me", cookie=ck)[0] == 401                    # 已登入的也失效
     # 校友共用帳號：改校友卡片（含剛畢業的 Alice）
-    st, d, uck = _login(g, "qelgradduated", "alumpw")
+    st, d, uck = _login(g, "ccuqel_alumnus", "alumpw")
     assert st == 200 and d["user"]["role"] == "alumni"
     st, _, v = _req(g + "/api/web/alumni", cookie=uck)
     assert st == 200 and set(v["ids"]) == {"member-校友甲", "member-alice"}
@@ -270,6 +303,9 @@ def test_http_flow_profile_roles_and_graduation(site):
     assert st == 200
     f = {"photo": ph["url"], "tag": "新校友", "graduatedYear": "", "now": "", "links": []}
     st, _, e = _req(g + "/api/web/alumni/member-alice", "PUT", {"fields": f, "version": 0}, uck)
+    assert st == 200 and e["pending"] and "member-alice" not in _req(g + "/api/web/people")[2]["alumni"]
+    assert _req(g + "/api/web/alumni/member-alice/approve", "POST", {}, uck)[0] == 403
+    st, _, e = _req(g + "/api/web/alumni/member-alice/approve", "POST", {}, ack)
     assert st == 200 and e["entry"]["version"] == 1
     assert _req(g + "/api/web/people")[2]["alumni"]["member-alice"]["tag"] == "新校友"
     assert _req(g + "/api/web/profile", "PUT", {"revision": 0, "data": _draft()}, uck)[0] == 403

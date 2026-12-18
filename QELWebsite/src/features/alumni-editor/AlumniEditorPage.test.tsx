@@ -55,7 +55,7 @@ describe("alumni card rules", () => {
 describe("alumni editor page", () => {
   it("shows the shared account scope and no staff-only controls", () => {
     renderAt("/workspace/administration/alumni", <AlumniEditorPage />);
-    expect(screen.getByText(/qelgradduated/)).toBeVisible();
+    expect(screen.getByText(/ccuqel_alumnus/)).toBeVisible();
     expect(screen.getByText("可編輯：校友卡片")).toBeVisible();
     expect(screen.getByText(/只能瀏覽/)).toBeVisible();
     expect(

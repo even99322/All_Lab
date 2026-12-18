@@ -703,6 +703,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
         routes = (("GET", r"/api/web/profile"), ("PUT", r"/api/web/profile"), ("POST", r"/api/web/profile/avatar"),
                   ("GET", r"/api/web/alumni"), ("PUT", r"/api/web/alumni/([^/]{1,80})"),
                   ("POST", r"/api/web/alumni/([^/]{1,80})/photo"), ("POST", r"/api/web/alumni/([^/]{1,80})/restore"),
+                  ("POST", r"/api/web/alumni/([^/]{1,80})/approve"), ("POST", r"/api/web/alumni/([^/]{1,80})/reject"),
                   ("GET", r"/api/web/roster"), ("PUT", r"/api/web/roster"), ("GET", r"/api/web/audit"),
                   ("GET", r"/api/web/storage"), ("PUT", r"/api/web/storage"))
         hit = None
@@ -742,6 +743,8 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
                                                         self._body(MAX_IMAGE))}
             elif rx.endswith("/restore"):
                 out = D.alumni_restore(user, w, arg, self._jbody().get("at"))
+            elif rx.endswith("/approve") or rx.endswith("/reject"):
+                out = D.alumni_review(user, w, arg, rx.endswith("/approve"))
             elif rx.startswith(r"/api/web/alumni/"):
                 b = self._jbody()
                 out = D.alumni_put(user, w, arg, b.get("fields"), b.get("version"))

@@ -46,7 +46,7 @@ describe("sign-in screens", () => {
     await user.click(screen.getByRole("button", { name: "顯示密碼" }));
     expect(pw).toHaveAttribute("type", "text");
     await user.click(screen.getByRole("button", { name: "忘記密碼？" }));
-    expect(screen.getByText(/qelgradduated/)).toBeVisible();
+    expect(screen.getByText(/ccuqel_alumnus/)).toBeVisible();
   });
   it("keeps the same companion private during verification and shows a failure only after a reply", async () => {
     const user = userEvent.setup();

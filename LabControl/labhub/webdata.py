@@ -14,7 +14,8 @@
 * 工作人員（名單上 role = staff，最多 2 位）：管理一般成員、畢業轉校友、還原校友卡片。
 * 一般成員：只能改自己的個人設定。第一次登入時，帳號的顯示名稱跟名單上某張還沒綁帳號的卡片同名 → 自動綁上；
   都沒有 → 存第一次個人設定時自動新增一張卡片（新成員）。
-* 校友共用帳號（預設 ``qelgradduated``）：只能改校友卡片，其他只能看；不佔名額。
+* 校友共用帳號（預設 ``ccuqel_alumnus``）：只能改校友卡片，其他只能看；不佔名額。1.0.75：校友帳號的修改先「待核准」，
+  站長或工作人員核准後才公開（退回就丟掉）；工作人員自己改的直接公開。
 * 停權、已轉校友的個人帳號：不能登入網站（實驗室其他系統由各自的帳號管理決定）。
 
 公開的部分（``GET /api/web/people``）只給「本人選擇公開」的欄位，不給帳號、信箱（除非本人勾選公開）。
@@ -38,10 +39,11 @@ SEAT_LIMIT = 30
 STAFF_LIMIT = 2
 MAX_VERSIONS = 10
 IMAGE_MAX = 1_000_000
-ALUMNI_ACCOUNT = "qelgradduated"
+ALUMNI_ACCOUNT = "ccuqel_alumnus"
+OLD_ALUMNI_ACCOUNTS = ("qelgradduated",)
 _EMAIL = re.compile(r"^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$")
 _ID = re.compile(r"^[A-Za-z0-9_.\-\u3400-\u9fff]{1,80}$")
-_ACCOUNT = re.compile(r"^[A-Za-z0-9_.@\-]{1,64}$")
+_ACCOUNT = re.compile(r"^[^\s\x00-\x1f\x7f/\\<>\"']{1,64}$")         # 1.0.75：論文庫的帳號可以有中文、日文
 _MEDIA = re.compile(r"^[a-z0-9][a-z0-9-]{0,100}\.(png|jpg|webp)$")
 MEDIA_PREFIX = "/api/web/media/"
 _PROFILE_CAPS = {"name": 80, "englishName": 100, "program": 160, "bio": 600, "interests": 300, "email": 200,
@@ -426,7 +428,9 @@ class WebData:
             e = self._read(f"alumni/{i}.json", None)
             if isinstance(e, dict):
                 cards[i] = e
-        return {"ok": True, "cards": cards, "ids": self.alumni_ids(), "writable": self.writable()}
+        return {"ok": True, "cards": cards, "ids": self.alumni_ids(), "writable": self.writable(),
+                "needsApproval": w.get("role") == "alumni",
+                "pending": sum(1 for c in cards.values() if isinstance(c.get("pending"), dict))}
 
     def alumni_put(self, user: Dict[str, Any], w: Dict[str, Any], cid: str, fields: Any, version: Any) -> Dict[str, Any]:
         if w.get("role") not in ("alumni", "owner", "staff") or w.get("status") != "active":
@@ -441,17 +445,56 @@ class WebData:
             e = e if isinstance(e, dict) else {"version": 0, "current": None, "versions": []}
             if int(version if isinstance(version, int) else -1) != int(e.get("version") or 0):
                 raise DataError(409, "這張卡片剛被改過，請重新整理", "conflict")
+            at = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.now()))
+            if w.get("role") == "alumni":                    # 1.0.75：校友帳號的修改先待核准
+                base = e.get("current")
+                if base == clean or (base is None and not any(clean.values())):
+                    e.pop("pending", None)
+                else:
+                    e["pending"] = {"fields": clean, "at": at, "by": str(user.get("username") or "")}
+                self._write(f"alumni/{cid}.json", e)
+                self._audit(str(user.get("username") or ""), "alumni-pending", cid, "送出待核准")
+                return {"ok": True, "entry": e, "pending": "pending" in e}
             if e.get("current") == clean:
                 return {"ok": True, "entry": e, "unchanged": True}
-            at = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.now()))
             vers = list(e.get("versions") or [])
             if e.get("current") is not None:
                 vers.insert(0, {"at": e.get("at") or at, "by": e.get("by") or "", "fields": e["current"]})
-            e = {"version": int(e.get("version") or 0) + 1, "current": clean, "at": at,
-                 "by": str(user.get("username") or ""), "versions": vers[:MAX_VERSIONS]}
+            e = dict(e, version=int(e.get("version") or 0) + 1, current=clean, at=at,
+                     by=str(user.get("username") or ""), versions=vers[:MAX_VERSIONS])
+            e.pop("restoredFrom", None)
             self._write(f"alumni/{cid}.json", e)
             self._audit(e["by"], "alumni", cid, f"第 {e['version']} 版")
             return {"ok": True, "entry": e}
+
+    def alumni_review(self, user: Dict[str, Any], w: Dict[str, Any], cid: str, approve: bool) -> Dict[str, Any]:
+        """1.0.75：核准（待核准的修改變成公開的新版，舊的留在版本紀錄）或退回（丟掉待核准的修改）。"""
+        if not self.is_staff(w):
+            raise DataError(403, "只有站長與工作人員可以核准", "forbidden")
+        with self.lock:
+            e = self._read(f"alumni/{cid}.json", None)
+            if not isinstance(e, dict) or not isinstance(e.get("pending"), dict):
+                raise DataError(404, "這張卡片沒有待核准的修改", "missing")
+            pend = e.pop("pending")
+            by = str(user.get("username") or "")
+            if approve:
+                at = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.now()))
+                vers = list(e.get("versions") or [])
+                if e.get("current") is not None:
+                    vers.insert(0, {"at": e.get("at") or at, "by": e.get("by") or "", "fields": e["current"]})
+                e.update(version=int(e.get("version") or 0) + 1, current=pend["fields"], at=at,
+                         by=f"{pend.get('by') or ''}（{by} 核准）", versions=vers[:MAX_VERSIONS])
+            self._write(f"alumni/{cid}.json", e)
+            self._audit(by, "alumni-approve" if approve else "alumni-reject", cid, str(pend.get("at") or ""))
+            return {"ok": True, "entry": e}
+
+    def alumni_pending(self) -> int:
+        n = 0
+        for i in self.alumni_ids():
+            e = self._read(f"alumni/{i}.json", None)
+            if isinstance(e, dict) and isinstance(e.get("pending"), dict):
+                n += 1
+        return n
 
     def alumni_restore(self, user: Dict[str, Any], w: Dict[str, Any], cid: str, at: Any) -> Dict[str, Any]:
         if not self.is_staff(w):
@@ -466,8 +509,8 @@ class WebData:
                 raise DataError(404, "找不到這個版本", "missing")
             now = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(self.now()))
             vers.insert(0, {"at": e.get("at") or now, "by": e.get("by") or "", "fields": e.get("current")})
-            e = {"version": int(e.get("version") or 0) + 1, "current": hit["fields"], "at": now,
-                 "by": str(user.get("username") or ""), "restoredFrom": at, "versions": vers[:MAX_VERSIONS]}
+            e = dict(e, version=int(e.get("version") or 0) + 1, current=hit["fields"], at=now,
+                     by=str(user.get("username") or ""), restoredFrom=at, versions=vers[:MAX_VERSIONS])
             self._write(f"alumni/{cid}.json", e)
             self._audit(e["by"], "restore", cid, str(at))
             return {"ok": True, "entry": e}

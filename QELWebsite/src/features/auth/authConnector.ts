@@ -64,4 +64,4 @@ export const hubAuth: AuthConnector = {
 };
 
 /** The shared alumni account has no self-service password reset. */
-export const ALUMNI_ACCOUNT = "qelgradduated";
+export const ALUMNI_ACCOUNT = "ccuqel_alumnus";

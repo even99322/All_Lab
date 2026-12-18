@@ -605,9 +605,9 @@ const zhTW = {
     "page.graduation.title": "畢業轉校友",
     "page.graduation.description":
       "一次把成員改為校友：停止登入內部工作區與公告信、釋出名額（本機預覽）。",
-    "page.alumniRestore.title": "還原校友卡片",
+    "page.alumniRestore.title": "校友卡片核准與還原",
     "page.alumniRestore.description":
-      "工作人員從修改紀錄選舊版還原校友卡片（本機預覽）。",
+      "核准或退回校友帳號送出的修改，或從修改紀錄選舊版還原。",
     "page.storage.title": "儲存位置",
     "page.storage.description":
       "決定每種檔案存在哪個雲端硬碟，之後可再加雲端硬碟（本機預覽）。",
