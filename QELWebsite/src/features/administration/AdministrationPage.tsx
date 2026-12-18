@@ -6,7 +6,12 @@ import { useI18n } from "../../i18n/useI18n";
 import { routePaths } from "../../routes/routeDefinitions";
 import { usePageMotion } from "../../motion/usePageMotion";
 import policy from "./policy-summary.json";
-import { readinessItems, type ReadinessFilter } from "./readiness";
+import {
+  readinessItems,
+  type ReadinessFilter,
+  type ReadinessStatus,
+} from "./readiness";
+import { isStaff, useSession } from "../auth/session";
 import "./administration.css";
 
 export function AdministrationPage() {
@@ -14,6 +19,19 @@ export function AdministrationPage() {
   const zh = locale === "zh-TW";
   const motionRef = usePageMotion("administration-readiness");
   const [filter, setFilter] = useState<ReadinessFilter>("all");
+  const session = useSession();
+  // Signed in as staff on the live site: the tools read and write the NAS.
+  const live = session.status === "signed-in" && isStaff(session.user);
+  const nas = zh ? "已接上 NAS" : "Connected to the NAS";
+  const local = zh
+    ? "本機預覽・登入工作人員後接上 NAS"
+    : "Local preview · sign in as staff";
+  const statusName: Record<ReadinessStatus, string> = zh
+    ? { done: "已完成", partial: "部分完成", todo: "尚未完成" }
+    : { done: "Done", partial: "Partly done", todo: "Not done" };
+  const counts = (["done", "partial", "todo"] as const).map(
+    (k) => [k, readinessItems.filter((i) => i.status === k).length] as const,
+  );
   const items = readinessItems.filter(
     (item) => filter === "all" || item.kind === filter,
   );
@@ -80,7 +98,7 @@ export function AdministrationPage() {
       body: zh
         ? "每種檔案存在哪個雲端硬碟、連線與容量。"
         : "Which drive keeps each kind of file; connection and capacity.",
-      state: zh ? "本機預覽" : "Local preview",
+      state: zh ? "本機預覽（尚未接上）" : "Local preview (not connected)",
       to: routePaths.workspaceStorage,
     },
     {
@@ -88,9 +106,9 @@ export function AdministrationPage() {
       icon: "people",
       name: zh ? "校友卡片" : "Alumni cards",
       body: zh
-        ? "查看校友共用帳號登入後看到的編輯畫面。"
-        : "See the editor the shared alumni account gets after sign-in.",
-      state: zh ? "本機預覽" : "Local preview",
+        ? "校友共用帳號登入後看到的編輯畫面；工作人員也可以直接改。"
+        : "The editor the shared alumni account gets after sign-in; staff can edit too.",
+      state: live ? nas : local,
       to: routePaths.workspaceAlumni,
     },
     {
@@ -98,9 +116,9 @@ export function AdministrationPage() {
       icon: "user",
       name: zh ? "成員與白名單" : "Members and allowlist",
       body: zh
-        ? "加入成員 email、指定角色、停權；後端由學長負責。"
-        : "Add member emails, assign roles, suspend; backend by a senior member.",
-      state: zh ? "本機預覽・待登入後端" : "Local preview · awaiting backend",
+        ? "成員卡片對應實驗室帳號、指定角色、停權。"
+        : "Match cards to lab accounts, assign roles, suspend.",
+      state: live ? nas : local,
       to: routePaths.workspaceMembers,
     },
     {
@@ -110,7 +128,7 @@ export function AdministrationPage() {
       body: zh
         ? "一次把成員改為校友、停止公告信、釋出名額。"
         : "Switch a member to alumni, stop announcement email, free the seat.",
-      state: zh ? "本機預覽" : "Local preview",
+      state: live ? nas : local,
       to: routePaths.workspaceGraduation,
     },
     {
@@ -120,7 +138,7 @@ export function AdministrationPage() {
       body: zh
         ? "從修改紀錄選舊版還原。"
         : "Pick an earlier version from the edit history and restore it.",
-      state: zh ? "本機預覽" : "Local preview",
+      state: live ? nas : local,
       to: routePaths.workspaceAlumniRestore,
     },
   ];
@@ -152,8 +170,8 @@ export function AdministrationPage() {
           <h2 id="admin-access">{t("workspace.authNotice")}</h2>
           <p>
             {zh
-              ? "目前為公開的功能準備總覽，不顯示私人帳號。角色規則已完成離線驗證；登入、建立帳號、席次交接與線上編輯尚未啟用。"
-              : "This public readiness overview contains no private accounts. Role rules have been tested offline; sign-in, account provisioning, seat transfers and online editing are not active."}
+              ? "這一頁不顯示私人帳號。登入、個人設定、成員名單、畢業轉校友、校友卡片與還原已接上 NAS（工作人員登入後就會直接存檔）；公告寄信、從網站上傳論文、線上編輯網站內容與儲存位置尚未啟用。"
+              : "This page shows no private accounts. Sign-in, profiles, the member list, graduation, alumni cards and restore are connected to the NAS (staff changes save directly once signed in); announcement email, thesis upload from the site, online content editing and storage locations are not active."}
           </p>
         </div>
       </section>
@@ -238,16 +256,16 @@ export function AdministrationPage() {
           </ol>
           <p>
             {zh
-              ? "這是已測試的規則說明；實際操作須等登入服務與資料庫交易接上後才會開放。"
-              : "These are tested rules. Actual controls require authenticated identity and transactional database integration."}
+              ? "目前由站長（永久管理員）在「成員與白名單」改角色；工作人員自己交接席次尚未開放。"
+              : "For now the owner (permanent administrator) changes roles on Members; staff handing over their own seat is not open yet."}
           </p>
         </details>
       </section>
       <section className="admin-section" aria-labelledby="admin-tasks">
         <div className="admin-section-heading">
-          <h2 id="admin-tasks">{zh ? "尚待完成" : "Remaining work"}</h2>
+          <h2 id="admin-tasks">{zh ? "功能完成度" : "Feature status"}</h2>
           <span role="status">
-            {items.length} {zh ? "項" : "items"}
+            {counts.map(([k, n]) => `${statusName[k]} ${n}`).join(" · ")}
           </span>
         </div>
         <div
@@ -268,8 +286,13 @@ export function AdministrationPage() {
         </div>
         <ul className="admin-task-list">
           {items.map((item) => (
-            <li key={item.id}>
-              <span className="admin-task-kind">{labels[item.kind]}</span>
+            <li key={item.id} data-status={item.status}>
+              <span className="admin-task-kind">
+                <span className="admin-task-status">
+                  {statusName[item.status]}
+                </span>
+                {item.status !== "done" && <span>{labels[item.kind]}</span>}
+              </span>
               <div>
                 <h3>{zh ? item.zh : item.en}</h3>
                 <p>{zh ? item.bodyZh : item.bodyEn}</p>

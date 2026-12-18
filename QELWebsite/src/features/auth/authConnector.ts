@@ -1,4 +1,4 @@
-import { setSignedIn } from "./session";
+import { setSignedIn, type SessionUser } from "./session";
 
 /**
  * The only seam between the sign-in screens and the account backend, which
@@ -7,7 +7,7 @@ import { setSignedIn } from "./session";
  * attempt reports "unavailable".
  */
 export type SignInResult =
-  | { ok: true }
+  | { ok: true; user?: SessionUser }
   | {
       ok: false;
       reason: "invalid" | "not-allowed" | "locked" | "unavailable";
@@ -43,11 +43,11 @@ export const hubAuth: AuthConnector = {
       const d = (await r.json().catch(() => ({}))) as {
         ok?: boolean;
         reason?: string;
-        user?: { username: string; display_name: string; owner: boolean };
+        user?: SessionUser;
       };
       if (r.ok && d.ok && d.user) {
         setSignedIn(d.user);
-        return { ok: true };
+        return { ok: true, user: d.user };
       }
       const reason =
         d.reason === "invalid" ||

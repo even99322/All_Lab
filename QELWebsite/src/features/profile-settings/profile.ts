@@ -1,4 +1,5 @@
 import type { PersonRecord, PeopleGroup } from "../../content/schema/people";
+import { isMediaUrl } from "../../services/webData";
 export const PROFILE_KEY = "qel-profile-draft-v1";
 export const stages = [
   "undergraduate",
@@ -92,6 +93,8 @@ export function safeLink(value: string) {
 }
 export function safeAvatar(value: string) {
   if (!value) return true;
+  // Uploaded through the NAS gateway (signed-in settings).
+  if (isMediaUrl(value)) return true;
   if (
     value.length > 710000 ||
     !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
@@ -271,6 +274,115 @@ export function previewRecord(d: ProfileDraft, zh: boolean): PersonRecord {
     content: { en: profile, "zh-TW": profile },
   };
 }
+const STAGE_SET = new Set<string>(stages);
+
+/** Fill the settings form from the member's current public card (NAS list + saved edits). */
+export function draftFromRecord(
+  record: PersonRecord | null | undefined,
+  fallbackName = "",
+): ProfileDraft {
+  const d = emptyProfile();
+  if (!record) {
+    d.name = fallbackName;
+    return d;
+  }
+  const zh = record.content["zh-TW"],
+    en = record.content.en;
+  d.name = zh.name["zh-TW"] || zh.name.en || fallbackName;
+  const alt =
+    zh.secondaryName?.["zh-TW"] ||
+    zh.secondaryName?.en ||
+    (en.name.en !== d.name ? en.name.en : "") ||
+    zh.romanizedName ||
+    "";
+  d.englishName = alt;
+  if (STAGE_SET.has(record.group)) d.stage = record.group as Stage;
+  d.program = zh.degree?.["zh-TW"] ?? "";
+  d.bio = zh.biography?.["zh-TW"] ?? "";
+  d.interests = (zh.researchInterests ?? [])
+    .map((x) => x["zh-TW"])
+    .filter(Boolean)
+    .join("、");
+  const links = [...(zh.links ?? []), ...(zh.other ?? [])];
+  for (const l of links) {
+    const href = l.href ?? "";
+    if (!href.startsWith("https://")) continue;
+    if (/github\.com/i.test(href) || l.platform === "github") d.github ||= href;
+    else if (l.platform === "website" || l.platform === "custom")
+      d.website ||= href;
+  }
+  d.joinedYear = zh.joinedYear ? String(zh.joinedYear) : "";
+  d.graduatedYear = zh.graduatedYear ? String(zh.graduatedYear) : "";
+  const src = zh.portrait?.src ?? "";
+  d.avatar = isMediaUrl(src) ? src : "";
+  // Same defaults as a new profile; keep showing what the card already shows.
+  d.visible = {
+    ...d.visible,
+    links: !!(d.website || d.github),
+    years: !!(d.joinedYear || d.graduatedYear),
+  };
+  return d;
+}
+
+/**
+ * Apply a member's saved settings to their public card. Fields the member left
+ * empty keep the approved NAS card (portrait, other links); hidden fields are removed.
+ */
+export function mergeProfile(
+  base: PersonRecord | null | undefined,
+  d: ProfileDraft,
+  id: string,
+  group: PeopleGroup,
+  displayOrder: number,
+): PersonRecord {
+  const p = previewRecord(d, true).content["zh-TW"];
+  const merged = (loc: "en" | "zh-TW") => {
+    const b = base?.content[loc];
+    const out = { ...(b ?? p) } as typeof p;
+    out.name =
+      loc === "en" && d.englishName.trim()
+        ? { en: d.englishName.trim(), "zh-TW": d.name.trim() }
+        : p.name;
+    out.secondaryName = p.secondaryName ?? b?.secondaryName;
+    out.role = b && b.role && group === base?.group ? b.role : p.role;
+    if (p.degree) out.degree = p.degree;
+    out.biography = d.visible.bio ? (p.biography ?? b?.biography) : undefined;
+    out.researchInterests = d.visible.interests
+      ? p.researchInterests?.length
+        ? p.researchInterests
+        : b?.researchInterests
+      : [];
+    if (p.otherDetails?.length) out.otherDetails = p.otherDetails;
+    if (d.visible.years) {
+      if (/^\d{4}$/.test(d.joinedYear)) out.joinedYear = +d.joinedYear;
+      if (/^\d{4}$/.test(d.graduatedYear)) out.graduatedYear = +d.graduatedYear;
+    }
+    if (!d.visible.avatar) {
+      out.portrait = undefined;
+      out.portraitVariants = undefined;
+    } else if (p.portrait) {
+      out.portrait = p.portrait;
+      out.portraitVariants = undefined;
+    }
+    out.links = d.visible.links
+      ? p.links?.length
+        ? p.links
+        : b?.links
+      : (b?.links ?? []).filter(
+          (l) => l.platform !== "github" && l.platform !== "website",
+        );
+    return out;
+  };
+  return {
+    id,
+    group,
+    state: "published",
+    visible: true,
+    displayOrder,
+    content: { en: merged("en"), "zh-TW": merged("zh-TW") },
+  };
+}
+
 /** Avatar uploads are capped at 1 MB (decimal, as elsewhere on the site). */
 export const AVATAR_MAX_BYTES = 1_000_000;
 export async function readAvatar(file: File): Promise<string> {

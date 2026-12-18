@@ -6,11 +6,23 @@ import { useEffect, useState } from "react";
  * Accounts are the lab's existing paper-library accounts; this site never
  * stores or checks passwords itself.
  */
+export type SiteRole = "owner" | "staff" | "member" | "alumni";
 export type SessionUser = {
   username: string;
   display_name: string;
   owner: boolean;
+  /** Website role from the NAS member list (qel-web); absent on older gateways. */
+  role?: SiteRole;
+  /** The member card this account edits, if any. */
+  card?: string | null;
 };
+
+/** Staff tools: the Hub owner and the (at most two) staff seats. */
+export function isStaff(user: SessionUser | null | undefined): boolean {
+  return (
+    !!user && (user.owner || user.role === "owner" || user.role === "staff")
+  );
+}
 export type SessionState =
   | { status: "loading"; user: null }
   | { status: "signed-in"; user: SessionUser }
@@ -60,6 +72,12 @@ export async function refreshSession(
 
 export function setSignedIn(user: SessionUser) {
   set({ status: "signed-in", user });
+}
+
+/** Re-read the account (e.g. after the first profile save created a card). */
+export async function reloadSession(fetchImpl: typeof fetch = fetch) {
+  pending = null;
+  return refreshSession(fetchImpl);
 }
 
 export async function signOut(fetchImpl: typeof fetch = fetch) {

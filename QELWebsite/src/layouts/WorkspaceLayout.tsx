@@ -3,12 +3,15 @@ import { pageIcons } from "../routes/pageIcons";
 import { useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useSession } from "../features/auth/session";
+import { workspaceAllowed } from "../routes/workspaceAccess";
 import { NavigationItem } from "../components/navigation/NavigationItem";
 import { useI18n } from "../i18n/useI18n";
 import {
   WORKSPACE_NAV_GROUPS,
   WORKSPACE_PAGES,
+  routePaths,
 } from "../routes/routeDefinitions";
+
 import { Brand } from "./Brand";
 import { GlobalControls } from "./GlobalControls";
 import { GlobalSearch } from "./GlobalSearch";
@@ -25,11 +28,18 @@ export function WorkspaceLayout() {
         to={`/login?next=${encodeURIComponent(where.pathname + where.search)}`}
       />
     );
+  if (
+    session.status === "signed-in" &&
+    !workspaceAllowed(session.user, where.pathname)
+  )
+    return <Navigate replace to={`${routePaths.noAccess}?why=role`} />;
   return <WorkspaceShell />;
 }
 
 function WorkspaceShell() {
   const { t } = useI18n();
+  const session = useSession();
+  const user = session.status === "signed-in" ? session.user : null;
   const [compact, setCompact] = useState(false);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -122,19 +132,21 @@ function WorkspaceShell() {
               <span className="workspace-sidebar__heading">
                 {t(group.labelKey)}
               </span>
-              {group.pages.map((page) => (
-                <NavigationItem
-                  key={page.id}
-                  title={t(page.titleKey)}
-                  onNavigate={() => setOpenPath(null)}
-                  to={page.path}
-                >
-                  <Icon name={pageIcons[page.id]} />{" "}
-                  <span className="workspace-nav-label">
-                    {t(page.titleKey)}
-                  </span>
-                </NavigationItem>
-              ))}
+              {group.pages
+                .filter((page) => workspaceAllowed(user, page.path))
+                .map((page) => (
+                  <NavigationItem
+                    key={page.id}
+                    title={t(page.titleKey)}
+                    onNavigate={() => setOpenPath(null)}
+                    to={page.path}
+                  >
+                    <Icon name={pageIcons[page.id]} />{" "}
+                    <span className="workspace-nav-label">
+                      {t(page.titleKey)}
+                    </span>
+                  </NavigationItem>
+                ))}
             </div>
           ))}
         </nav>

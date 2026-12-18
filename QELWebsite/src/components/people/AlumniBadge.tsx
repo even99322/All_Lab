@@ -234,6 +234,16 @@ export function AlumniBadge({ record }: { record: PersonRecord }) {
                     {t("alumniPage.cohort", { cohort })}
                   </p>
                 )}
+                {profile.alumniTag?.[locale] && (
+                  <p className="alumni-badge__tag">
+                    {profile.alumniTag[locale]}
+                  </p>
+                )}
+                {profile.affiliation?.[locale] && (
+                  <p className="alumni-badge__now">
+                    {profile.affiliation[locale]}
+                  </p>
+                )}
                 {research.length > 0 && (
                   <button
                     type="button"

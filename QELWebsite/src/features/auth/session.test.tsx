@@ -51,7 +51,10 @@ describe("lab account session through the NAS website gateway", () => {
       calls.push([url, init]);
       return json({ ok: true, user: alice });
     });
-    expect(await hubAuth.signIn("alice", "pw")).toEqual({ ok: true });
+    expect(await hubAuth.signIn("alice", "pw")).toEqual({
+      ok: true,
+      user: alice,
+    });
     expect(calls[0]![0]).toBe("/api/web/login");
     expect(JSON.parse(String(calls[0]![1].body))).toEqual({
       username: "alice",

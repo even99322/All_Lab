@@ -376,3 +376,19 @@
   width: 100%;
   height: 100%;
 }
+
+/* Alumni-account edits: personal tag and current path. */
+.alumni-badge__tag,
+.alumni-badge__now {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.alumni-badge__tag {
+  font-weight: 600;
+}
+.alumni-badge__now {
+  opacity: 0.8;
+}

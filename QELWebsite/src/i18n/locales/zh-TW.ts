@@ -571,7 +571,7 @@ const zhTW = {
     eyebrow: "內部學習入口・開發預覽",
     description: "此工作區目前僅供開發預覽，尚未提供認證或實驗室私有內容。",
     accessLabel: "工作區存取狀態",
-    authNotice: "僅供預覽 · 尚未實作認證",
+    authNotice: "實驗室帳號 · 經實驗室 NAS 登入",
     previewNote: "公開預覽 · 無私有資料",
     "page.dashboard.title": "工作區總覽",
     "page.dashboard.description":

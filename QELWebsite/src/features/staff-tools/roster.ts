@@ -20,6 +20,8 @@ export type RosterStatus = "active" | "suspended" | "alumni";
 export type RosterPerson = {
   id: string;
   name: string;
+  /** Lab account (same as the paper library / platform); signs in to edit this card. */
+  account?: string;
   email: string;
   role: RosterRole;
   status: RosterStatus;
@@ -27,7 +29,19 @@ export type RosterPerson = {
 };
 export type AuditEntry = {
   at: string;
-  action: "add" | "role" | "suspend" | "unsuspend" | "graduate" | "email";
+  action:
+    | "add"
+    | "role"
+    | "suspend"
+    | "unsuspend"
+    | "graduate"
+    | "email"
+    | "account"
+    | "link"
+    | "profile"
+    | "avatar"
+    | "alumni"
+    | "restore";
   personId: string;
   detail: string;
 };
@@ -39,7 +53,8 @@ export const ROSTER_KEY = "qel-roster-preview-v1";
 
 export class RosterError extends Error {
   constructor(
-    public code: "email" | "duplicate" | "seats" | "staff" | "owner" | "state",
+    public code:
+      "email" | "duplicate" | "seats" | "staff" | "owner" | "state" | "account",
   ) {
     super(code);
   }
@@ -53,15 +68,28 @@ const log = (r: Roster, e: Omit<AuditEntry, "at">, at: string): Roster => ({
   audit: [{ ...e, at }, ...r.audit].slice(0, 200),
 });
 
+const ACCOUNT = /^[A-Za-z0-9_.@-]{1,64}$/;
+
 export function addPerson(
   r: Roster,
-  input: { name: string; email: string; role: RosterRole },
+  input: { name: string; email: string; role: RosterRole; account?: string },
   at: string,
   id: string,
 ): Roster {
   const email = input.email.trim().toLowerCase();
-  if (!EMAIL.test(email)) throw new RosterError("email");
-  if (r.people.some((p) => p.email === email))
+  const account = (input.account ?? "").trim();
+  // An email (announcements) or a lab account (sign-in) is needed; both is fine.
+  if (!email && !account) throw new RosterError("email");
+  if (email && !EMAIL.test(email)) throw new RosterError("email");
+  if (account && !ACCOUNT.test(account)) throw new RosterError("account");
+  if (email && r.people.some((p) => p.email === email))
+    throw new RosterError("duplicate");
+  if (
+    account &&
+    r.people.some(
+      (p) => (p.account ?? "").toLowerCase() === account.toLowerCase(),
+    )
+  )
     throw new RosterError("duplicate");
   if (seatsUsed(r) >= SEAT_LIMIT) throw new RosterError("seats");
   if (input.role === "owner") throw new RosterError("owner");
@@ -73,7 +101,8 @@ export function addPerson(
     throw new RosterError("staff");
   const person: RosterPerson = {
     id,
-    name: input.name.trim() || email,
+    name: input.name.trim() || email || account,
+    account,
     email,
     role: input.role,
     status: "active",
@@ -93,12 +122,39 @@ export function setEmail(
   at: string,
 ): Roster {
   const email = value.trim().toLowerCase();
-  if (!EMAIL.test(email)) throw new RosterError("email");
-  if (r.people.some((p) => p.email === email && p.id !== id))
+  if (email && !EMAIL.test(email)) throw new RosterError("email");
+  if (email && r.people.some((p) => p.email === email && p.id !== id))
     throw new RosterError("duplicate");
   return log(
     { ...r, people: r.people.map((p) => (p.id === id ? { ...p, email } : p)) },
     { action: "email", personId: id, detail: email },
+    at,
+  );
+}
+
+export function setAccount(
+  r: Roster,
+  id: string,
+  value: string,
+  at: string,
+): Roster {
+  const account = value.trim();
+  if (account && !ACCOUNT.test(account)) throw new RosterError("account");
+  if (
+    account &&
+    r.people.some(
+      (p) =>
+        p.id !== id &&
+        (p.account ?? "").toLowerCase() === account.toLowerCase(),
+    )
+  )
+    throw new RosterError("duplicate");
+  return log(
+    {
+      ...r,
+      people: r.people.map((p) => (p.id === id ? { ...p, account } : p)),
+    },
+    { action: "account", personId: id, detail: account || "—" },
     at,
   );
 }

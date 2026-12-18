@@ -1,4 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { isStaff, useSession } from "../auth/session";
+import {
+  WebDataError,
+  webData,
+  type ServerAudit,
+  type ServerRosterPerson,
+} from "../../services/webData";
 import { Link } from "react-router-dom";
 import { Breadcrumb } from "../../components/navigation/Breadcrumb";
 import { Dialog } from "../../components/feedback/Dialog";
@@ -18,6 +25,7 @@ import {
   saveRoster,
   seatsUsed,
   seedRoster,
+  setAccount,
   setEmail,
   setRole,
   setSuspended,
@@ -47,13 +55,46 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
       ),
     [locale],
   );
-  const [roster, setRoster] = useState<Roster>(() => loadRoster(seed));
+  const session = useSession();
+  const server = session.status === "signed-in" && isStaff(session.user);
+  const [roster, setRoster] = useState<Roster>(() =>
+    server ? { people: [], audit: [] } : loadRoster(seed),
+  );
+  const [revision, setRevision] = useState(0);
+  const [loadState, setLoadState] = useState<
+    "idle" | "loading" | "ready" | "failed"
+  >("idle");
+  const [alumniAccount, setAlumniAccount] = useState("qelgradduated");
   const [form, setForm] = useState<{
     name: string;
     email: string;
+    account: string;
     role: RosterRole;
-  }>({ name: "", email: "", role: "member" });
+  }>({ name: "", email: "", account: "", role: "member" });
   const [emails, setEmails] = useState<Record<string, string>>({});
+  const [accounts, setAccounts] = useState<Record<string, string>>({});
+  const auditFrom = (entries: ServerAudit[]) =>
+    entries.map((a) => ({
+      at: a.at,
+      action: a.action as Roster["audit"][number]["action"],
+      personId: a.target,
+      detail: `${a.by} · ${a.detail}`,
+    }));
+  const loadServer = () =>
+    Promise.all([webData.roster(), webData.audit().catch(() => null)]).then(
+      ([r, a]) => {
+        setRoster({ people: r.people, audit: a ? auditFrom(a.entries) : [] });
+        setRevision(r.revision);
+        if (r.alumniAccount) setAlumniAccount(r.alumniAccount);
+        setLoadState("ready");
+      },
+    );
+  useEffect(() => {
+    if (!server || loadState !== "idle") return;
+    queueMicrotask(() => setLoadState("loading"));
+    loadServer().catch(() => setLoadState("failed"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [server, loadState]);
   const [message, setMessage] = useState<{
     tone: "ok" | "error";
     text: string;
@@ -76,8 +117,12 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
     const map: Record<string, [string, string]> = {
       email: ["Enter a valid email.", "請輸入正確的 Email。"],
       duplicate: [
-        "This email is already on the list.",
-        "這個 Email 已在名單中。",
+        "This email or account is already on the list.",
+        "這個 Email 或帳號已在名單中。",
+      ],
+      account: [
+        "Accounts use letters, digits and . _ @ - only.",
+        "帳號只能有英文、數字與 . _ @ -。",
       ],
       seats: [
         `All ${SEAT_LIMIT} seats are in use.`,
@@ -99,6 +144,40 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
     return copy(...map[code]!);
   };
   const apply = (make: () => Roster, ok: string) => {
+    if (server) {
+      let next: Roster;
+      try {
+        next = make();
+      } catch (e) {
+        setMessage({ tone: "error", text: errorText(e) });
+        return false;
+      }
+      const people: ServerRosterPerson[] = next.people
+        .filter((p) => p.role !== "owner")
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          account: p.account ?? "",
+          email: p.email,
+          role: p.role === "staff" ? "staff" : "member",
+          status: p.status,
+          announcementEmail: p.announcementEmail,
+        }));
+      webData
+        .saveRoster(revision, people)
+        .then(() => loadServer())
+        .then(() => setMessage({ tone: "ok", text: ok }))
+        .catch((e: unknown) =>
+          setMessage({
+            tone: "error",
+            text:
+              e instanceof WebDataError
+                ? e.message
+                : copy("Could not save.", "儲存失敗。"),
+          }),
+        );
+      return true;
+    }
     try {
       const next = make();
       if (!saveRoster(next)) throw new Error("storage");
@@ -158,17 +237,27 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
                 "一次把成員改為校友。論文、日誌與作者紀錄都會保留。",
               )
             : copy(
-                "Add an email before someone can sign in. No self sign-up.",
-                "成員要先由工作人員把 Email 加入名單，才能登入；不開放自行註冊。",
+                "Lab accounts are matched to their card at first sign-in (by name). Fill in an account here when it does not match; suspended or graduated accounts cannot sign in to the website.",
+                "實驗室帳號第一次登入時會依名字自動對到卡片；對不到的在這裡填帳號。停權或已轉校友的帳號不能登入網站。",
               )}
         </p>
       </header>
       <p className="staff-banner">
         <Icon name="shield" />
-        {copy(
-          "Local preview: the allowlist and passwords are handled by the sign-in backend (a senior member). Until it is connected, changes stay in this browser only.",
-          "本機預覽：白名單與帳號密碼由登入後端（學長）負責。接上之前，這裡的修改只存在這個瀏覽器。",
-        )}
+        {server
+          ? loadState === "failed"
+            ? copy(
+                "The NAS website service did not answer. Reload to try again.",
+                "NAS 的網站服務沒有回應，請重新整理再試。",
+              )
+            : copy(
+                `Saved on the lab NAS. Accounts are the lab accounts (paper library); a person signs in with theirs to edit their own card. The shared alumni account is ${alumniAccount}.`,
+                `存在實驗室 NAS。帳號就是實驗室帳號（跟論文庫同一組），本人登入後只能改自己的卡片；校友共用帳號是 ${alumniAccount}。`,
+              )
+          : copy(
+              "Not signed in as staff: changes stay in this browser only.",
+              "目前不是以工作人員登入：這裡的修改只存在這個瀏覽器。",
+            )}
       </p>
 
       <dl className="staff-stats">
@@ -210,7 +299,7 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
                 copy("Added to the allowlist.", "已加入名單。"),
               )
             )
-              setForm({ name: "", email: "", role: "member" });
+              setForm({ name: "", email: "", account: "", role: "member" });
           }}
         >
           <h2>{copy("Add to allowlist", "加入名單")}</h2>
@@ -222,10 +311,17 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
             />
           </label>
           <label>
+            <span>{copy("Lab account", "實驗室帳號")}</span>
+            <input
+              value={form.account}
+              autoComplete="off"
+              onChange={(e) => setForm({ ...form, account: e.target.value })}
+            />
+          </label>
+          <label>
             <span>Email</span>
             <input
               type="email"
-              required
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
             />
@@ -266,6 +362,46 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
               </div>
               {mode === "members" ? (
                 <div className="staff-controls">
+                  <label className="staff-email">
+                    <span className="sr-only">
+                      {copy("Lab account", "實驗室帳號")}
+                    </span>
+                    <input
+                      placeholder={copy("Lab account", "實驗室帳號")}
+                      autoComplete="off"
+                      value={accounts[p.id] ?? p.account ?? ""}
+                      onChange={(e) =>
+                        setAccounts({ ...accounts, [p.id]: e.target.value })
+                      }
+                    />
+                  </label>
+                  {(accounts[p.id] ?? p.account ?? "") !==
+                    (p.account ?? "") && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        if (
+                          apply(
+                            () =>
+                              setAccount(
+                                roster,
+                                p.id,
+                                accounts[p.id] ?? "",
+                                now(),
+                              ),
+                            copy("Account saved.", "已儲存帳號。"),
+                          )
+                        )
+                          setAccounts((a) => {
+                            const rest = { ...a };
+                            delete rest[p.id];
+                            return rest;
+                          });
+                      }}
+                    >
+                      {copy("Save", "儲存")}
+                    </Button>
+                  )}
                   <label className="staff-email">
                     <span className="sr-only">Email</span>
                     <input
@@ -359,7 +495,9 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
       {mode === "graduation" && alumni.length > 0 && (
         <section className="staff-card" aria-labelledby="staff-alumni">
           <h2 id="staff-alumni">
-            {copy("Moved to alumni in this preview", "這次預覽中已轉為校友")}
+            {server
+              ? copy("Moved to alumni", "已轉為校友")
+              : copy("Moved to alumni in this preview", "這次預覽中已轉為校友")}
           </h2>
           <ul className="staff-plain">
             {alumni.map((p) => (
@@ -387,6 +525,12 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
                       unsuspend: copy("Restored", "恢復"),
                       graduate: copy("Graduated", "轉校友"),
                       email: "Email",
+                      account: copy("Account", "帳號"),
+                      link: copy("Linked", "綁定帳號"),
+                      profile: copy("Profile", "個人設定"),
+                      avatar: copy("Photo", "頭像"),
+                      alumni: copy("Alumni card", "校友卡片"),
+                      restore: copy("Restored", "還原"),
                     }[a.action]
                   }
                 </span>

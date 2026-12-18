@@ -1,4 +1,6 @@
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useSession } from "../auth/session";
+import { WebDataError, webData } from "../../services/webData";
 import { Link } from "react-router-dom";
 import { Breadcrumb } from "../../components/navigation/Breadcrumb";
 import { Icon } from "../../components/primitives/Icon";
@@ -14,6 +16,7 @@ import {
   changedFields,
   emptyFields,
   loadStore,
+  normalize,
   sameFields,
   saveCard,
   validate,
@@ -50,7 +53,48 @@ export function AlumniEditorPage() {
       }),
     [locale],
   );
-  const [store, setStore] = useState<AlumniStore>(() => loadStore());
+  const session = useSession();
+  const user = session.status === "signed-in" ? session.user : null;
+  const server =
+    !!user &&
+    (user.role === "alumni" ||
+      user.role === "staff" ||
+      user.role === "owner" ||
+      user.owner);
+  const [store, setStore] = useState<AlumniStore>(() =>
+    server ? {} : loadStore(),
+  );
+  const [serverVersions, setServerVersions] = useState<Record<string, number>>(
+    {},
+  );
+  const [serverState, setServerState] = useState<
+    "idle" | "loading" | "ready" | "failed"
+  >("idle");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!server || serverState !== "idle") return;
+    queueMicrotask(() => setServerState("loading"));
+    webData
+      .alumni()
+      .then((r) => {
+        const next: AlumniStore = {};
+        const vers: Record<string, number> = {};
+        for (const [id, e] of Object.entries(r.cards)) {
+          vers[id] = e.version;
+          if (!e.current) continue;
+          next[id] = {
+            current: e.current,
+            versions: e.versions
+              .filter((v) => v.fields)
+              .map((v) => ({ at: v.at, fields: v.fields! })),
+          };
+        }
+        setStore(next);
+        setServerVersions(vers);
+        setServerState("ready");
+      })
+      .catch(() => setServerState("failed"));
+  }, [server, serverState]);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<AlumniFields | null>(null);
@@ -104,6 +148,24 @@ export function AlumniEditorPage() {
       );
       return;
     }
+    if (server && selected) {
+      setBusy(true);
+      webData
+        .uploadAlumniPhoto(selected.id, file)
+        .then((r) => {
+          setPhotoError("");
+          update({ photo: r.url });
+        })
+        .catch((e: unknown) =>
+          setPhotoError(
+            e instanceof WebDataError
+              ? e.message
+              : copy("Upload failed.", "上傳失敗。"),
+          ),
+        )
+        .finally(() => setBusy(false));
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       setPhotoError("");
@@ -113,6 +175,44 @@ export function AlumniEditorPage() {
   };
   const save = () => {
     if (!selected || !draft || issues.length) return;
+    if (server) {
+      setBusy(true);
+      webData
+        .saveAlumni(
+          selected.id,
+          normalize(draft),
+          serverVersions[selected.id] ?? 0,
+        )
+        .then((r) => {
+          const e = r.entry;
+          setServerVersions((v) => ({ ...v, [selected.id]: e.version }));
+          setStore((st) => ({
+            ...st,
+            [selected.id]: {
+              current: e.current,
+              versions: e.versions
+                .filter((v) => v.fields)
+                .map((v) => ({ at: v.at, fields: v.fields! })),
+            },
+          }));
+          setDraft(structuredClone(e.current));
+          setStatus(
+            copy(
+              "Saved to the lab NAS. The previous version was kept; the public card updates after a reload.",
+              "已存到實驗室 NAS，舊版已保留；公開卡片重新整理後就會更新。",
+            ),
+          );
+        })
+        .catch((e: unknown) =>
+          setStatus(
+            e instanceof WebDataError
+              ? e.message
+              : copy("Could not save.", "儲存失敗。"),
+          ),
+        )
+        .finally(() => setBusy(false));
+      return;
+    }
     const next = saveCard(store, selected.id, selected.base, draft);
     if (!writeStore(next)) {
       setStatus(
@@ -175,13 +275,24 @@ export function AlumniEditorPage() {
           <Icon name="shield" />
           <div>
             <strong>
-              {copy("Shared alumni account", "校友共用帳號")} · {ACCOUNT}
+              {copy("Shared alumni account", "校友共用帳號")} ·{" "}
+              {user?.role === "alumni" ? user.username : ACCOUNT}
             </strong>
             <span>
-              {copy(
-                "Local preview — sign-in is not connected; changes stay in this browser.",
-                "本機預覽：尚未接上登入，修改只存在這個瀏覽器。",
-              )}
+              {server
+                ? serverState === "failed"
+                  ? copy(
+                      "The NAS website service did not answer. Reload to try again.",
+                      "NAS 的網站服務沒有回應，請重新整理再試。",
+                    )
+                  : copy(
+                      `Signed in as ${user!.username}. Changes are saved to the lab NAS; every save keeps the previous version.`,
+                      `已登入：${user!.username}。修改會存到實驗室 NAS，每次儲存都保留舊版。`,
+                    )
+                : copy(
+                    "Not signed in — changes stay in this browser. Sign in with the shared alumni account to save.",
+                    "尚未登入：修改只存在這個瀏覽器。用校友共用帳號登入後才會存到 NAS。",
+                  )}
             </span>
           </div>
         </div>
@@ -416,7 +527,10 @@ export function AlumniEditorPage() {
                   </p>
                 )}
                 <div className="alumni-actions">
-                  <button type="submit" disabled={!dirty || issues.length > 0}>
+                  <button
+                    type="submit"
+                    disabled={busy || !dirty || issues.length > 0}
+                  >
                     {copy("Save", "儲存")}
                   </button>
                   <button

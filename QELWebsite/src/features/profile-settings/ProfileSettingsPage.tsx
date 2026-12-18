@@ -7,12 +7,18 @@ import { Dialog } from "../../components/feedback/Dialog";
 import { Icon } from "../../components/primitives/Icon";
 import { MemberFlipCard } from "../../components/people/MemberFlipCard";
 import { useUnsavedLinks } from "../workspace-prototype/useUnsavedLinks";
+import { reloadSession, useSession } from "../auth/session";
+import { alumniMembers, currentMembers } from "../../content/members";
+import { WebDataError, webData } from "../../services/webData";
 import {
+  draftFromRecord,
   emptyRecord,
+  mergeProfile,
   readProfile,
   saveProfile,
   readAvatar,
   previewRecord,
+  validateProfile,
   PROFILE_KEY,
   ProfileError,
   stages,
@@ -36,19 +42,85 @@ export default function ProfileSettingsPage() {
   const { locale, t } = useI18n(),
     zh = locale === "zh-TW",
     copy = (en: string, tw: string) => (zh ? tw : en);
+  const session = useSession(),
+    user = session.status === "signed-in" ? session.user : null,
+    server = !!user,
+    alumniAccount = user?.role === "alumni";
   const [loaded] = useState(initial),
     [saved, setSaved] = useState<ProfileRecord>(loaded.record),
     [draft, setDraft] = useState<ProfileDraft>(loaded.record.data),
     [error, setError] = useState(loaded.error),
     [notice, setNotice] = useState(""),
     [uploading, setUploading] = useState(false),
-    [confirm, setConfirm] = useState<"" | "restore" | "clear">("");
+    [confirm, setConfirm] = useState<"" | "restore" | "clear">(""),
+    [serverMsg, setServerMsg] = useState(""),
+    [remote, setRemote] = useState<"idle" | "loading" | "ready" | "failed">(
+      "idle",
+    ),
+    [card, setCard] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null),
     uploadGeneration = useRef(0);
+  const base = useMemo(
+    () =>
+      [...currentMembers, ...alumniMembers].find((r) => r.id === card) ?? null,
+    [card],
+  );
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved.data),
     navigation = useUnsavedLinks(dirty),
-    blocked = error === "corrupt" || error === "version";
-  const card = useMemo(() => previewRecord(draft, zh), [draft, zh]);
+    blocked =
+      (!server && (error === "corrupt" || error === "version")) ||
+      alumniAccount ||
+      (server && remote !== "ready"),
+    canSave = dirty || (server && remote === "ready" && saved.revision === 0);
+  const preview = useMemo(() => {
+    if (!server) return previewRecord(draft, zh);
+    try {
+      return mergeProfile(
+        base,
+        { ...draft, name: draft.name || (zh ? "你的姓名" : "Your name") },
+        card ?? "profile-preview",
+        base?.group ?? (draft.stage === "alumni" ? "alumni" : draft.stage),
+        0,
+      );
+    } catch {
+      return previewRecord(draft, zh);
+    }
+  }, [server, draft, zh, base, card]);
+  // Signed in: load the saved settings from the NAS, or start from the current card.
+  useEffect(() => {
+    if (!user || user.role === "alumni" || remote !== "idle") return;
+    queueMicrotask(() => setRemote("loading"));
+    webData
+      .profile()
+      .then((r) => {
+        setCard(r.card);
+        const baseCard =
+          [...currentMembers, ...alumniMembers].find((x) => x.id === r.card) ??
+          null;
+        const rec: ProfileRecord = r.record
+          ? {
+              schemaVersion: 1,
+              revision: r.record.revision,
+              updatedAt: r.record.updatedAt,
+              data: r.record.data,
+            }
+          : {
+              schemaVersion: 1,
+              revision: 0,
+              updatedAt: "",
+              data: draftFromRecord(baseCard, user.display_name),
+            };
+        setSaved(rec);
+        setDraft(rec.data);
+        setError("");
+        setRemote("ready");
+      })
+      .catch((e: unknown) => {
+        setServerMsg(e instanceof WebDataError ? e.message : "");
+        setError("server");
+        setRemote("failed");
+      });
+  }, [user, remote]);
   const closeConfirm = useCallback(() => setConfirm(""), []);
   useEffect(
     () => () => {
@@ -57,6 +129,7 @@ export default function ProfileSettingsPage() {
     [],
   );
   useEffect(() => {
+    if (server) return;
     const changed = (e: StorageEvent) => {
       if (e.key === PROFILE_KEY || e.key === null) {
         setError("conflict");
@@ -65,7 +138,7 @@ export default function ProfileSettingsPage() {
     };
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
-  }, []);
+  }, [server]);
   const edit = (key: keyof Omit<ProfileDraft, "visible">, value: string) => {
     setDraft((d) => ({ ...d, [key]: value }));
     setNotice("");
@@ -75,6 +148,13 @@ export default function ProfileSettingsPage() {
     setNotice("");
   };
   const restore = () => {
+    if (server) {
+      setDraft(saved.data);
+      setError("");
+      setConfirm("");
+      setNotice(copy("Saved version restored.", "已還原儲存的版本。"));
+      return;
+    }
     try {
       const next = readProfile();
       uploadGeneration.current++;
@@ -89,6 +169,12 @@ export default function ProfileSettingsPage() {
     }
   };
   const issue: Record<string, string> = {
+    server:
+      serverMsg ||
+      copy(
+        "The NAS website service did not answer. Try again later.",
+        "NAS 的網站服務沒有回應，請稍後再試。",
+      ),
     validation: copy(
       "Check your name, email, HTTPS links and years. Graduation cannot precede the year joined.",
       "請確認姓名、信箱、HTTPS 連結與年份；畢業年份不可早於加入年份。",
@@ -158,19 +244,84 @@ export default function ProfileSettingsPage() {
           )}
         </p>
       </header>
-      <p className="profile-settings__notice">
-        <span>LOCAL PROTOTYPE</span>
-        {copy(
-          "A preview of future signed-in settings. Saved only in this browser; no account is signed in and the public People page is not changed.",
-          "這是未來登入後設定的雛形，目前僅儲存在此瀏覽器；未建立登入身分，也不會更新公開成員頁。",
-        )}
-      </p>
+      {server ? (
+        <p className="profile-settings__notice">
+          <span>{alumniAccount ? "ALUMNI ACCOUNT" : "SIGNED IN"}</span>
+          {alumniAccount
+            ? copy(
+                "The shared alumni account edits alumni cards only (Administration → Alumni cards).",
+                "校友共用帳號只能改校友卡片（管理 → 校友卡片）。",
+              )
+            : copy(
+                `Signed in as ${user!.display_name || user!.username}. Saving updates your card on the public People page.`,
+                `已登入：${user!.display_name || user!.username}。儲存後會更新公開成員頁上你的卡片。`,
+              ) +
+              (remote === "ready" && !card
+                ? copy(
+                    " You have no member card yet; your first save creates one.",
+                    "你還沒有成員卡片，第一次儲存就會建立。",
+                  )
+                : "")}
+        </p>
+      ) : (
+        <p className="profile-settings__notice">
+          <span>LOCAL PROTOTYPE</span>
+          {copy(
+            "Not signed in: saved only in this browser, and the public People page is not changed. Sign in to save to your card.",
+            "尚未登入：只會儲存在這個瀏覽器，也不會更新公開成員頁。登入後才會存到你的成員卡片。",
+          )}
+        </p>
+      )}
       <div className="profile-settings__layout">
         <form
           className="profile-settings__form"
           onSubmit={(e) => {
             e.preventDefault();
             setNotice("");
+            if (server) {
+              let valid: ProfileDraft;
+              try {
+                valid = validateProfile(draft);
+              } catch {
+                setError("validation");
+                return;
+              }
+              const hadCard = !!card;
+              void webData
+                .saveProfile(saved.revision, valid)
+                .then((r) => {
+                  const next: ProfileRecord = {
+                    schemaVersion: 1,
+                    revision: r.record.revision,
+                    updatedAt: r.record.updatedAt,
+                    data: r.record.data,
+                  };
+                  setSaved(next);
+                  setDraft(next.data);
+                  setCard(r.card);
+                  setError("");
+                  setNotice(
+                    copy(
+                      "Saved. Your card on the People page shows it after a reload.",
+                      "已儲存。成員頁重新整理後就會看到你的卡片更新。",
+                    ),
+                  );
+                  if (!hadCard) void reloadSession();
+                })
+                .catch((problem: unknown) => {
+                  if (problem instanceof WebDataError) {
+                    setServerMsg(problem.message);
+                    setError(
+                      problem.reason === "conflict"
+                        ? "conflict"
+                        : problem.reason === "validation"
+                          ? "validation"
+                          : "server",
+                    );
+                  } else setError("server");
+                });
+              return;
+            }
             try {
               const next = saveProfile(draft, saved.revision);
               setSaved(next);
@@ -210,10 +361,15 @@ export default function ProfileSettingsPage() {
               <div>
                 <strong>{copy("Profile photo", "個人頭像")}</strong>
                 <p>
-                  {copy(
-                    "PNG / JPEG / WebP · up to 512 KiB. Stored locally.",
-                    "PNG／JPEG／WebP · 最多 512 KiB，僅本機儲存。",
-                  )}
+                  {server
+                    ? copy(
+                        "PNG / JPEG / WebP · up to 1 MB. Uploaded to the lab NAS.",
+                        "PNG／JPEG／WebP · 最多 1 MB，上傳到實驗室 NAS。",
+                      )
+                    : copy(
+                        "PNG / JPEG / WebP · up to 1 MB. Stored locally.",
+                        "PNG／JPEG／WebP · 最多 1 MB，僅本機儲存。",
+                      )}
                 </p>
                 <div className="profile-settings__photo-actions">
                   <Button
@@ -253,6 +409,11 @@ export default function ProfileSettingsPage() {
                     const generation = ++uploadGeneration.current;
                     setUploading(true);
                     void readAvatar(file)
+                      .then((data) =>
+                        server
+                          ? webData.uploadAvatar(file).then((r) => r.url)
+                          : data,
+                      )
                       .then((data) => {
                         if (generation === uploadGeneration.current) {
                           edit("avatar", data);
@@ -343,10 +504,15 @@ export default function ProfileSettingsPage() {
               </h2>
             </div>
             <p className="profile-settings__hint">
-              {copy(
-                "Your name, alternative name, stage and program remain visible in this preview. These switches do not publish anything.",
-                "姓名、其他姓名、身分與學程固定顯示於預覽；以下開關只控制預覽內容，不代表發布。",
-              )}
+              {server
+                ? copy(
+                    "Your name, alternative name, stage and program are always shown. These switches decide what else your public card shows.",
+                    "姓名、其他姓名、身分與學程一定會顯示；以下開關決定公開名片還顯示哪些。",
+                  )
+                : copy(
+                    "Your name, alternative name, stage and program remain visible in this preview. These switches do not publish anything.",
+                    "姓名、其他姓名、身分與學程固定顯示於預覽；以下開關只控制預覽內容，不代表發布。",
+                  )}
             </p>
             <div className="profile-settings__visibility">
               {(
@@ -388,8 +554,10 @@ export default function ProfileSettingsPage() {
             )}
             {notice && <p role="status">{notice}</p>}
             <div className="profile-settings__save-actions">
-              <Button type="submit" disabled={uploading || blocked || !dirty}>
-                {copy("Save local draft", "儲存本機草稿")}
+              <Button type="submit" disabled={uploading || blocked || !canSave}>
+                {server
+                  ? copy("Save", "儲存")
+                  : copy("Save local draft", "儲存本機草稿")}
               </Button>
               <Button
                 variant="outline"
@@ -407,7 +575,11 @@ export default function ProfileSettingsPage() {
                         dateStyle: "short",
                         timeStyle: "short",
                       }).format(new Date(saved.updatedAt))
-                    : copy("No saved draft yet", "尚未儲存草稿")}
+                    : server
+                      ? remote === "loading"
+                        ? copy("Loading…", "讀取中…")
+                        : copy("Not saved yet", "還沒儲存過")
+                      : copy("No saved draft yet", "尚未儲存草稿")}
               </span>
             </div>
           </div>
@@ -427,13 +599,18 @@ export default function ProfileSettingsPage() {
             </p>
           </div>
           <MemberFlipCard
-            record={card}
+            record={preview}
             category={copy("Preview", "預覽")}
             position={1}
           />
           <p className="profile-settings__preview-note">
             <Icon name="eye" />
-            {copy("Preview only · not published", "僅供預覽 · 尚未公開")}
+            {server
+              ? copy(
+                  "Shown on the People page after saving",
+                  "儲存後會顯示在成員頁",
+                )
+              : copy("Preview only · not published", "僅供預覽 · 尚未公開")}
           </p>
         </aside>
       </div>
