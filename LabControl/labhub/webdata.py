@@ -115,7 +115,7 @@ class WebData:
     def _write(self, rel: str, obj: Any) -> None:
         f = self.root / rel
         if not self.root.is_dir():
-            raise DataError(503, "NAS 還沒掛上網站資料夾的 edits/（用新的 docker-compose.yml 重新建置）", "storage")
+            raise DataError(503, "NAS 還沒掛上網站資料夾的 edits/（Hub 更新到 1.0.73 以上，控制代理約 1 分鐘內會自動掛上）", "storage")
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
             tmp = f.with_name(f".{f.name}.{secrets.token_hex(4)}.tmp")
@@ -361,7 +361,7 @@ class WebData:
         name = f"{slug}-{hashlib.sha256(raw).hexdigest()[:16]}.{kind}"
         f = self.root / "media" / name
         if not self.root.is_dir():
-            raise DataError(503, "NAS 還沒掛上網站資料夾的 edits/（用新的 docker-compose.yml 重新建置）", "storage")
+            raise DataError(503, "NAS 還沒掛上網站資料夾的 edits/（Hub 更新到 1.0.73 以上，控制代理約 1 分鐘內會自動掛上）", "storage")
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
             if not f.exists():

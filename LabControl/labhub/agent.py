@@ -528,6 +528,134 @@ class Agent:
             log.warning("Tunnel 容器處理失敗：%s", e)
         return ""
 
+    # ---- 1.0.73：Hub 發佈時一起套用容器設定（不用再手動換 docker-compose.yml、按「建置」）-----------------
+    TUNNEL_IMAGE = "cloudflare/cloudflared:latest"
+    TUNNEL_CMD = ["tunnel", "--no-autoupdate", "run", "--token-file", "/tunnel/token"]
+
+    @staticmethod
+    def _mount_src(info: Dict[str, Any], dest: str) -> str:
+        for m in info.get("Mounts") or []:
+            if m.get("Destination") == dest:
+                return str(m.get("Source") or "")
+        return ""
+
+    @staticmethod
+    def _add_bind(info: Dict[str, Any], src: str, dest: str, ro: bool = False) -> None:
+        hc = info.setdefault("HostConfig", {})
+        if hc.get("Mounts"):
+            hc["Mounts"] = list(hc["Mounts"]) + [{"Type": "bind", "Source": src, "Target": dest, "ReadOnly": ro}]
+        else:
+            hc["Binds"] = list(hc.get("Binds") or []) + [f"{src}:{dest}" + (":ro" if ro else "")]
+
+    def _mkdir_on_host(self, parent: str, name: str, image: str) -> None:
+        """在 NAS 上建資料夾（Synology 不會自動建不存在的掛載資料夾）：開一個用完就刪的小容器。"""
+        spec = {"Image": image, "Cmd": ["python", "-c", "import os,sys;os.makedirs(sys.argv[1],exist_ok=True)",
+                                        "/p/" + name],
+                "HostConfig": {"Binds": [f"{parent}:/p"], "RestartPolicy": {"Name": "no"}}}
+        nm = "qel-mkdir-" + uuid.uuid4().hex[:6]
+        st, data = self.docker.req("POST", f"/containers/create?name={nm}", spec)
+        cid = self.docker._ok(st, data, "建立資料夾")["Id"]
+        try:
+            self.docker.start(cid)
+            self.docker.req("POST", f"/containers/{cid}/wait", timeout=60)
+        finally:
+            self.docker.remove(cid)
+
+    def _recreate(self, name: str, old: Dict[str, Any], new: Dict[str, Any]) -> None:
+        """用新設定重建；失敗就用原本的設定建回去。"""
+        try:
+            cid = self.docker.recreate(name, new)
+        except DockerError as e:
+            log.warning("重建 %s 失敗（%s），改回原本的設定", name, e)
+            if self.docker.inspect(name) is None:
+                cid = self.docker.recreate(name, dict(old, Id="-"))
+            else:
+                raise
+        self.docker.start(cid)
+
+    def reconcile_once(self) -> List[str]:
+        """1.0.73：把 compose 該有、但 NAS 上還是舊設定的容器補齊。回傳改了哪些。
+        - qel-web：掛上網站資料夾的 edits/（可寫）、校友共用帳號設定
+        - qel-tunnel：沒有就建立；舊的（token 寫在環境變數）改成讀 Hub 存的 data/tunnel/token
+        - qel-indexer：紀錄改用 json-file（Synology 的紀錄資料庫被鎖住時容器會起不來）"""
+        if os.environ.get("AGENT_RECONCILE", "1") == "0":
+            return []
+        import copy
+        done: List[str] = []
+        web_name = getattr(self.cfg, "webgate_container", "")
+        web = self.docker.inspect(web_name) if web_name else None
+        if web:
+            content = self._mount_src(web, "/content")
+            if content and not self._mount_src(web, "/edits"):
+                image = (web.get("Config") or {}).get("Image") or "python:3.12-slim"
+                self._mkdir_on_host(content, "edits", image)
+                new = copy.deepcopy(web)
+                self._add_bind(new, content.rstrip("/") + "/edits", "/edits")
+                env = list((new.get("Config") or {}).get("Env") or [])
+                if not any(e.startswith("WEBGATE_ALUMNI_ACCOUNT=") for e in env):
+                    env.append("WEBGATE_ALUMNI_ACCOUNT=qelgradduated")
+                new.setdefault("Config", {})["Env"] = env
+                self._recreate(web_name, web, new)
+                done.append("web")
+                log.info("已幫 %s 掛上 %s/edits", web_name, content)
+                web = self.docker.inspect(web_name) or web
+        tun_name = getattr(self.cfg, "tunnel_container", "")
+        hub = self.docker.inspect(self.cfg.container)
+        data_src = self._mount_src(hub, "/data") if hub else ""
+        token = self.cfg.hub_dir / "data" / "tunnel" / "token"
+        if tun_name and data_src and token.is_file() and web:
+            tun = self.docker.inspect(tun_name)
+            if tun is None:
+                nets = (web.get("NetworkSettings") or {}).get("Networks") or {}
+                labels = {k: v for k, v in ((web.get("Config") or {}).get("Labels") or {}).items()
+                          if k == "com.docker.compose.project"}
+                if labels:
+                    labels["com.docker.compose.service"] = "tunnel"
+                spec: Dict[str, Any] = {
+                    "Image": self.TUNNEL_IMAGE, "Cmd": self.TUNNEL_CMD, "User": "0:0", "Labels": labels,
+                    "HostConfig": {"Binds": [f"{data_src.rstrip('/')}/tunnel:/tunnel:ro"],
+                                   "RestartPolicy": {"Name": "unless-stopped"},
+                                   "LogConfig": {"Type": "json-file", "Config": {"max-size": "5m", "max-file": "2"}}}}
+                if nets:
+                    spec["NetworkingConfig"] = {"EndpointsConfig": {next(iter(nets)): {"Aliases": ["tunnel"]}}}
+                st, data = self.docker.req("POST", f"/containers/create?name={urllib.parse.quote(tun_name)}", spec)
+                if st == 404:                                   # 還沒有映像
+                    self.docker.pull(self.TUNNEL_IMAGE, lambda _l: None)
+                    st, data = self.docker.req("POST", f"/containers/create?name={urllib.parse.quote(tun_name)}", spec)
+                self.docker.start(self.docker._ok(st, data, "建立 Tunnel 容器")["Id"])
+                done.append("tunnel")
+                log.info("已建立 %s", tun_name)
+            elif "--token-file" not in ((tun.get("Config") or {}).get("Cmd") or []):
+                new = copy.deepcopy(tun)
+                new.setdefault("Config", {})["Cmd"] = self.TUNNEL_CMD
+                new["Config"]["User"] = "0:0"
+                new["Config"]["Env"] = [e for e in new["Config"].get("Env") or [] if not e.startswith("TUNNEL_TOKEN=")]
+                if not self._mount_src(tun, "/tunnel"):
+                    self._add_bind(new, f"{data_src.rstrip('/')}/tunnel", "/tunnel", ro=True)
+                self._recreate(tun_name, tun, new)
+                done.append("tunnel")
+                log.info("已把 %s 改成讀 Hub 存的 token", tun_name)
+        ix_name = self.cfg.indexer_container
+        ix = self.docker.inspect(ix_name) if ix_name else None
+        if ix and ((ix.get("HostConfig") or {}).get("LogConfig") or {}).get("Type") not in ("json-file", "local"):
+            new = copy.deepcopy(ix)
+            new.setdefault("HostConfig", {})["LogConfig"] = {"Type": "json-file",
+                                                             "Config": {"max-size": "10m", "max-file": "3"}}
+            self._recreate(ix_name, ix, new)
+            done.append("indexer")
+            log.info("已把 %s 的紀錄改成 json-file", ix_name)
+        self.reconciled = {"time": time.time(), "changed": done}
+        return done
+
+    def reconcile_loop(self, every: float = 600.0) -> None:
+        time.sleep(45)
+        while True:
+            try:
+                self.reconcile_once()
+            except Exception as e:  # noqa: BLE001
+                log.warning("套用容器設定：%s", e)
+            time.sleep(every)
+
     def heal_loop(self, every: float = 15.0) -> None:
         time.sleep(30)
         n = 0
@@ -1487,6 +1615,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     srv, agent = make_agent_server(cfg, a.host, a.port)
     threading.Thread(target=agent.netacct_loop, name="netacct", daemon=True).start()   # 1.0.37
     threading.Thread(target=agent.heal_loop, name="heal", daemon=True).start()         # 1.0.70
+    threading.Thread(target=agent.reconcile_loop, name="reconcile", daemon=True).start()  # 1.0.73
     log.info("Hub 控制代理 %s 啟動：http://%s:%d/（Hub 容器 %s，資料夾 %s，Docker %s）", __version__, a.host, a.port,
              cfg.container, cfg.hub_dir, cfg.docker_host)
     try:

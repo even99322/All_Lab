@@ -159,7 +159,7 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
   audit.jsonl           誰在什麼時候改了什麼
 ```
 
-1. Hub 更新到 1.0.71，用新的 `docker-compose.yml` 重新「建置」（`edits` 資料夾沒有會自動建立）。
+1. Hub 更新到 1.0.73 以上：控制代理會自動建立 `edits/` 並掛到 qel-web（不用換 compose、不用「建置」）。
 2. 控制台抓 `qelweb` 0.2.0 以上。
 3. 帳號就是論文庫的帳號：成員第一次登入網站時，顯示名稱跟 `site/content.json` 裡的卡片同名就自動對上；
    對不到的，站長到網站「管理功能 → 成員與白名單」填帳號。新成員第一次儲存個人設定會自動建立卡片。
@@ -179,6 +179,8 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 - Hub、各模塊：同上，丟 zip 即可。
 
 只有改 `docker-compose.yml`（例如新增環境變數）時，才需要到 Container Manager 按「建置」。
+1.0.73 起，實驗室網站相關的容器設定（qel-web 的 `edits/`、qel-tunnel、qel-indexer 的紀錄方式）控制代理會自己套用，
+更新 Hub 就好；要自己按「建置」時，請用 GitHub 上最新的 compose，免得蓋回舊設定。
 
 ## 疑難排解
 
