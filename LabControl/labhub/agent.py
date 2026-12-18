@@ -335,6 +335,7 @@ class Agent:
         self.restart_self = False
         self._logs: Dict[str, Tuple[float, str, List[str]]] = {}      # 1.0.70：容器紀錄快取（不要每次都讀）
         self.heal: Dict[str, Dict[str, Any]] = {}                       # 1.0.70：自動重新啟動的紀錄
+        self._tunnel_mt: Any = "unset"                                  # 1.0.72：Tunnel token 檔上次的修改時間
 
     # ---- 路徑 ------------------------------------------------------------
     @property
@@ -487,13 +488,60 @@ class Agent:
             done.append(name)
         return done
 
-    def heal_loop(self, every: float = 60.0) -> None:
+    def tunnel_watch(self) -> str:
+        """1.0.72：Hub「網站」分頁存了新的 Tunnel token（data/tunnel/token）→ 重新啟動 qel-tunnel；token 刪掉 → 停掉。"""
+        name = getattr(self.cfg, "tunnel_container", "")
+        if not name:
+            return ""
+        f = self.cfg.hub_dir / "data" / "tunnel" / "token"
+        try:
+            mt: Optional[float] = f.stat().st_mtime
+        except OSError:
+            mt = None
+        first = self._tunnel_mt == "unset"
+        changed = not first and mt != self._tunnel_mt
+        self._tunnel_mt = mt
+        if not (changed or (first and mt is not None)):
+            return ""
+        try:
+            info = self.docker.inspect(name)
+        except DockerError:
+            return ""
+        if not info:
+            return ""
+        running = bool((info.get("State") or {}).get("Running"))
+        try:
+            if mt is None:
+                if running:
+                    self.docker.stop(info["Id"])
+                    log.info("Tunnel token 刪掉了，停掉 %s", name)
+                    return "stopped"
+                return ""
+            if changed:
+                self.docker.restart(info["Id"])
+                log.info("Tunnel token 換了，重新啟動 %s", name)
+                return "restarted"
+            if not running:                                    # 剛啟動、token 已經在：確定 tunnel 有在跑
+                self.docker.start(info["Id"])
+                return "started"
+        except DockerError as e:
+            log.warning("Tunnel 容器處理失敗：%s", e)
+        return ""
+
+    def heal_loop(self, every: float = 15.0) -> None:
         time.sleep(30)
+        n = 0
         while True:
+            if n % 4 == 0:                                     # 每分鐘
+                try:
+                    self.heal_once()
+                except Exception as e:  # noqa: BLE001
+                    log.warning("自動再啟動檢查：%s", e)
+            n += 1
             try:
-                self.heal_once()
+                self.tunnel_watch()                            # 每 15 秒：token 換了很快就生效
             except Exception as e:  # noqa: BLE001
-                log.warning("自動再啟動檢查：%s", e)
+                log.warning("Tunnel token 檢查：%s", e)
             time.sleep(every)
 
     # ---- 1.0.37：NAS 流量分流記帳容器 ----------------------------------------------

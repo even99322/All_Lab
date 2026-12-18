@@ -269,3 +269,66 @@ def test_agent_restarts_containers_stuck_on_the_log_database(tmp_path):
     b = a.container_brief("qel-indexer")
     assert b["running"] and "log" not in b
     assert a.container_brief("qel-tunnel")["status"] == "missing"
+
+
+def test_tunnel_token_saved_on_the_nas_only(tmp_path):
+    import os
+    import stat
+
+    st = ws.WebsiteStore(tmp_path, fetch=FakeNet(), web_url="http://w")
+    tok = "eyJ" + "a1B2c3" * 30 + "=="
+    with pytest.raises(HubHTTPError):
+        st.configure({"tunnel_token": "not a token"})
+    st.configure({"tunnel_token": f"docker run cloudflare/cloudflared:latest tunnel --no-autoupdate run --token {tok}"})
+    f = tmp_path / "tunnel" / "token"
+    assert f.read_text().strip() == tok and stat.S_IMODE(os.stat(f).st_mode) == 0o600
+    v = st.view(True)
+    assert v["config"]["has_tunnel_token"] and tok not in json.dumps(v)
+    assert tok not in (tmp_path / "website" / "config.json").read_text()
+    st.configure({"tunnel_token_clear": True})
+    assert not f.exists() and not st.view(True)["config"]["has_tunnel_token"]
+
+
+def test_agent_restarts_the_tunnel_when_its_token_changes(tmp_path):
+    import os
+    import time as _t
+
+    from labhub.agent import Agent, AgentConfig
+
+    class D:
+        def __init__(self):
+            self.calls, self.running = [], False
+
+        def inspect(self, name):
+            return {"Id": "t1", "State": {"Running": self.running}} if name == "qel-tunnel" else None
+
+        def start(self, cid):
+            self.calls.append("start")
+            self.running = True
+
+        def restart(self, cid):
+            self.calls.append("restart")
+            self.running = True
+
+        def stop(self, cid):
+            self.calls.append("stop")
+            self.running = False
+
+    a = Agent(AgentConfig(tmp_path, "labcontrol-hub", "http://x", "unix:///nonexistent", None))
+    d = a.docker = D()
+    assert a.tunnel_watch() == "" and d.calls == []                    # 還沒有 token：不動
+    f = tmp_path / "data" / "tunnel" / "token"
+    f.parent.mkdir(parents=True)
+    f.write_text("eyJx\n")
+    assert a.tunnel_watch() == "restarted"
+    assert a.tunnel_watch() == ""                                       # 沒換：不動
+    f.write_text("eyJy\n")
+    os.utime(f, (_t.time() + 5, _t.time() + 5))
+    assert a.tunnel_watch() == "restarted"
+    f.unlink()
+    assert a.tunnel_watch() == "stopped" and d.calls == ["restart", "restart", "stop"]
+    # 控制代理剛啟動、token 已經在、tunnel 沒在跑 → 啟動
+    f.write_text("eyJz\n")
+    b = Agent(AgentConfig(tmp_path, "labcontrol-hub", "http://x", "unix:///nonexistent", None))
+    b.docker = D()
+    assert b.tunnel_watch() == "started"

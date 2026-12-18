@@ -150,14 +150,21 @@ services:
     depends_on:
       - labhub
 
-  # 1.0.67 Cloudflare Tunnel（有網域之後才開）：Cloudflare → Zero Trust → Networks → Tunnels → 建立 → Docker，
-  # 複製 token 貼到下面，Public Hostname 的 Service 填 http://qel-web:8780（只指到網站入口，不要指到 Hub）。
-  # tunnel:
-  #   image: cloudflare/cloudflared:latest
-  #   container_name: qel-tunnel
-  #   restart: unless-stopped
-  #   command: ["tunnel", "--no-autoupdate", "run"]
-  #   environment:
-  #     TUNNEL_TOKEN: ""                     # 在 NAS 上填，不要提交到 git
-  #   depends_on:
-  #     - web
+  # Cloudflare Tunnel（外網連實驗室網站）。1.0.72：token 在 Hub「網站」分頁 → 設定 貼上，存在 NAS 的
+  # data/tunnel/token（這個檔不在 git 裡）；存好後控制代理會自動重新啟動這個容器。還沒貼 token 之前它會一直重試，沒關係。
+  # Cloudflare 的 Public Hostname 只指到 http://qel-web:8780（不要指到 Hub 或論文庫）。
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: qel-tunnel
+    restart: unless-stopped
+    user: "0:0"                                               # 讀得到只給 root 看的 token 檔
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/tunnel/token"]
+    volumes:
+      - /volume1/docker/LabControlHub/data/tunnel:/tunnel:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    depends_on:
+      - web

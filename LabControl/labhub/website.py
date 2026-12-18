@@ -11,6 +11,8 @@ Hub 每 5 分鐘檢查一次，結果放在 data/website/：
 * **Cloudflare（選填）**：站長在設定填 API token（Zone:Read、Analytics:Read、Cloudflare Tunnel:Read）→
   每 30 分鐘拿 Cloudflare 那邊的每日請求、流量、不重複訪客、被擋的威脅，與網域、Tunnel 的狀態。
 * **到期日**：免費網域一年一約，站長填到期日；進入可續約期（預設剩 180 天）、剩 30 / 7 / 1 天、過期時通知站長。
+* **Tunnel token**（1.0.72）：站長在設定貼上 Cloudflare Tunnel 的 token（或整行 docker run 指令），存在
+  data/tunnel/token（只有 root 讀得到、不進 repo）；qel-tunnel 容器用 ``--token-file`` 讀它，控制代理看到檔案換了就重新啟動。
 * **帳號資訊**：註冊用的信箱、管理員、電話、備註——只有站長看得到、只存在 NAS（data/website/config.json），
   不進公開的 repo。
 
@@ -86,6 +88,7 @@ class WebsiteStore:
                  notify: Optional[Callable[[str, str], None]] = None,
                  agent_status: Optional[Callable[[], Dict[str, Any]]] = None) -> None:
         self.dir = Path(data_dir) / "website"
+        self.tunnel_file = Path(data_dir) / "tunnel" / "token"
         self.now = now
         self.fetch = fetch
         self.web_url = (web_url or os.environ.get("LABHUB_WEB_URL") or "http://qel-web:8780").rstrip("/")
@@ -170,6 +173,13 @@ class WebsiteStore:
                 c["renew_days"] = max(1, min(365, int(b.get("renew_days") or 180)))
             except (TypeError, ValueError):
                 raise HubHTTPError(400, "可續約天數要是數字") from None
+        if b.get("tunnel_token_clear"):
+            try:
+                self.tunnel_file.unlink()
+            except OSError:
+                pass
+        elif b.get("tunnel_token"):
+            self._save_tunnel(str(b.get("tunnel_token")))
         if b.get("cf_token_clear"):
             c.pop("cf_token", None)
             self.state["cf"] = {}
@@ -185,9 +195,30 @@ class WebsiteStore:
         self._wake.set()
         return self.config_view()
 
+    def _save_tunnel(self, raw: str) -> None:
+        """貼上 token，或整行「docker run … --token eyJ…」都可以。"""
+        m = re.search(r"eyJ[A-Za-z0-9+/=_-]{60,4000}", raw.strip())
+        if not m:
+            raise HubHTTPError(400, "看不懂這個 Tunnel token：要是 eyJ 開頭的一長串（Cloudflare 的 docker run 指令裡 --token 後面那段）")
+        tok = m.group(0)
+        self.tunnel_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.tunnel_file.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(tok + "\n")
+        tmp.replace(self.tunnel_file)
+
+    def tunnel_view(self) -> Dict[str, Any]:
+        try:
+            st = self.tunnel_file.stat()
+            return {"has_tunnel_token": True, "tunnel_token_at": st.st_mtime}
+        except OSError:
+            return {"has_tunnel_token": False, "tunnel_token_at": None}
+
     def config_view(self) -> Dict[str, Any]:
         c = {k: v for k, v in self.cfg.items() if k != "cf_token"}
         c["has_cf_token"] = bool(self.cfg.get("cf_token"))
+        c.update(self.tunnel_view())
         c.setdefault("renew_days", 180)
         return c
 
