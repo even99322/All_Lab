@@ -332,3 +332,86 @@ def test_agent_restarts_the_tunnel_when_its_token_changes(tmp_path):
     b = Agent(AgentConfig(tmp_path, "labcontrol-hub", "http://x", "unix:///nonexistent", None))
     b.docker = D()
     assert b.tunnel_watch() == "started"
+
+
+class ReconcileDocker:
+    """控制代理套用容器設定用的假 Docker：記下建立 / 重建了什麼。"""
+
+    def __init__(self, tunnel=None, web_edits=False, ix_log="db"):
+        mounts = [{"Destination": "/content", "Source": "/volume1/share/網站"}]
+        if web_edits:
+            mounts.append({"Destination": "/edits", "Source": "/volume1/share/網站/edits"})
+        self.c = {
+            "qel-web": {"Id": "w1", "Config": {"Image": "python:3.12-slim", "Env": ["TZ=Asia/Taipei"],
+                                               "Labels": {"com.docker.compose.project": "qelplatform"}},
+                        "HostConfig": {"Binds": ["/volume1/share/網站:/content:ro"]}, "Mounts": mounts,
+                        "NetworkSettings": {"Networks": {"qelplatform_default": {"Aliases": ["web"]}}},
+                        "State": {"Running": True}},
+            "labcontrol-hub": {"Id": "h1", "Mounts": [{"Destination": "/data", "Source": "/volume1/docker/H/data"}],
+                               "State": {"Running": True}},
+            "qel-indexer": {"Id": "i1", "Config": {}, "HostConfig": {"LogConfig": {"Type": ix_log}},
+                            "State": {"Running": False}},
+        }
+        if tunnel is not None:
+            self.c["qel-tunnel"] = tunnel
+        self.created, self.recreated, self.started, self.pulled = [], [], [], []
+
+    def inspect(self, name):
+        return self.c.get(name)
+
+    def req(self, method, path, body=None, timeout=60):
+        if path.startswith("/containers/create"):
+            self.created.append((path, body))
+            return 201, {"Id": "new"}
+        return 200, {}
+
+    def _ok(self, st, data, what, allow=(200, 201, 204)):
+        return data
+
+    def start(self, cid):
+        self.started.append(cid)
+
+    def remove(self, cid):
+        pass
+
+    def pull(self, image, on_line):
+        self.pulled.append(image)
+
+    def recreate(self, name, info):
+        self.recreated.append((name, info))
+        return "re-" + name
+
+
+def test_agent_applies_container_settings_without_a_compose_rebuild(tmp_path):
+    from labhub.agent import Agent, AgentConfig
+
+    a = Agent(AgentConfig(tmp_path, "labcontrol-hub", "http://x", "unix:///nonexistent", None))
+    d = a.docker = ReconcileDocker()
+    assert a.reconcile_once() == ["web", "indexer"]                  # 還沒有 Tunnel token → 不建 tunnel
+    mk = [b for p, b in d.created if "qel-mkdir-" in p][0]
+    assert mk["HostConfig"]["Binds"] == ["/volume1/share/網站:/p"] and mk["Cmd"][-1] == "/p/edits"
+    web = dict(d.recreated)["qel-web"]
+    assert "/volume1/share/網站/edits:/edits" in web["HostConfig"]["Binds"]
+    assert "WEBGATE_ALUMNI_ACCOUNT=qelgradduated" in web["Config"]["Env"]
+    assert dict(d.recreated)["qel-indexer"]["HostConfig"]["LogConfig"]["Type"] == "json-file"
+    assert "re-qel-web" in d.started and "re-qel-indexer" in d.started
+    # 已經是新設定 → 不動
+    a.docker = ReconcileDocker(web_edits=True, ix_log="json-file")
+    assert a.reconcile_once() == []
+    # 有 token、沒有 tunnel 容器 → 建一個，跟網站在同一個網路
+    (tmp_path / "data" / "tunnel").mkdir(parents=True)
+    (tmp_path / "data" / "tunnel" / "token").write_text("eyJx\n")
+    d = a.docker = ReconcileDocker(web_edits=True, ix_log="json-file")
+    assert a.reconcile_once() == ["tunnel"]
+    spec = [b for p, b in d.created if "qel-tunnel" in p][0]
+    assert spec["Cmd"][-2:] == ["--token-file", "/tunnel/token"] and spec["User"] == "0:0"
+    assert spec["HostConfig"]["Binds"] == ["/volume1/docker/H/data/tunnel:/tunnel:ro"]
+    assert "qelplatform_default" in spec["NetworkingConfig"]["EndpointsConfig"]
+    # 舊的 tunnel（token 在環境變數）→ 改成讀檔
+    old = {"Id": "t1", "Config": {"Cmd": ["tunnel", "--no-autoupdate", "run"], "Env": ["TUNNEL_TOKEN=eyJold", "A=1"]},
+           "HostConfig": {"Binds": []}, "Mounts": [], "State": {"Running": True}}
+    d = a.docker = ReconcileDocker(tunnel=old, web_edits=True, ix_log="json-file")
+    assert a.reconcile_once() == ["tunnel"]
+    t = dict(d.recreated)["qel-tunnel"]
+    assert "--token-file" in t["Config"]["Cmd"] and t["Config"]["Env"] == ["A=1"]
+    assert t["HostConfig"]["Binds"] == ["/volume1/docker/H/data/tunnel:/tunnel:ro"]

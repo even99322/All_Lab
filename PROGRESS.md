@@ -7,7 +7,7 @@
 
 | 模組 | 版本 |
 | --- | --- |
-| Hub | 1.0.72 |
+| Hub | 1.0.73 |
 | 實驗室網站（QELWebsite） | 0.2.0 |
 | Lab Control | 1.0.42 |
 | LabLogViewer | 1.1.2 |
@@ -21,6 +21,7 @@
 
 ## 最近完成
 
+- [Hub 1.0.73] 更新 Hub 後控制代理自動套用網站相關容器設定（edits/、tunnel、indexer 紀錄）— @even99322
 - [Hub 1.0.72] Cloudflare Tunnel token 在 Hub「網站」分頁填、存在 NAS；換 token 自動重啟 tunnel — @even99322
 - [Hub 1.0.71 / 網站 0.2.0] 網站的個人設定、成員名單、畢業轉校友、校友卡片存到 NAS；校友共用帳號；管理功能完成度更新 — @even99322
 - [Hub 1.0.70 / QELApp 0.3.9] 「網站」分頁（狀態、訪問量、流量、到期日、Cloudflare）；數據索引容器起不來時自動再啟動 — @even99322
