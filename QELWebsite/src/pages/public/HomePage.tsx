@@ -16,14 +16,17 @@ import {
   tourStops,
 } from "../../features/home-cinematic/homeCopy";
 import { useHomeScene } from "../../features/home-cinematic/useHomeScene";
+import { useSlidePager } from "../../features/home-cinematic/useSlidePager";
 import { useTheme } from "../../theme/useTheme";
 import "../../features/home-cinematic/home-cinematic.css";
 
 type HealthState = "loading" | "available" | "unavailable";
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 export function HomePage() {
   const sceneRef = useRef<HTMLElement>(null);
   const { resolvedAppearance } = useTheme();
   useHomeScene(sceneRef);
+  const pager = useSlidePager(sceneRef);
   const { locale, t } = useI18n();
   const [health, setHealth] = useState<HealthState>("loading");
   useEffect(() => {
@@ -54,6 +57,41 @@ export function HomePage() {
   return (
     <main ref={sceneRef} className="home-cinematic">
       <canvas className="home-particles" aria-hidden="true" />
+      <nav className="home-pager" aria-label={L(homeCopy.pagerLabel)}>
+        <button
+          type="button"
+          className="home-pager__step"
+          onClick={pager.prev}
+          disabled={pager.atStart}
+          aria-label={L(homeCopy.pagerPrev)}
+        >
+          <Icon name="arrow" />
+        </button>
+        <ol>
+          {homeCopy.pagerSections.slice(0, pager.sections).map((label, i) => (
+            <li key={label.en}>
+              <button
+                type="button"
+                aria-label={L(label)}
+                aria-current={pager.section === i ? "step" : undefined}
+                onClick={() => pager.goSection(i)}
+              >
+                <span>{L(label)}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <button
+          type="button"
+          className="home-pager__step home-pager__step--down"
+          onClick={pager.next}
+          disabled={pager.atEnd}
+          aria-label={L(homeCopy.pagerNext)}
+        >
+          <Icon name="arrow" />
+        </button>
+        <p className="home-pager__hint">{L(homeCopy.pagerHint)}</p>
+      </nav>
       <section
         className="home-sec home-hero"
         data-home-shape="0"
@@ -137,7 +175,7 @@ export function HomePage() {
                 className="home-in"
                 style={{ transitionDelay: `${i * 70}ms` }}
               >
-                <span>{String(i + 1).padStart(2, "0")}</span>
+                <span>{ROMAN[i] ?? String(i + 1)}</span>
                 <b>{topic[locale].name}</b>
                 <small>{L(researchLines[topic.id])}</small>
               </li>

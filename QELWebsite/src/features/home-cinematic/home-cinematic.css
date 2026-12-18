@@ -630,3 +630,117 @@
   font-size: 0.72rem;
   pointer-events: none;
 }
+
+/* 02 research: sub-chapters indented under the chapter, Roman numerals */
+.home-research {
+  padding-left: clamp(18px, 3.2vw, 44px);
+}
+.home-research span {
+  font-family: "Times New Roman", "Noto Serif TC", serif;
+  letter-spacing: 0.04em;
+}
+
+/* presentation-style slides: one screen per section */
+.home-sec {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+.home-pager {
+  position: fixed;
+  z-index: 20;
+  right: clamp(10px, 2vw, 28px);
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.home-pager ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.home-pager li button {
+  position: relative;
+  display: block;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1px solid var(--hc-mute);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background 0.25s,
+    transform 0.25s,
+    border-color 0.25s;
+}
+.home-pager li button[aria-current="step"] {
+  background: var(--hc-teal);
+  border-color: var(--hc-teal);
+  transform: scale(1.35);
+}
+.home-pager li button span {
+  position: absolute;
+  right: 22px;
+  top: 50%;
+  translate: 0 -50%;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--hc-mute);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.home-pager li button:hover span,
+.home-pager li button:focus-visible span,
+.home-pager li button[aria-current="step"] span {
+  opacity: 1;
+}
+.home-pager__step {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--hc-line);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--hc-bg, #0b1220) 60%, transparent);
+  color: var(--hc-teal);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: opacity 0.2s;
+}
+.home-pager__step svg {
+  rotate: -90deg;
+}
+.home-pager__step--down svg {
+  rotate: 90deg;
+}
+.home-pager__step:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.home-pager__hint {
+  margin: 4px 0 0;
+  writing-mode: vertical-rl;
+  font-size: 0.7rem;
+  letter-spacing: 0.15em;
+  color: var(--hc-mute);
+  opacity: 0.75;
+}
+@media (max-width: 700px) {
+  .home-pager {
+    right: 6px;
+    gap: 8px;
+  }
+  .home-pager li button span,
+  .home-pager__hint {
+    display: none;
+  }
+  .home-pager__step {
+    width: 30px;
+    height: 30px;
+  }
+}
