@@ -26,6 +26,10 @@ export type FieldFrame = {
 };
 
 const SHAPES = 6;
+/** Overall particle strength: kept faint so the text stays the focus. */
+const FIELD_OPACITY = 0.5;
+/** How strongly the pointer stirs the particles (0.2 = a fifth of before). */
+const POINTER_STRENGTH = 0.2;
 const VERT = /* glsl */ `
   attribute float aSize; attribute float aPhase; attribute float aRole; attribute vec3 color;
   uniform float uTime; uniform float uScale; uniform float uSpin; uniform float uLight;
@@ -103,6 +107,8 @@ export class ParticleField {
   private inv = new THREE.Matrix4();
   private local = new THREE.Vector3();
   private nebBase = 0.09;
+  /** pointer position in the field, following the real one slowly (a glide) */
+  private glide: { x: number; y: number } | null = null;
   /** world units per CSS pixel on the z = 0 plane */
   unit = 0.01;
 
@@ -406,8 +412,8 @@ export class ParticleField {
     pts.scale.setScalar(lerp(scl));
     const r = lerp(rot);
     pts.rotation.set(
-      -f.tilt.y * 0.3 * r,
-      (Math.sin(f.time * 0.15) * 0.5 + f.tilt.x * 0.4) * r,
+      -f.tilt.y * 0.3 * r * POINTER_STRENGTH,
+      (Math.sin(f.time * 0.15) * 0.5 + f.tilt.x * 0.4 * POINTER_STRENGTH) * r,
       0,
     );
     pts.updateMatrixWorld();
@@ -417,14 +423,27 @@ export class ParticleField {
     const dim = this.narrow
       ? lerp([1, 1, 0.4, 1, 1, 1])
       : lerp([0.8, 1, 1, 1, 1, 1]);
-    this.mat.uniforms.uOpacity!.value = f.fade * dim;
+    this.mat.uniforms.uOpacity!.value = f.fade * dim * FIELD_OPACITY;
     this.mat.uniforms.uSpin!.value = idx === 0 ? 1 - smooth(k) : 0;
     this.nebMat.uniforms.uTime!.value = f.time * 0.3;
-    this.nebMat.uniforms.uOpacity!.value = this.nebBase * f.fade;
+    this.nebMat.uniforms.uOpacity!.value =
+      this.nebBase * f.fade * FIELD_OPACITY;
     this.neb.rotation.z = f.time * 0.01;
-    this.neb.position.set(-f.tilt.x * 0.6, f.tilt.y * 0.4, 0);
+    this.neb.position.set(
+      -f.tilt.x * 0.6 * POINTER_STRENGTH,
+      f.tilt.y * 0.4 * POINTER_STRENGTH,
+      0,
+    );
 
-    const p = f.pointer;
+    // the disturbance trails the pointer like a finger sliding over water
+    const target = f.pointer;
+    if (!target) this.glide = null;
+    else if (!this.glide) this.glide = { ...target };
+    else {
+      this.glide.x += (target.x - this.glide.x) * 0.06;
+      this.glide.y += (target.y - this.glide.y) * 0.06;
+    }
+    const p = this.glide;
     if (p)
       this.local
         .set(p.x, p.y, 0)
@@ -445,11 +464,17 @@ export class ParticleField {
         const dx = a.x - this.local.x,
           dy = a.y - this.local.y,
           d2 = dx * dx + dy * dy;
-        if (d2 < 3) {
-          const push = ((3 - d2) * 0.5) / Math.sqrt(d2 + 0.05);
+        if (d2 < 4) {
+          // soft bulge plus a slow ripple: a gentle wake, not a shove
+          const d = Math.sqrt(d2 + 0.05);
+          // smooth falloff (zero at the edge, no hard rim), a fifth of the old push
+          const fall = ((4 - d2) / 4) ** 2;
+          const push = (fall * 1.5 * POINTER_STRENGTH) / d;
           a.x += dx * push;
           a.y += dy * push;
-          a.z += push * 0.6;
+          a.z +=
+            (fall * 0.3 + Math.sin(d * 5 - t * 2.4) * fall * 0.35) *
+            POINTER_STRENGTH;
         }
       }
       const j = i * 3;

@@ -45,6 +45,20 @@ export const homeCopy = {
   ],
   ctaButton: { "zh-TW": "開始導覽", en: "Start the tour" },
   scroll: { "zh-TW": "往下滑", en: "Scroll" },
+  pagerHint: {
+    "zh-TW": "滾輪、方向鍵或點按換頁",
+    en: "Wheel, arrow keys or tap to change slides",
+  },
+  pagerPrev: { "zh-TW": "上一頁", en: "Previous slide" },
+  pagerNext: { "zh-TW": "下一頁", en: "Next slide" },
+  pagerLabel: { "zh-TW": "首頁換頁", en: "Home slides" },
+  pagerSections: [
+    { "zh-TW": "首頁", en: "Home" },
+    { "zh-TW": "01 微波", en: "01 Microwave" },
+    { "zh-TW": "02 研究方向", en: "02 Research" },
+    { "zh-TW": "實驗裝置", en: "Apparatus" },
+    { "zh-TW": "聯絡", en: "Contact" },
+  ],
 } satisfies Record<string, Text | Text[]>;
 
 /** One plain-language line per lab research area (from the Research page copy). */
