@@ -472,6 +472,78 @@ class WebData:
             self._audit(e["by"], "restore", cid, str(at))
             return {"ok": True, "entry": e}
 
+    # ---- 1.0.74：儲存位置（實驗室 NAS）----
+    STORAGE_KINDS = ("thesis", "knowledge", "journal", "avatar", "backup")
+    _FOLDERS = {"thesis": ("library/論文", "library/壁報"), "knowledge": ("edits/media/knowledge",),
+                "journal": ("edits/media/journal",), "avatar": ("edits/media", "site/public/people"), "backup": ()}
+    _size_cache: Tuple[float, Dict[str, Any]] = (0.0, {})
+
+    def _folder_size(self, rel: str) -> Tuple[int, int]:
+        base = self.root if rel.startswith("edits/") or rel == "edits" else self.content
+        sub = rel[len("edits/"):] if rel.startswith("edits/") else rel
+        top = base / sub if sub != "edits" else base
+        total = n = 0
+        if not top.is_dir():
+            return 0, 0
+        for dirpath, _dirs, files in os.walk(top):
+            for f in files:
+                try:
+                    total += os.stat(os.path.join(dirpath, f)).st_size
+                    n += 1
+                except OSError:
+                    pass
+        return total, n
+
+    def storage_view(self, fresh: bool = False) -> Dict[str, Any]:
+        vol: Optional[Dict[str, int]] = None
+        try:
+            v = os.statvfs(self.content)
+            total = v.f_blocks * v.f_frsize
+            vol = {"totalBytes": total, "freeBytes": v.f_bavail * v.f_frsize,
+                   "usedBytes": total - v.f_bfree * v.f_frsize}
+        except (OSError, AttributeError):
+            vol = None
+        now = self.now()
+        if fresh or now - self._size_cache[0] > 600:
+            folders: Dict[str, Any] = {}
+            for k in self.STORAGE_KINDS:
+                paths = self._FOLDERS[k]
+                b = n = 0
+                for rel in paths:
+                    x, y = self._folder_size(rel)
+                    b, n = b + x, n + y
+                folders[k] = {"paths": ["實驗室網站/" + r for r in paths], "bytes": b, "files": n}
+            folders["backup"]["note"] = "Hub 的備份在 docker/LabControlHub/backups（Hub 控制台管理）"
+            self._size_cache = (now, folders)
+        locs = self._read("storage.json", None)
+        return {"ok": True, "volume": vol, "folders": self._size_cache[1], "checkedAt": now,
+                "locations": locs.get("locations") if isinstance(locs, dict) else None, "writable": self.writable()}
+
+    def storage_put(self, user: Dict[str, Any], w: Dict[str, Any], locations: Any) -> Dict[str, Any]:
+        if not self.is_staff(w):
+            raise DataError(403, "只有工作人員可以改儲存位置", "forbidden")
+        if not isinstance(locations, list) or not 1 <= len(locations) <= 6:
+            raise DataError(400, "儲存位置要 1～6 個", "validation")
+        clean, ids = [], set()
+        for x in locations:
+            if not isinstance(x, dict):
+                raise DataError(400, "格式錯誤", "validation")
+            lid, name = _text(x.get("id"), 40), _text(x.get("name"), 30)
+            prov, quota = x.get("provider"), x.get("quotaGB")
+            kinds = x.get("kinds") if isinstance(x.get("kinds"), list) else None
+            if not re.fullmatch(r"[a-z0-9-]{1,40}", lid) or lid in ids or not name \
+                    or prov not in ("nas", "google-drive", "other") or not isinstance(quota, (int, float)) \
+                    or not 0 < quota <= 100000 or kinds is None or any(k not in self.STORAGE_KINDS for k in kinds) \
+                    or not isinstance(x.get("active"), bool):
+                raise DataError(400, "儲存位置的欄位不對", "validation")
+            ids.add(lid)
+            clean.append({"id": lid, "name": name, "provider": prov, "quotaGB": quota,
+                          "kinds": [k for k in self.STORAGE_KINDS if k in kinds], "active": x["active"]})
+        with self.lock:
+            self._write("storage.json", {"locations": clean})
+            self._audit(str(user.get("username") or ""), "storage", "", ", ".join(c["name"] for c in clean))
+        return self.storage_view()
+
     # ---- 公開 ----
     def public(self) -> Dict[str, Any]:
         r = self.roster()

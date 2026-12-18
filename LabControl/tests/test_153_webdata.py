@@ -276,3 +276,25 @@ def test_http_flow_profile_roles_and_graduation(site):
     assert _req(g + "/api/web/roster", cookie=uck)[0] == 403
     assert _req(g + "/api/web/alumni/member-alice/restore", "POST", {"at": "x"}, uck)[0] == 403
     assert _req(g + "/api/web/media/../../x.png")[0] == 404
+
+
+def test_nas_storage_status_and_plan(data, tmp_path):
+    lib = tmp_path / "content" / "library" / "論文" / "碩士"
+    lib.mkdir(parents=True)
+    (lib / "2025_甲_題目.pdf").write_bytes(b"%PDF" + b"0" * 996)
+    data.save_image("p-x", PNG)
+    w_owner, w_member = data.who(ADMIN), data.who(ALICE)
+    v = data.storage_view(fresh=True)
+    assert v["volume"]["totalBytes"] > 0 and v["volume"]["usedBytes"] <= v["volume"]["totalBytes"]
+    assert v["folders"]["thesis"] == {"paths": ["實驗室網站/library/論文", "實驗室網站/library/壁報"], "bytes": 1000,
+                                      "files": 1}
+    assert v["folders"]["avatar"]["files"] == 1 and v["locations"] is None
+    plan = [{"id": "nas", "name": "實驗室 NAS", "provider": "nas", "quotaGB": 1, "active": True,
+             "kinds": ["thesis", "knowledge", "journal", "avatar", "backup"]}]
+    with pytest.raises(DataError):
+        data.storage_put(ALICE, w_member, plan)
+    for bad in ([], [dict(plan[0], provider="dropbox")], [dict(plan[0], kinds=["x"])], plan * 2,
+                [dict(plan[0], quotaGB=0)]):
+        with pytest.raises(DataError):
+            data.storage_put(ADMIN, w_owner, bad)
+    assert data.storage_put(ADMIN, w_owner, plan)["locations"] == plan

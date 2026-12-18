@@ -75,7 +75,9 @@ describe("storage locations page", () => {
   it("adds a second drive and moves backups to it", async () => {
     const user = userEvent.setup();
     renderAt("/workspace/administration/storage", <StorageLocationsPage />);
-    expect(screen.getByText(/尚未連線任何雲端硬碟/)).toBeVisible();
+    expect(
+      screen.getByText(/尚未連線。以工作人員登入後就會使用實驗室 NAS/),
+    ).toBeVisible();
     expect(screen.getByText(/備份和正本都在/)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "+ 新增雲端硬碟" }));
@@ -154,5 +156,44 @@ describe("storage locations page", () => {
 
     await user.click(screen.getByRole("checkbox", { name: /示範/ }));
     expect(await within(drive).findByText(/示範數字/)).toBeVisible();
+  });
+});
+
+describe("lab NAS storage", () => {
+  it("reports NAS capacity and saves the plan to the NAS", async () => {
+    const { nasConnector, saveNasLocations } = await import("./driveConnector");
+    const seen: unknown[] = [];
+    const calls: [string, RequestInit | undefined][] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      calls.push([url, init]);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          volume: { totalBytes: 8e12, usedBytes: 2e12, freeBytes: 6e12 },
+          folders: {
+            thesis: {
+              paths: ["實驗室網站/library/論文"],
+              bytes: 5e6,
+              files: 3,
+            },
+          },
+          checkedAt: 1_800_000_000,
+          locations: null,
+          writable: true,
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const c = nasConnector((s) => seen.push(s), fetchImpl);
+    const st = await c.status("nas");
+    expect(st.state).toBe("connected");
+    if (st.state === "connected") {
+      expect(st.usage.quotaBytes).toBe(8e12);
+      expect(st.usage.usedBytes).toBe(2e12);
+    }
+    expect(seen).toHaveLength(1);
+    expect((await c.status("drive-2")).state).toBe("disconnected");
+    expect(await saveNasLocations([{ id: "nas" }], fetchImpl)).toBe(true);
+    expect(calls.at(-1)?.[1]?.method).toBe("PUT");
   });
 });

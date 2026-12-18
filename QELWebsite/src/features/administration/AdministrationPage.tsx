@@ -98,7 +98,7 @@ export function AdministrationPage() {
       body: zh
         ? "每種檔案存在哪個雲端硬碟、連線與容量。"
         : "Which drive keeps each kind of file; connection and capacity.",
-      state: zh ? "本機預覽（尚未接上）" : "Local preview (not connected)",
+      state: live ? nas : local,
       to: routePaths.workspaceStorage,
     },
     {
@@ -170,8 +170,8 @@ export function AdministrationPage() {
           <h2 id="admin-access">{t("workspace.authNotice")}</h2>
           <p>
             {zh
-              ? "這一頁不顯示私人帳號。登入、個人設定、成員名單、畢業轉校友、校友卡片與還原已接上 NAS（工作人員登入後就會直接存檔）；公告寄信、從網站上傳論文、線上編輯網站內容與儲存位置尚未啟用。"
-              : "This page shows no private accounts. Sign-in, profiles, the member list, graduation, alumni cards and restore are connected to the NAS (staff changes save directly once signed in); announcement email, thesis upload from the site, online content editing and storage locations are not active."}
+              ? "這一頁不顯示私人帳號。登入、個人設定、成員名單、畢業轉校友、校友卡片與還原已接上 NAS（工作人員登入後就會直接存檔）；儲存位置使用實驗室 NAS；公告寄信、從網站上傳論文與線上編輯網站內容尚未啟用。"
+              : "This page shows no private accounts. Sign-in, profiles, the member list, graduation, alumni cards and restore are connected to the NAS (staff changes save directly once signed in); storage uses the lab NAS; announcement email, thesis upload from the site and online content editing are not active."}
           </p>
         </div>
       </section>

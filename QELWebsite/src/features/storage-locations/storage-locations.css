@@ -342,3 +342,11 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+/* NAS folder and size under each kind of file. */
+.storage-folder {
+  flex-basis: 100%;
+  font-size: 0.8rem;
+  opacity: 0.75;
+  overflow-wrap: anywhere;
+}

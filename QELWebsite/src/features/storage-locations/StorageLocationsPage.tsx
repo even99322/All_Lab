@@ -5,8 +5,11 @@ import { Icon } from "../../components/primitives/Icon";
 import { useI18n } from "../../i18n/useI18n";
 import { usePageMotion } from "../../motion/usePageMotion";
 import { routePaths } from "../../routes/routeDefinitions";
+import { isStaff, useSession } from "../auth/session";
 import {
   CONTENT_KINDS,
+  isLocationList,
+  nasLocations,
   DEFAULT_QUOTA_GB,
   MAX_LOCATIONS,
   NAME_MAX,
@@ -26,7 +29,11 @@ import {
 } from "./storageLocations";
 import {
   demoConnector,
+  formatBytes,
   formatGB,
+  nasConnector,
+  saveNasLocations,
+  type NasStorage,
   pendingConnector,
   type DriveConnector,
   type DriveStatus,
@@ -44,9 +51,22 @@ export function StorageLocationsPage({
   const copy = (en: string, tw: string) => (zh ? tw : en);
   const motionRef = usePageMotion("storage-locations");
   const formId = useId();
+  const session = useSession();
+  // Signed in as staff on the live site: the lab NAS is the storage.
+  const server = session.status === "signed-in" && isStaff(session.user);
+  const [nas, setNas] = useState<NasStorage | null>(null);
+  const nasLive = useMemo(() => nasConnector(setNas), []);
   const [locations, setLocations] = useState<StorageLocation[]>(() =>
-    loadLocations(),
+    server ? nasLocations() : loadLocations(),
   );
+  const [planLoaded, setPlanLoaded] = useState(false);
+  useEffect(() => {
+    if (!server || planLoaded || !nas) return;
+    queueMicrotask(() => {
+      setPlanLoaded(true);
+      if (isLocationList(nas.locations)) setLocations(nas.locations);
+    });
+  }, [server, planLoaded, nas]);
   const [status, setStatus] = useState("");
   const [adding, setAdding] = useState(false);
   const [demo, setDemo] = useState(false);
@@ -54,8 +74,9 @@ export function StorageLocationsPage({
   const [busy, setBusy] = useState<string | null>(null);
   const order = locations.map((l) => l.id).join("|");
   const active = useMemo(
-    () => (demo ? demoConnector(order.split("|")) : connector),
-    [demo, connector, order],
+    () =>
+      demo ? demoConnector(order.split("|")) : server ? nasLive : connector,
+    [demo, connector, order, server, nasLive],
   );
   useEffect(() => {
     let alive = true;
@@ -131,11 +152,21 @@ export function StorageLocationsPage({
     backup: copy("Database backups", "資料庫備份"),
   };
   const providerName: Record<Provider, string> = {
+    nas: copy("Lab NAS", "實驗室 NAS"),
     "google-drive": copy("Google Drive", "Google 雲端硬碟"),
     other: copy("Other", "其他"),
   };
 
   const commit = (next: StorageLocation[], message: string) => {
+    if (server) {
+      void saveNasLocations(next).then((ok) => {
+        if (ok) {
+          setLocations(next);
+          setStatus(message);
+        } else setStatus(copy("Could not save to the NAS.", "存到 NAS 失敗。"));
+      });
+      return;
+    }
     if (!writeLocations(next)) {
       setStatus(
         copy("Could not save in this browser.", "無法儲存在這個瀏覽器。"),
@@ -148,7 +179,9 @@ export function StorageLocationsPage({
   const patch = (id: string, change: Partial<StorageLocation>) =>
     commit(
       locations.map((l) => (l.id === id ? { ...l, ...change } : l)),
-      copy("Saved in this browser.", "已儲存在這個瀏覽器。"),
+      server
+        ? copy("Saved to the lab NAS.", "已存到實驗室 NAS。")
+        : copy("Saved in this browser.", "已儲存在這個瀏覽器。"),
     );
   const toggleKind = (l: StorageLocation, kind: ContentKind) =>
     patch(l.id, {
@@ -216,35 +249,52 @@ export function StorageLocationsPage({
         <p className="eyebrow">QEL / STORAGE</p>
         <h1>{t("workspace.page.storage.title")}</h1>
         <p className="lead">
-          {copy(
-            "Choose which drive keeps each kind of file. Start with one; add another any time.",
-            "決定每種檔案存在哪個雲端硬碟。先用一個，之後隨時可以再加。",
-          )}
+          {server
+            ? copy(
+                "Every kind of file is kept on the lab NAS. Another drive can be added later.",
+                "每種檔案都存在實驗室 NAS；之後要再加別的硬碟也可以。",
+              )
+            : copy(
+                "Choose which drive keeps each kind of file. Start with one; add another any time.",
+                "決定每種檔案存在哪個雲端硬碟。先用一個，之後隨時可以再加。",
+              )}
         </p>
       </header>
       <p className="storage-notice">
         <Icon name="shield" />
         <span>
-          {copy(
-            "Local preview: no drive is connected. Capacity appears only after a provider reports it; nothing uploads while capacity is unknown.",
-            "本機預覽：尚未連線任何雲端硬碟。容量要連線後由雲端回報才會顯示；查不到容量時不會上傳。",
-          )}
+          {server
+            ? nas
+              ? copy(
+                  "Connected to the lab NAS. Capacity is the NAS volume's, reported by the NAS; sizes below are the folders in the NAS website folder.",
+                  "已接上實驗室 NAS。容量是 NAS 回報的磁碟容量；下面的大小是 NAS「實驗室網站」資料夾裡各資料夾目前的大小。",
+                )
+              : copy(
+                  "Asking the lab NAS for its capacity…",
+                  "正在向實驗室 NAS 查容量…",
+                )
+            : copy(
+                "Local preview: no drive is connected. Sign in as staff to use the lab NAS.",
+                "本機預覽：尚未連線。以工作人員登入後就會使用實驗室 NAS。",
+              )}
         </span>
       </p>
-      <label className="storage-demo-toggle">
-        <input
-          type="checkbox"
-          checked={demo}
-          onChange={(e) => {
-            setDemo(e.target.checked);
-            setStatus("");
-          }}
-        />
-        {copy(
-          "Preview the connected screen with sample numbers",
-          "示範：用假數字看看連線後的樣子",
-        )}
-      </label>
+      {!server && (
+        <label className="storage-demo-toggle">
+          <input
+            type="checkbox"
+            checked={demo}
+            onChange={(e) => {
+              setDemo(e.target.checked);
+              setStatus("");
+            }}
+          />
+          {copy(
+            "Preview the connected screen with sample numbers",
+            "示範：用假數字看看連線後的樣子",
+          )}
+        </label>
+      )}
 
       <section className="storage-section" aria-labelledby="storage-routes">
         <h2 id="storage-routes">
@@ -260,6 +310,13 @@ export function StorageLocationsPage({
                 <strong>
                   {target ? target.name : copy("Nowhere yet", "還沒有地方存")}
                 </strong>
+                {server && target?.provider === "nas" && nas?.folders[kind] && (
+                  <small className="storage-folder">
+                    {nas.folders[kind]!.paths.length
+                      ? `${nas.folders[kind]!.paths.join("、")} · ${formatBytes(nas.folders[kind]!.bytes)}（${nas.folders[kind]!.files} ${copy("files", "個檔案")}）`
+                      : (nas.folders[kind]!.note ?? "")}
+                  </small>
+                )}
               </li>
             );
           })}
@@ -290,7 +347,9 @@ export function StorageLocationsPage({
 
       <section className="storage-section" aria-labelledby="storage-drives">
         <div className="storage-section-heading">
-          <h2 id="storage-drives">{copy("Drives", "雲端硬碟")}</h2>
+          <h2 id="storage-drives">
+            {server ? copy("Storage", "儲存空間") : copy("Drives", "雲端硬碟")}
+          </h2>
           <span>
             {copy(
               "Earlier in the list is used first.",
@@ -320,7 +379,12 @@ export function StorageLocationsPage({
                       <h3>{l.name}</h3>
                       <p>
                         {providerName[l.provider]} ·{" "}
-                        {copy(`up to ${l.quotaGB} GB`, `上限 ${l.quotaGB} GB`)}{" "}
+                        {l.provider === "nas"
+                          ? copy("capacity from the NAS", "容量由 NAS 回報")
+                          : copy(
+                              `up to ${l.quotaGB} GB`,
+                              `上限 ${l.quotaGB} GB`,
+                            )}{" "}
                         ·{" "}
                         {!l.active
                           ? copy("paused", "已暫停")
@@ -401,9 +465,14 @@ export function StorageLocationsPage({
                         >
                           {copy("Refresh capacity", "重新整理容量")}
                         </button>
-                        <button type="button" onClick={() => runDisconnect(l)}>
-                          {copy("Disconnect", "中斷連線")}
-                        </button>
+                        {l.provider !== "nas" && (
+                          <button
+                            type="button"
+                            onClick={() => runDisconnect(l)}
+                          >
+                            {copy("Disconnect", "中斷連線")}
+                          </button>
+                        )}
                       </>
                     ) : (
                       <button
