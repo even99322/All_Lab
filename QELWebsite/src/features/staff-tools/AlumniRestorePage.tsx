@@ -62,6 +62,15 @@ export function AlumniRestorePage() {
   const [loadState, setLoadState] = useState<
     "idle" | "loading" | "ready" | "failed"
   >("idle");
+  const [pendings, setPendings] = useState<
+    Record<string, NonNullable<AlumniEntryServer["pending"]>>
+  >({});
+  const pendingFrom = (cards: Record<string, AlumniEntryServer>) =>
+    Object.fromEntries(
+      Object.entries(cards)
+        .filter(([, e]) => e.pending)
+        .map(([id, e]) => [id, e.pending!]),
+    );
   const toStore = (cards: Record<string, AlumniEntryServer>) => {
     const next: AlumniStore = {};
     for (const [id, e] of Object.entries(cards))
@@ -81,6 +90,7 @@ export function AlumniRestorePage() {
       .alumni()
       .then((r) => {
         setStore(toStore(r.cards));
+        setPendings(pendingFrom(r.cards));
         setLoadState("ready");
       })
       .catch(() => setLoadState("failed"));
@@ -112,6 +122,39 @@ export function AlumniRestorePage() {
       .filter(Boolean)
       .join(" · ") || copy("(empty)", "（空白）");
 
+  const review = (id: string, name: string, approve: boolean) => {
+    webData
+      .reviewAlumni(id, approve)
+      .then((r) => {
+        setStore((st) => ({ ...st, ...toStore({ [id]: r.entry }) }));
+        setPendings((m) => {
+          const n = { ...m };
+          delete n[id];
+          return n;
+        });
+        setMessage({
+          tone: "ok",
+          text: approve
+            ? copy(
+                `${name}'s change is now public.`,
+                `已核准，${name} 的卡片已公開更新。`,
+              )
+            : copy(
+                `${name}'s change was rejected.`,
+                `已退回 ${name} 的修改，公開卡片不變。`,
+              ),
+        });
+      })
+      .catch((e: unknown) =>
+        setMessage({
+          tone: "error",
+          text:
+            e instanceof WebDataError
+              ? e.message
+              : copy("Could not save.", "儲存失敗。"),
+        }),
+      );
+  };
   const restore = () => {
     if (!person || !pending) return;
     if (server) {
@@ -181,8 +224,8 @@ export function AlumniRestorePage() {
         <h1>{t("workspace.page.alumniRestore.title")}</h1>
         <p className="lead">
           {copy(
-            "Every save by the shared alumni account keeps the previous version. Pick one to restore; the restore is kept as a version too.",
-            "校友共用帳號每次儲存都會保留上一版。選一個舊版還原；還原本身也會留下一版，隨時可以再改回來。",
+            "Changes from the shared alumni account go public only after you approve them. Every published change keeps the previous version; restoring is kept as a version too.",
+            "校友共用帳號的修改要你核准後才公開；每次公開都保留上一版，可以選舊版還原，還原本身也會留下一版。",
           )}
         </p>
       </header>
@@ -210,6 +253,63 @@ export function AlumniRestorePage() {
         >
           {message.text}
         </p>
+      )}
+      {server && loadState === "ready" && (
+        <section className="staff-card" aria-labelledby="approve-title">
+          <h2 id="approve-title">
+            {copy("Waiting for approval", "待核准的修改")}{" "}
+            <small>{Object.keys(pendings).length}</small>
+          </h2>
+          {Object.keys(pendings).length ? (
+            <ul className="staff-versions">
+              {Object.entries(pendings).map(([id, p]) => {
+                const name = people.find((x) => x.id === id)?.name ?? id;
+                const cur = store[id]?.current;
+                const diff = cur ? changedFields(p.fields, cur) : [];
+                return (
+                  <li key={id}>
+                    <div>
+                      <strong>{name}</strong>{" "}
+                      <time>
+                        {new Date(p.at).toLocaleString(zh ? "zh-TW" : "en")}
+                      </time>
+                      <p>{describe(p.fields)}</p>
+                      <small>
+                        {cur
+                          ? `${copy("Changes", "改了")}：${diff.map(fieldName).join("、") || copy("nothing", "沒有")}`
+                          : copy(
+                              "First edit of this card",
+                              "這張卡片第一次修改",
+                            )}
+                        {cur
+                          ? ` · ${copy("now", "目前")}：${describe(cur)}`
+                          : ""}
+                      </small>
+                    </div>
+                    <div className="staff-dialog-actions">
+                      <Button
+                        variant="outline"
+                        onClick={() => review(id, name, false)}
+                      >
+                        {copy("Reject", "退回")}
+                      </Button>
+                      <Button onClick={() => review(id, name, true)}>
+                        {copy("Approve", "核准公開")}
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="staff-muted">
+              {copy(
+                "Nothing is waiting. Changes sent by the alumni account appear here.",
+                "目前沒有待核准的修改；校友帳號送出的修改會出現在這裡。",
+              )}
+            </p>
+          )}
+        </section>
       )}
       <div className="staff-split">
         <section className="staff-card" aria-labelledby="restore-who">

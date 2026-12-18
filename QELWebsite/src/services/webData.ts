@@ -74,10 +74,12 @@ export type AlumniFieldsServer = {
 };
 export type AlumniEntryServer = {
   version: number;
-  current: AlumniFieldsServer;
+  current: AlumniFieldsServer | null;
   at: string;
   by: string;
   versions: { at: string; by: string; fields: AlumniFieldsServer | null }[];
+  /** Sent by the shared alumni account; public only after staff approve. */
+  pending?: { fields: AlumniFieldsServer; at: string; by: string };
 };
 export type ServerRosterPerson = {
   id: string;
@@ -124,12 +126,22 @@ export const webData = {
       cards: Record<string, AlumniEntryServer>;
       ids: string[];
       writable: boolean;
+      needsApproval: boolean;
+      pending: number;
     }>("GET", "/api/web/alumni"),
   saveAlumni: (id: string, fields: AlumniFieldsServer, version: number) =>
-    call<{ entry: AlumniEntryServer }>(
+    call<{ entry: AlumniEntryServer; pending?: boolean }>(
       "PUT",
       "/api/web/alumni/" + encodeURIComponent(id),
       { fields, version },
+    ),
+  reviewAlumni: (id: string, approve: boolean) =>
+    call<{ entry: AlumniEntryServer }>(
+      "POST",
+      "/api/web/alumni/" +
+        encodeURIComponent(id) +
+        (approve ? "/approve" : "/reject"),
+      {},
     ),
   uploadAlumniPhoto: (id: string, file: Blob) =>
     call<{ url: string }>(

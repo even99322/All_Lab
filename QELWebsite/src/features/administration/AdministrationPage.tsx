@@ -79,8 +79,8 @@ export function AdministrationPage() {
       unit: zh ? "帳號" : "account",
       name: zh ? "校友共用帳號" : "Shared alumni account",
       body: zh
-        ? "qelgradduated：只能編輯校友卡片，其他內容只能瀏覽；不佔成員名額、不收公告信，密碼由工作人員重設。"
-        : "qelgradduated: edits alumni cards only and browses everything else. Uses no member seat, receives no announcement email; staff reset its password.",
+        ? "ccuqel_alumnus：只能編輯校友卡片，修改要站長或工作人員核准才公開；其他內容只能瀏覽。不佔成員名額、不收公告信，密碼由站長在論文庫重設。"
+        : "ccuqel_alumnus: edits alumni cards only; changes go public after the owner or staff approve them. Browses everything else, uses no member seat, receives no announcement email; the owner resets its password in the paper library.",
     },
   ];
   const tools: {
@@ -134,10 +134,10 @@ export function AdministrationPage() {
     {
       id: "restore",
       icon: "clock",
-      name: zh ? "還原校友卡片" : "Restore alumni cards",
+      name: zh ? "校友卡片核准與還原" : "Approve and restore alumni cards",
       body: zh
-        ? "從修改紀錄選舊版還原。"
-        : "Pick an earlier version from the edit history and restore it.",
+        ? "核准或退回校友帳號送出的修改；從修改紀錄選舊版還原。"
+        : "Approve or reject changes sent by the alumni account; restore an earlier version.",
       state: live ? nas : local,
       to: routePaths.workspaceAlumniRestore,
     },

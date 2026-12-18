@@ -35,9 +35,9 @@ export const readinessItems = [
     zh: "校友共用帳號",
     en: "Shared alumni account",
     bodyZh:
-      "已完成：共用帳號 qelgradduated（站長在論文庫建立、設密碼）只能編輯校友卡片，其他內容只能瀏覽；每次修改保留舊版（最多 10 版），工作人員可在「還原校友卡片」還原。",
+      "已完成：共用帳號 ccuqel_alumnus（站長在論文庫建立、設密碼）只能編輯校友卡片，其他內容只能瀏覽；修改先送出待核准，站長或工作人員在「校友卡片核准與還原」核准後才公開，每次公開保留舊版（最多 10 版）可還原。",
     bodyEn:
-      "Done: the shared account qelgradduated (created by the owner in the paper library) edits alumni cards only and browses everything else; every save keeps the previous version (up to 10) for staff to restore.",
+      "Done: the shared account ccuqel_alumnus (created by the owner in the paper library) edits alumni cards only and browses everything else; changes wait for the owner or staff to approve them before going public, and every published change keeps the previous version (up to 10) to restore.",
   },
   {
     id: "graduation",

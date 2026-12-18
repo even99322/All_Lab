@@ -68,7 +68,8 @@ const log = (r: Roster, e: Omit<AuditEntry, "at">, at: string): Roster => ({
   audit: [{ ...e, at }, ...r.audit].slice(0, 200),
 });
 
-const ACCOUNT = /^[A-Za-z0-9_.@-]{1,64}$/;
+// Lab accounts come from the paper library and may be Chinese or Japanese.
+const ACCOUNT = /^[^\s/\\<>"']{1,64}$/u;
 
 export function addPerson(
   r: Roster,

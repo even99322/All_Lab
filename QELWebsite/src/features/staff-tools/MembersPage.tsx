@@ -64,7 +64,7 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
   const [loadState, setLoadState] = useState<
     "idle" | "loading" | "ready" | "failed"
   >("idle");
-  const [alumniAccount, setAlumniAccount] = useState("qelgradduated");
+  const [alumniAccount, setAlumniAccount] = useState("ccuqel_alumnus");
   const [form, setForm] = useState<{
     name: string;
     email: string;
@@ -121,8 +121,8 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
         "這個 Email 或帳號已在名單中。",
       ],
       account: [
-        "Accounts use letters, digits and . _ @ - only.",
-        "帳號只能有英文、數字與 . _ @ -。",
+        "Accounts cannot contain spaces, / \\ < > or quotes.",
+        "帳號不能有空白、/、\\、<、> 或引號。",
       ],
       seats: [
         `All ${SEAT_LIMIT} seats are in use.`,

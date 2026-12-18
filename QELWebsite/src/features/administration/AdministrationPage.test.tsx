@@ -18,7 +18,7 @@ describe("public administration readiness", () => {
       within(tools).getByRole("link", { name: /儲存位置/ }),
     ).toHaveAttribute("href", "/workspace/administration/storage");
     expect(
-      within(tools).getByRole("link", { name: /^校友卡片/ }),
+      within(tools).getByRole("link", { name: /^校友卡片(?!核准)/ }),
     ).toHaveAttribute("href", "/workspace/administration/alumni");
     expect(
       within(tools).getByRole("link", { name: /成員與白名單/ }),
@@ -27,7 +27,7 @@ describe("public administration readiness", () => {
       within(tools).getByRole("link", { name: /畢業轉校友/ }),
     ).toHaveAttribute("href", "/workspace/administration/graduation");
     expect(
-      within(tools).getByRole("link", { name: /還原校友卡片/ }),
+      within(tools).getByRole("link", { name: /校友卡片核准與還原/ }),
     ).toHaveAttribute("href", "/workspace/administration/alumni-restore");
     expect(within(tools).getAllByRole("link")).toHaveLength(5);
     // Not signed in as staff (tests): the tools say they are a local preview.

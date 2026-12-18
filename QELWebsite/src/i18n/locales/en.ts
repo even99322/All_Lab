@@ -652,9 +652,9 @@ const en = {
     "page.graduation.title": "Graduation to alumni",
     "page.graduation.description":
       "Switch a member to alumni in one step: no internal sign-in or announcement email, seat freed (local preview).",
-    "page.alumniRestore.title": "Restore alumni cards",
+    "page.alumniRestore.title": "Approve and restore alumni cards",
     "page.alumniRestore.description":
-      "Staff restore an alumni card from its edit history (local preview).",
+      "Approve or reject changes sent by the alumni account, or restore an earlier version.",
     "page.storage.title": "Storage locations",
     "page.storage.description":
       "Choose which drive keeps each kind of file; add drives later (local preview).",

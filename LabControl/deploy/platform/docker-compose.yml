@@ -139,7 +139,7 @@ services:
       - "8780:8780"
     environment:
       WEBGATE_HUB: http://labcontrol-hub:8765
-      WEBGATE_ALUMNI_ACCOUNT: qelgradduated                   # 1.0.71：校友共用帳號（只能改校友卡片）
+      WEBGATE_ALUMNI_ACCOUNT: ccuqel_alumnus                  # 校友共用帳號（只能改校友卡片，修改要核准才公開）
       TZ: Asia/Taipei
     volumes:
       - /volume1/docker/LabControlHub/labhub:/app/labhub:ro

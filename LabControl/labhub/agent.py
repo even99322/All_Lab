@@ -561,6 +561,16 @@ class Agent:
         finally:
             self.docker.remove(cid)
 
+    ALUMNI_ACCOUNT = "ccuqel_alumnus"
+    OLD_ALUMNI = ("WEBGATE_ALUMNI_ACCOUNT=qelgradduated",)
+
+    def _alumni_env(self, env: List[str]) -> List[str]:
+        """沒設、或還是舊的預設 qelgradduated → 換成 ccuqel_alumnus；自己改過的不動。"""
+        out = [e for e in env if e not in self.OLD_ALUMNI]
+        if not any(e.startswith("WEBGATE_ALUMNI_ACCOUNT=") for e in out):
+            out.append(f"WEBGATE_ALUMNI_ACCOUNT={self.ALUMNI_ACCOUNT}")
+        return out
+
     def _recreate(self, name: str, old: Dict[str, Any], new: Dict[str, Any]) -> None:
         """用新設定重建；失敗就用原本的設定建回去。"""
         try:
@@ -591,14 +601,20 @@ class Agent:
                 self._mkdir_on_host(content, "edits", image)
                 new = copy.deepcopy(web)
                 self._add_bind(new, content.rstrip("/") + "/edits", "/edits")
-                env = list((new.get("Config") or {}).get("Env") or [])
-                if not any(e.startswith("WEBGATE_ALUMNI_ACCOUNT=") for e in env):
-                    env.append("WEBGATE_ALUMNI_ACCOUNT=qelgradduated")
-                new.setdefault("Config", {})["Env"] = env
+                new.setdefault("Config", {})["Env"] = self._alumni_env((new.get("Config") or {}).get("Env") or [])
                 self._recreate(web_name, web, new)
                 done.append("web")
                 log.info("已幫 %s 掛上 %s/edits", web_name, content)
                 web = self.docker.inspect(web_name) or web
+            else:
+                env = list((web.get("Config") or {}).get("Env") or [])
+                want = self._alumni_env(env)
+                if want != env:                               # 1.0.75：校友共用帳號換成 ccuqel_alumnus
+                    new = copy.deepcopy(web)
+                    new.setdefault("Config", {})["Env"] = want
+                    self._recreate(web_name, web, new)
+                    done.append("web")
+                    web = self.docker.inspect(web_name) or web
         tun_name = getattr(self.cfg, "tunnel_container", "")
         hub = self.docker.inspect(self.cfg.container)
         data_src = self._mount_src(hub, "/data") if hub else ""

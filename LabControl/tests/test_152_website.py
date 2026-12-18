@@ -392,16 +392,22 @@ def test_agent_applies_container_settings_without_a_compose_rebuild(tmp_path):
     assert mk["HostConfig"]["Binds"] == ["/volume1/share/網站:/p"] and mk["Cmd"][-1] == "/p/edits"
     web = dict(d.recreated)["qel-web"]
     assert "/volume1/share/網站/edits:/edits" in web["HostConfig"]["Binds"]
-    assert "WEBGATE_ALUMNI_ACCOUNT=qelgradduated" in web["Config"]["Env"]
+    assert "WEBGATE_ALUMNI_ACCOUNT=ccuqel_alumnus" in web["Config"]["Env"]
     assert dict(d.recreated)["qel-indexer"]["HostConfig"]["LogConfig"]["Type"] == "json-file"
     assert "re-qel-web" in d.started and "re-qel-indexer" in d.started
-    # 已經是新設定 → 不動
-    a.docker = ReconcileDocker(web_edits=True, ix_log="json-file")
+    # 已經掛上 edits、但校友帳號還是舊的預設 → 換新的；自己改過的不動
+    d = a.docker = ReconcileDocker(web_edits=True, ix_log="json-file")
+    d.c["qel-web"]["Config"]["Env"].append("WEBGATE_ALUMNI_ACCOUNT=qelgradduated")
+    assert a.reconcile_once() == ["web"]
+    assert "WEBGATE_ALUMNI_ACCOUNT=ccuqel_alumnus" in dict(d.recreated)["qel-web"]["Config"]["Env"]
+    d = a.docker = ReconcileDocker(web_edits=True, ix_log="json-file")
+    d.c["qel-web"]["Config"]["Env"].append("WEBGATE_ALUMNI_ACCOUNT=someone")
     assert a.reconcile_once() == []
     # 有 token、沒有 tunnel 容器 → 建一個，跟網站在同一個網路
     (tmp_path / "data" / "tunnel").mkdir(parents=True)
     (tmp_path / "data" / "tunnel" / "token").write_text("eyJx\n")
     d = a.docker = ReconcileDocker(web_edits=True, ix_log="json-file")
+    d.c["qel-web"]["Config"]["Env"].append("WEBGATE_ALUMNI_ACCOUNT=ccuqel_alumnus")
     assert a.reconcile_once() == ["tunnel"]
     spec = [b for p, b in d.created if "qel-tunnel" in p][0]
     assert spec["Cmd"][-2:] == ["--token-file", "/tunnel/token"] and spec["User"] == "0:0"
@@ -411,6 +417,7 @@ def test_agent_applies_container_settings_without_a_compose_rebuild(tmp_path):
     old = {"Id": "t1", "Config": {"Cmd": ["tunnel", "--no-autoupdate", "run"], "Env": ["TUNNEL_TOKEN=eyJold", "A=1"]},
            "HostConfig": {"Binds": []}, "Mounts": [], "State": {"Running": True}}
     d = a.docker = ReconcileDocker(tunnel=old, web_edits=True, ix_log="json-file")
+    d.c["qel-web"]["Config"]["Env"].append("WEBGATE_ALUMNI_ACCOUNT=ccuqel_alumnus")
     assert a.reconcile_once() == ["tunnel"]
     t = dict(d.recreated)["qel-tunnel"]
     assert "--token-file" in t["Config"]["Cmd"] and t["Config"]["Env"] == ["A=1"]

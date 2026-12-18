@@ -7,8 +7,8 @@
 
 | 模組 | 版本 |
 | --- | --- |
-| Hub | 1.0.74 |
-| 實驗室網站（QELWebsite） | 0.2.1 |
+| Hub | 1.0.75 |
+| 實驗室網站（QELWebsite） | 0.2.2 |
 | Lab Control | 1.0.42 |
 | LabLogViewer | 1.1.2 |
 | HFSS 自動化工具 | 3.9.5 |
@@ -21,6 +21,7 @@
 
 ## 最近完成
 
+- [Hub 1.0.75 / 網站 0.2.2] 成員帳號可用中文日文；校友帳號 ccuqel_alumnus，修改要核准才公開 — @even99322
 - [Hub 1.0.74 / 網站 0.2.1] 網站「儲存位置」改用實驗室 NAS（容量、資料夾大小、規劃存 NAS）— @even99322
 - [Hub 1.0.73] 更新 Hub 後控制代理自動套用網站相關容器設定（edits/、tunnel、indexer 紀錄）— @even99322
 - [Hub 1.0.72] Cloudflare Tunnel token 在 Hub「網站」分頁填、存在 NAS；換 token 自動重啟 tunnel — @even99322
