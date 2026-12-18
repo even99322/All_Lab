@@ -6,6 +6,7 @@ import {
   graduate,
   seatsUsed,
   seedRoster,
+  setAccount,
   setRole,
   setSuspended,
 } from "./roster";
@@ -91,5 +92,35 @@ describe("members & allowlist rules (preview)", () => {
     expect(
       setSuspended(s, "m1", false, T).people.find((x) => x.id === "m1")?.status,
     ).toBe("active");
+  });
+  it("links lab accounts and adds people by account alone", () => {
+    let r = base();
+    r = addPerson(
+      r,
+      { name: "B", email: "", account: "bob", role: "member" },
+      T,
+      "m2",
+    );
+    expect(r.people.find((p) => p.id === "m2")!.account).toBe("bob");
+    expect(
+      code(() =>
+        addPerson(
+          r,
+          { name: "C", email: "", account: "BOB", role: "member" },
+          T,
+          "m3",
+        ),
+      ),
+    ).toBe("duplicate");
+    expect(
+      code(() =>
+        addPerson(r, { name: "D", email: "", role: "member" }, T, "m4"),
+      ),
+    ).toBe("email");
+    expect(code(() => setAccount(r, "m1", "has space", T))).toBe("account");
+    expect(code(() => setAccount(r, "m1", "bob", T))).toBe("duplicate");
+    r = setAccount(r, "m1", "alice", T);
+    expect(r.people.find((p) => p.id === "m1")!.account).toBe("alice");
+    expect(r.audit[0]!.action).toBe("account");
   });
 });

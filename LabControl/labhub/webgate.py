@@ -9,6 +9,10 @@
   這些不放進公開的 GitHub repo；改內容不用重新發佈網站。
 * 登入：``POST /api/web/login``、``POST /api/web/logout``、``GET /api/web/me`` → 轉給 Hub 的平台登入
   （實驗室的論文庫帳號；Hub 依真正的來源 IP 鎖定登入失敗）。
+* 1.0.71 網站資料（存在網站資料夾的 ``edits/``，見 webdata.py）：
+  ``GET /api/web/people``（公開的成員更新）、``GET|PUT /api/web/profile``、``POST /api/web/profile/avatar``、
+  ``GET /api/web/alumni``、``PUT /api/web/alumni/<卡片>``、``POST /api/web/alumni/<卡片>/photo|restore``、
+  ``GET|PUT /api/web/roster``、``GET /api/web/audit``、``GET /api/web/media/<檔名>``。
 * 論文與壁報：``GET /api/web/library`` → 書目（誰都看得到）；``GET /api/web/library/<id>`` → 檔案（要登入）。
   檔案放在 NAS 的網站資料夾 ``library/論文/<學士|碩士|博士>/``、``library/壁報/``，
   檔名 ``<年>[-<月>]_<作者>_<題目>.pdf``；``library/library.json`` 可以改題目、作者、日期或隱藏某個檔。
@@ -50,6 +54,8 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from .webdata import DataError, WebData
+
 log = logging.getLogger("labhub.webgate")
 
 #: Hub 只接受從入口轉來的這幾個網址
@@ -63,6 +69,9 @@ THESIS_DIRS = ("論文", "theses")
 POSTER_DIRS = ("壁報", "posters")
 FILE_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
 MAX_BODY = 8 * 1024
+MAX_JSON = 256 * 1024             # 1.0.71：成員名單、個人設定
+MAX_IMAGE = 1_000_000 + 1024      # 1.0.71：頭像、校友照片
+ME_CACHE_S = 30.0
 RATE_PER_MIN = 240
 
 
@@ -346,7 +355,8 @@ class Site:
 # ---------------------------------------------------------------------------------------------- 入口
 class Gate:
     def __init__(self, hub: str, site: Site, content: Path, secret_file: Path,
-                 trust: Iterable[str] = ("172.16.0.0/12", "10.0.0.0/8", "127.0.0.0/8", "::1/128")) -> None:
+                 trust: Iterable[str] = ("172.16.0.0/12", "10.0.0.0/8", "127.0.0.0/8", "::1/128"),
+                 edits: Optional[Path] = None) -> None:
         self.hub = hub.rstrip("/")
         self.site = site
         self.content = Path(content)
@@ -356,6 +366,8 @@ class Gate:
         self._rate: Dict[str, List[float]] = {}
         self.lock = threading.Lock()
         self.stats = Stats()
+        self.data = WebData(Path(edits) if edits else self.content / "edits", self.content)
+        self._me: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
 
     def secret(self) -> str:
         try:
@@ -405,9 +417,34 @@ class Gate:
         except urllib.error.HTTPError as e:
             return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read(1 << 20)
 
-    def me(self, cookie: str, ip: str) -> Optional[Dict[str, Any]]:
+    def me(self, cookie: str, ip: str, fresh: bool = False) -> Optional[Dict[str, Any]]:
+        """登入的帳號（含網站角色、卡片）；停權或已轉校友的個人帳號 → 當作沒登入。同一個 cookie 30 秒內不重問 Hub。"""
         if not cookie:
             return None
+        key = hashlib.sha256(cookie.encode("utf-8")).hexdigest()
+        now = time.time()
+        with self.lock:
+            hit = self._me.get(key)
+        if hit and not fresh and now - hit[0] < ME_CACHE_S:
+            return dict(hit[1]) if hit[1] else None
+        u = self._hub_me(cookie, ip)
+        if u is not None:
+            w = self.data.who(u)
+            if w["role"] != "owner" and w["status"] in ("alumni", "suspended"):
+                u = None
+            else:
+                u.update(role=w["role"], card=w["card"])
+        with self.lock:
+            if len(self._me) > 2000:
+                self._me.clear()
+            self._me[key] = (now, u)
+        return dict(u) if u else None
+
+    def forget(self, cookie: str) -> None:
+        with self.lock:
+            self._me.pop(hashlib.sha256(cookie.encode("utf-8")).hexdigest(), None)
+
+    def _hub_me(self, cookie: str, ip: str) -> Optional[Dict[str, Any]]:
         try:
             st, _h, b = self.hub_call("GET", "/api/platform/me", ip, cookie)
         except OSError:
@@ -482,12 +519,12 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
                    extra=extra)
 
-    def _body(self) -> bytes:
+    def _body(self, limit: int = MAX_BODY) -> bytes:
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n > MAX_BODY:
+        if n > limit:
             raise ValueError("資料太大")
         return self.rfile.read(n) if n > 0 else b""
 
@@ -578,11 +615,22 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
             if st == 200 and d.get("token"):
                 self._kind = "login"
                 u = d.get("user") or {}
+                user = {"username": str(u.get("username", "")), "display_name": str(u.get("display_name", "")),
+                        "owner": bool(u.get("owner"))}
+                w = g.data.who(user)
+                hub_ck = "labhub_token=" + urllib.parse.quote(str(d["token"]))
+                if w["role"] != "owner" and w["status"] in ("alumni", "suspended"):
+                    try:                                       # 已轉校友 / 停權：不能登入網站
+                        g.hub_call("POST", "/api/platform/logout", self.ip, hub_ck, body=b"{}")
+                    except OSError:
+                        pass
+                    self._json({"ok": False, "reason": "not-allowed",
+                                "error": "這個帳號已轉為校友" if w["status"] == "alumni" else "這個帳號已停權"}, 403)
+                    return
+                user.update(role=w["role"], card=w["card"])
                 ck = f"labhub_token={urllib.parse.quote(str(d['token']))}; Path=/; Max-Age={30 * 86400}; HttpOnly; " \
                      f"SameSite=Lax" + ("; Secure" if self.https else "")
-                self._json({"ok": True, "user": {"username": u.get("username", ""),
-                                                 "display_name": u.get("display_name", ""),
-                                                 "owner": bool(u.get("owner"))}}, extra=[("Set-Cookie", ck)])
+                self._json({"ok": True, "user": user}, extra=[("Set-Cookie", ck)])
                 return
             reason = "locked" if st == 429 else "not-allowed" if st == 403 else "unavailable" if st >= 500 \
                 else "invalid"
@@ -590,6 +638,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
                        st if st in (400, 401, 403, 429) else 502)
         elif (method, path) == ("POST", "/api/web/logout"):
             if cookie:
+                g.forget(cookie)
                 try:
                     g.hub_call("POST", "/api/platform/logout", self.ip, cookie, body=b"{}")
                 except OSError:
@@ -617,8 +666,104 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
                 return
             self._kind = "file"
             self._file(found[0], attach=found[1]["name"], cache="private, no-store")
-        else:
+        elif not self._data_api(method, path, cookie):
             self._json({"ok": False, "error": "沒有這個網址"}, 404)
+
+    # ---- 1.0.71：網站資料 ------------------------------------------------------------------------
+    def _same_origin(self) -> bool:
+        o = self.headers.get("Origin")
+        if not o:
+            return True
+        host = urllib.parse.urlsplit(o).netloc.lower()
+        return host == str(self.headers.get("Host") or "").lower()
+
+    def _jbody(self) -> Dict[str, Any]:
+        try:
+            b = json.loads(self._body(MAX_JSON).decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            raise DataError(400, "JSON 格式錯誤", "validation") from None
+        if not isinstance(b, dict):
+            raise DataError(400, "JSON 格式錯誤", "validation")
+        return b
+
+    def _data_api(self, method: str, path: str, cookie: str) -> bool:
+        g, D = self.gate, self.gate.data
+        m = re.fullmatch(r"/api/web/media/([a-z0-9][a-z0-9-]{0,100}\.(?:png|jpg|webp))", path)
+        if method == "GET" and m:
+            f = D.media(m.group(1))
+            if f is None:
+                self._json({"ok": False, "error": "沒有這個檔案"}, 404)
+            else:
+                self._file(f, cache="public, max-age=31536000, immutable")
+            return True
+        if (method, path) == ("GET", "/api/web/people"):
+            self._json(D.public())
+            return True
+        routes = (("GET", r"/api/web/profile"), ("PUT", r"/api/web/profile"), ("POST", r"/api/web/profile/avatar"),
+                  ("GET", r"/api/web/alumni"), ("PUT", r"/api/web/alumni/([^/]{1,80})"),
+                  ("POST", r"/api/web/alumni/([^/]{1,80})/photo"), ("POST", r"/api/web/alumni/([^/]{1,80})/restore"),
+                  ("GET", r"/api/web/roster"), ("PUT", r"/api/web/roster"), ("GET", r"/api/web/audit"))
+        hit = None
+        for mth, rx in routes:
+            mm = re.fullmatch(rx, path)
+            if mm and mth == method:
+                hit = (rx, urllib.parse.unquote(mm.group(1)) if mm.groups() else "")
+                break
+        if hit is None:
+            return False
+        rx, arg = hit
+        if method != "GET" and not self._same_origin():
+            self._json({"ok": False, "error": "不接受從別的網站送來的修改"}, 403)
+            return True
+        user = g.me(cookie, self.ip)
+        if user is None:
+            self._json({"ok": False, "reason": "signed-out", "error": "要先登入"}, 401)
+            return True
+        w = {"role": user.get("role"), "card": user.get("card"), "status": "active"}
+        try:
+            if rx == r"/api/web/profile" and method == "GET":
+                out: Any = D.profile_get(user, w)
+            elif rx == r"/api/web/profile":
+                b = self._jbody()
+                out = D.profile_put(user, w, b.get("revision"), b.get("data"))
+                g.forget(cookie)                                   # 新成員：卡片 id 剛產生
+            elif rx == r"/api/web/profile/avatar":
+                out = {"ok": True, "url": D.avatar_put(user, w, self._body(MAX_IMAGE))}
+            elif rx == r"/api/web/alumni":
+                out = D.alumni_view(w)
+            elif rx.endswith("/photo"):
+                if w["role"] not in ("alumni", "owner", "staff"):
+                    raise DataError(403, "只有校友共用帳號與工作人員可以改校友卡片", "forbidden")
+                if arg not in D.alumni_ids():
+                    raise DataError(404, "沒有這張校友卡片", "missing")
+                out = {"ok": True, "url": D.save_image("a-" + hashlib.sha1(arg.encode()).hexdigest()[:8],
+                                                        self._body(MAX_IMAGE))}
+            elif rx.endswith("/restore"):
+                out = D.alumni_restore(user, w, arg, self._jbody().get("at"))
+            elif rx.startswith(r"/api/web/alumni/"):
+                b = self._jbody()
+                out = D.alumni_put(user, w, arg, b.get("fields"), b.get("version"))
+            elif rx == r"/api/web/roster" and method == "GET":
+                if not D.is_staff(w):
+                    raise DataError(403, "只有工作人員可以管理成員", "forbidden")
+                out = dict(D.roster(), ok=True, writable=D.writable(), alumniAccount=D.alumni_account)
+            elif rx == r"/api/web/roster":
+                b = self._jbody()
+                out = dict(D.roster_put(user, w, b.get("revision"), b.get("people")), ok=True)
+                with g.lock:
+                    g._me.clear()                                  # 角色、狀態改了 → 重新判斷
+            else:
+                if not D.is_staff(w):
+                    raise DataError(403, "只有工作人員可以看", "forbidden")
+                out = {"ok": True, "entries": D.audit_tail()}
+        except DataError as e:
+            self._json({"ok": False, "reason": e.reason, "error": str(e)}, e.code)
+            return True
+        except ValueError as e:
+            self._json({"ok": False, "reason": "validation", "error": str(e)}, 413)
+            return True
+        self._json(out)
+        return True
 
     # ---- 檔案 -----------------------------------------------------------------------------------
     def _file(self, p: Path, attach: str = "", cache: str = "no-cache") -> None:
@@ -695,7 +840,8 @@ def main() -> None:
     site = Site(Path(env("WEBGATE_SITE", "/site")), Path(env("WEBGATE_CACHE", "/tmp/qelweb")))
     gate = Gate(env("WEBGATE_HUB", "http://labcontrol-hub:8765"), site, Path(env("WEBGATE_CONTENT", "/content")),
                 Path(env("WEBGATE_SECRET", "/gate/gate_secret")),
-                (env("WEBGATE_TRUST") or "172.16.0.0/12,10.0.0.0/8,127.0.0.0/8,::1/128").split(","))
+                (env("WEBGATE_TRUST") or "172.16.0.0/12,10.0.0.0/8,127.0.0.0/8,::1/128").split(","),
+                Path(env("WEBGATE_EDITS", "/edits")))
     port = int(env("WEBGATE_PORT", "8780"))
     srv = make_server(gate, "0.0.0.0", port)
     log.info("實驗室網站入口：:%s → Hub %s", port, gate.hub)

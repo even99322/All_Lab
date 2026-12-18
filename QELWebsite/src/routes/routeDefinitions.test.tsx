@@ -239,9 +239,9 @@ describe("central route definitions", () => {
                               ? "QEL / STORAGE"
                               : page.id === "members" ||
                                   page.id === "graduation"
-                                ? "本機預覽：白名單與帳號密碼由登入後端（學長）負責。接上之前，這裡的修改只存在這個瀏覽器。"
+                                ? "目前不是以工作人員登入：這裡的修改只存在這個瀏覽器。"
                                 : page.id === "alumniRestore"
-                                  ? "本機預覽：在共用後端完成前，版本紀錄來自這個瀏覽器。"
+                                  ? "目前不是以工作人員登入：版本紀錄只來自這個瀏覽器。"
                                   : translate("workspace.authNotice", "zh-TW"),
         ),
       ).toBeInTheDocument();

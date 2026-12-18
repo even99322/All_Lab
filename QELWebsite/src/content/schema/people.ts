@@ -7,6 +7,8 @@ export type PersonProfile = {
   alumniCohort?: number;
   portraitPosition?: { x: number; y: number };
   role: LocaleText;
+  /** Alumni card: short personal tag set by the shared alumni account. */
+  alumniTag?: LocaleText;
   biography?: LocaleText;
   affiliation?: LocaleText;
   career?: readonly { period: LocaleText; description: LocaleText }[];

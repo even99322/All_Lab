@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   emptyProfile,
   previewRecord,
@@ -112,4 +112,25 @@ it("caps avatar and alumni photo uploads at 1 MB", async () => {
     type: "image/png",
   });
   await expect(readAvatar(big)).rejects.toMatchObject({ code: "avatar" });
+});
+
+describe("signed-in settings start from the member's card", () => {
+  it("prefills the form from the current card and accepts uploaded avatars", async () => {
+    const { draftFromRecord, safeAvatar, validateProfile } =
+      await import("./profile");
+    const { exampleContent } = await import("../../content/exampleContent");
+    const card = exampleContent.currentMembers[1]!;
+    const d = draftFromRecord(card, "備用名字");
+    expect(d.name).toBe(card.content["zh-TW"].name["zh-TW"]);
+    expect(d.stage).toBe(card.group);
+    expect(draftFromRecord(null, "新同學").name).toBe("新同學");
+    expect(safeAvatar("/api/web/media/p-x-0123456789abcdef.webp")).toBe(true);
+    expect(safeAvatar("/api/web/media/../secret.png")).toBe(false);
+    expect(
+      validateProfile({
+        ...d,
+        avatar: "/api/web/media/p-x-0123456789abcdef.webp",
+      }).avatar,
+    ).toBe("/api/web/media/p-x-0123456789abcdef.webp");
+  });
 });

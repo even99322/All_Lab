@@ -1,4 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { isStaff, useSession } from "../auth/session";
+import {
+  WebDataError,
+  webData,
+  type AlumniEntryServer,
+} from "../../services/webData";
 import { Link } from "react-router-dom";
 import { Breadcrumb } from "../../components/navigation/Breadcrumb";
 import { Dialog } from "../../components/feedback/Dialog";
@@ -48,7 +54,37 @@ export function AlumniRestorePage() {
       }),
     [locale],
   );
-  const [store, setStore] = useState<AlumniStore>(() => loadStore());
+  const session = useSession();
+  const server = session.status === "signed-in" && isStaff(session.user);
+  const [store, setStore] = useState<AlumniStore>(() =>
+    server ? {} : loadStore(),
+  );
+  const [loadState, setLoadState] = useState<
+    "idle" | "loading" | "ready" | "failed"
+  >("idle");
+  const toStore = (cards: Record<string, AlumniEntryServer>) => {
+    const next: AlumniStore = {};
+    for (const [id, e] of Object.entries(cards))
+      if (e.current)
+        next[id] = {
+          current: e.current,
+          versions: e.versions
+            .filter((v) => v.fields)
+            .map((v) => ({ at: v.at, fields: v.fields! })),
+        };
+    return next;
+  };
+  useEffect(() => {
+    if (!server || loadState !== "idle") return;
+    queueMicrotask(() => setLoadState("loading"));
+    webData
+      .alumni()
+      .then((r) => {
+        setStore(toStore(r.cards));
+        setLoadState("ready");
+      })
+      .catch(() => setLoadState("failed"));
+  }, [server, loadState]);
   const [selected, setSelected] = useState<string | null>(null);
   const [pending, setPending] = useState<AlumniVersion | null>(null);
   const [message, setMessage] = useState<{
@@ -78,6 +114,32 @@ export function AlumniRestorePage() {
 
   const restore = () => {
     if (!person || !pending) return;
+    if (server) {
+      const at = pending.at;
+      setPending(null);
+      webData
+        .restoreAlumni(person.id, at)
+        .then((r) => {
+          setStore((st) => ({ ...st, ...toStore({ [person.id]: r.entry }) }));
+          setMessage({
+            tone: "ok",
+            text: copy(
+              `${person.name}'s card was restored.`,
+              `已還原 ${person.name} 的卡片。`,
+            ),
+          });
+        })
+        .catch((e: unknown) =>
+          setMessage({
+            tone: "error",
+            text:
+              e instanceof WebDataError
+                ? e.message
+                : copy("Could not restore.", "還原失敗。"),
+          }),
+        );
+      return;
+    }
     const next = saveCard(store, person.id, person.base, pending.fields);
     if (!writeStore(next)) {
       setMessage({
@@ -126,10 +188,20 @@ export function AlumniRestorePage() {
       </header>
       <p className="staff-banner">
         <Icon name="shield" />
-        {copy(
-          "Local preview: versions are read from this browser until the shared backend exists.",
-          "本機預覽：在共用後端完成前，版本紀錄來自這個瀏覽器。",
-        )}
+        {server
+          ? loadState === "failed"
+            ? copy(
+                "The NAS website service did not answer. Reload to try again.",
+                "NAS 的網站服務沒有回應，請重新整理再試。",
+              )
+            : copy(
+                "Versions are read from the lab NAS. Restoring takes effect on the public card immediately.",
+                "版本紀錄來自實驗室 NAS；還原後公開卡片就會改回來。",
+              )
+          : copy(
+              "Not signed in as staff: versions are read from this browser only.",
+              "目前不是以工作人員登入：版本紀錄只來自這個瀏覽器。",
+            )}
       </p>
       {message && (
         <p

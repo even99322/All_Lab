@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.71 — 2026-12-18
+
+實驗室網站的個人設定、頭像、成員名單、畢業轉校友、校友卡片與還原存到 NAS 的 `edits/`；校友共用帳號；停權、已轉校友不能登入網站。詳見 [docs/releases/hub/v1.0.71.md](docs/releases/hub/v1.0.71.md)。
+
 ## 1.0.70 — 2026-12-18
 
 新分頁「網站」：外網 / 內網檢查、可用率、訪問量與流量、網域到期日與續約提醒、Cloudflare 統計、帳號資訊（只有站長）；qel-indexer 因為 Synology 紀錄資料庫被鎖住起不來時自動再啟動、改用 json-file 紀錄。詳見 [docs/releases/hub/v1.0.70.md](docs/releases/hub/v1.0.70.md)。

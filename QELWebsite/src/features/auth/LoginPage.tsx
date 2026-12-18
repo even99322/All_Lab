@@ -73,7 +73,14 @@ export function LoginPage({ auth = hubAuth }: { auth?: AuthConnector }) {
       const next = safeNext(params.get("next"));
       if (next?.startsWith("/api/"))
         window.location.assign(next); // a lab file
-      else navigate(next ?? routePaths.workspaceDashboard);
+      else
+        navigate(
+          next ??
+            // The shared alumni account has one task: its alumni cards.
+            (result.user?.role === "alumni"
+              ? routePaths.workspaceAlumni
+              : routePaths.workspaceDashboard),
+        );
       return;
     }
     if (result.reason === "not-allowed") {

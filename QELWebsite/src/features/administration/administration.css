@@ -284,3 +284,23 @@
   color: var(--color-accent);
   border-color: var(--color-accent);
 }
+
+/* Feature status: done / partly done / not done. */
+.admin-task-kind {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: flex-start;
+}
+.admin-task-status {
+  font-weight: 700;
+}
+.admin-task-list li[data-status="done"] .admin-task-status {
+  color: var(--color-success, #2b8a3e);
+}
+.admin-task-list li[data-status="partial"] .admin-task-status {
+  color: var(--color-warning, #e67700);
+}
+.admin-task-list li[data-status="todo"] .admin-task-status {
+  opacity: 0.75;
+}

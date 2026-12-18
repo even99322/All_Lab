@@ -614,7 +614,7 @@ const en = {
     description:
       "This workspace is a development preview. Authentication and private laboratory content are not available.",
     accessLabel: "Workspace access status",
-    authNotice: "Preview only · Authentication is not implemented",
+    authNotice: "Lab accounts · Signed in through the lab NAS",
     previewNote: "Public preview · No private data",
     "page.dashboard.title": "Dashboard",
     "page.dashboard.description":

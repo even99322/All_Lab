@@ -146,6 +146,28 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 站長在頁面最下面「設定」填對外網址、網域、到期日與帳號資訊（只存在 NAS 的 `data/website/`，只有站長看得到）。
 要看 Cloudflare 那邊的統計，再建一個唯讀的 API token（Zone:Read、Analytics:Read、Account → Cloudflare Tunnel:Read）貼進設定。
 
+### 網站的個人設定、成員名單、校友卡片（1.0.71）
+
+存在網站資料夾的 `edits/`（compose 的 `web:` 多掛了這個資料夾，**只有它可以寫**）：
+
+```
+實驗室網站/edits/
+  roster.json          成員名單（卡片 ↔ 實驗室帳號、成員 / 工作人員、在學 / 停權 / 校友）
+  profiles/<卡片>.json  成員自己填的個人設定
+  alumni/<卡片>.json    校友卡片與最多 10 個舊版
+  media/                頭像、校友照片
+  audit.jsonl           誰在什麼時候改了什麼
+```
+
+1. Hub 更新到 1.0.71，用新的 `docker-compose.yml` 重新「建置」（`edits` 資料夾沒有會自動建立）。
+2. 控制台抓 `qelweb` 0.2.0 以上。
+3. 帳號就是論文庫的帳號：成員第一次登入網站時，顯示名稱跟 `site/content.json` 裡的卡片同名就自動對上；
+   對不到的，站長到網站「管理功能 → 成員與白名單」填帳號。新成員第一次儲存個人設定會自動建立卡片。
+4. **校友共用帳號**：站長在論文庫的帳號管理建立帳號 `qelgradduated`、自己設密碼（網站不提供忘記密碼）。
+   登入網站後只能改校友卡片，每次儲存保留舊版；工作人員在「還原校友卡片」還原。要換帳號名稱改 compose 的
+   `WEBGATE_ALUMNI_ACCOUNT`。
+5. 「畢業轉校友」、「停權」的帳號不能再登入網站（論文庫、平台照各自的帳號管理）。
+6. 備份：`edits/` 跟著 `ccuqel` 共用資料夾一起備份即可。
 
 ## 之後的更新
 
@@ -167,6 +189,8 @@ Hub 會自己向 NAS 上的 Tailscale 取憑證、到期前自動換新，控制
 | 實驗室網站顯示「還沒有發佈」 | Hub 平台上還沒有 `qelweb`：控制台「從 GitHub 取得新版」；剛發佈最多等 30 秒 |
 | 網站的成員、照片是「示範」假資料 | NAS 網站資料夾的 `site/content.json` 沒放、放錯位置，或 JSON 格式壞掉（`web:` 的資料夾路徑要對） |
 | `qel-indexer` 紅色：`failed to initialize logging driver: database is locked` | Synology 的容器紀錄資料庫被鎖住。1.0.70 起控制代理會自動再啟動；用新的 `docker-compose.yml`（qel-indexer 改用 json-file 紀錄）重新「建置」就不會再發生 |
+| 網站個人設定存不了：「NAS 還沒掛上網站資料夾的 edits/」 | 用 1.0.71 的 `docker-compose.yml`（`web:` 多一行 `…/實驗室網站/edits:/edits`）重新「建置」 |
+| 網站登入後個人設定是空的、沒有對到自己的卡片 | 論文庫帳號的顯示名稱跟卡片名字不一樣：到「管理功能 → 成員與白名單」幫他填帳號 |
 | 網站登入一直說「登入服務尚未接上」 | `qel-web` 連不到 Hub：兩個容器要在同一個專案；Hub 要 1.0.67 以上 |
 | `qel-indexer` 一直重新啟動、紀錄有 `Bind mount failed …/.qel` | 數據集散地裡還沒有 `.qel` 資料夾，或數據集散地路徑不同 |
 | `qel-indexer` 一直重新啟動、紀錄一直出現「上次解析 … 時中斷」 | NAS 記憶體不夠，解析大的 HDF5 時被系統砍掉。Hub 1.0.63 起只換解析程序、容器不重開；仍然常出現時到「資源監控 → 記憶體」看誰用掉記憶體，或把 `LABHUB_INDEX_WORKER_MB` 調小 |

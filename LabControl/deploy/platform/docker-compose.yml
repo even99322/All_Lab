@@ -139,12 +139,14 @@ services:
       - "8780:8780"
     environment:
       WEBGATE_HUB: http://labcontrol-hub:8765
+      WEBGATE_ALUMNI_ACCOUNT: qelgradduated                   # 1.0.71：校友共用帳號（只能改校友卡片）
       TZ: Asia/Taipei
     volumes:
       - /volume1/docker/LabControlHub/labhub:/app/labhub:ro
       - /volume1/docker/LabControlHub/data/modules/qelweb:/site:ro      # 網站畫面（Hub 從 GitHub 抓的 qelweb）
       - /volume1/docker/LabControlHub/data/web:/gate:ro                # 只掛這個資料夾：跟 Hub 之間的密碼
       - /volume1/ccuqel/實驗室網站:/content:ro                          # 成員、照片、書目、論文壁報（唯讀）
+      - /volume1/ccuqel/實驗室網站/edits:/edits                         # 1.0.71：個人設定、成員名單、校友卡片（唯一可寫）
     depends_on:
       - labhub
 

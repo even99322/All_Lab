@@ -106,7 +106,11 @@ describe("loading site content", () => {
           })
         : ok(exampleContent.library);
     }) as typeof fetch);
-    expect(calls).toEqual(["/site-content/content.json", "/api/web/library"]);
+    expect(calls).toEqual([
+      "/site-content/content.json",
+      "/api/web/library",
+      "/api/web/people",
+    ]);
     expect(siteContent().pi.zh).toBe("載入的教授");
     const warn = console.warn;
     console.warn = () => {};

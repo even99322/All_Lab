@@ -1,5 +1,6 @@
 import type { PersonRecord } from "./schema/people";
 import { exampleContent } from "./exampleContent";
+import { applyPeopleOverlay } from "./peopleOverlay";
 
 /**
  * Site content that must not live in the public All_Lab repository: names,
@@ -131,13 +132,27 @@ async function getJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
 
 /** Load the NAS content and the thesis/poster library; failures keep the defaults. */
 export async function loadSiteContent(fetchImpl: typeof fetch = fetch) {
-  const [content, library] = await Promise.all([
+  const [content, library, people] = await Promise.all([
     getJson("/site-content/content.json", fetchImpl),
     getJson("/api/web/library", fetchImpl),
+    getJson("/api/web/people", fetchImpl),
   ]);
   if (content === null)
     console.warn(
       "QEL: /site-content/content.json is unavailable; showing example content.",
     );
-  return setSiteContent(content, library);
+  const next = setSiteContent(content, library);
+  if (people !== null) {
+    const merged = applyPeopleOverlay(
+      next.currentMembers,
+      next.alumniMembers,
+      people,
+    );
+    current = {
+      ...next,
+      currentMembers: merged.current,
+      alumniMembers: merged.alumni,
+    };
+  }
+  return current;
 }

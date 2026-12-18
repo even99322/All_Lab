@@ -30,15 +30,21 @@ describe("public administration readiness", () => {
       within(tools).getByRole("link", { name: /還原校友卡片/ }),
     ).toHaveAttribute("href", "/workspace/administration/alumni-restore");
     expect(within(tools).getAllByRole("link")).toHaveLength(5);
-    expect(within(tools).getByText("本機預覽・待登入後端")).toBeVisible();
+    // Not signed in as staff (tests): the tools say they are a local preview.
+    expect(
+      within(tools).getAllByText("本機預覽・登入工作人員後接上 NAS"),
+    ).toHaveLength(4);
+    expect(within(tools).getByText("本機預覽（尚未接上）")).toBeVisible();
   });
-  it("states its inactive boundary, labels limits honestly and offers no fake account actions", () => {
+  it("states what is connected, labels limits honestly and offers no fake account actions", () => {
     renderAt("/workspace/administration", <AdministrationPage />);
     expect(
       screen.getByRole("heading", { level: 1, name: "管理功能" }),
     ).toBeVisible();
     expect(
-      screen.getByText(/登入、建立帳號、席次交接與線上編輯尚未啟用/),
+      screen.getByText(
+        /已接上 NAS.*公告寄信、從網站上傳論文、線上編輯網站內容與儲存位置尚未啟用/,
+      ),
     ).toBeVisible();
     expect(screen.getByText("以下為席次上限，非目前人數")).toBeVisible();
     expect(screen.getByText("30")).toBeVisible();
@@ -47,7 +53,7 @@ describe("public administration readiness", () => {
     expect(
       screen.queryByRole("button", { name: /建立帳號|交接席次|發布/ }),
     ).toBeNull();
-    expect(policy.authenticationEnabled).toBe(false);
+    expect(policy.authenticationEnabled).toBe(true);
     expect(policy.cloudStorageEnabled).toBe(false);
     expect(screen.getByRole("link", { name: /準備論文稿件/ })).toHaveAttribute(
       "href",
@@ -56,7 +62,12 @@ describe("public administration readiness", () => {
   });
   it("filters the audited backlog and opens handover details", async () => {
     renderAt("/workspace/administration", <AdministrationPage />);
-    const tasks = screen.getByRole("region", { name: "尚待完成" });
+    const tasks = screen.getByRole("region", { name: "功能完成度" });
+    const done = readinessItems.filter((i) => i.status === "done").length;
+    expect(within(tasks).getByRole("status")).toHaveTextContent(
+      `已完成 ${done}`,
+    );
+    expect(within(tasks).getAllByText("已完成")).toHaveLength(done);
     expect(within(tasks).getAllByRole("listitem")).toHaveLength(
       readinessItems.length,
     );
@@ -65,7 +76,9 @@ describe("public administration readiness", () => {
     });
     await userEvent.click(filter);
     expect(filter).toHaveAttribute("aria-pressed", "true");
-    expect(within(tasks).getAllByRole("listitem")).toHaveLength(6);
+    expect(within(tasks).getAllByRole("listitem")).toHaveLength(
+      readinessItems.filter((i) => i.kind === "service").length,
+    );
     expect(within(tasks).queryByText("公開消息")).toBeNull();
     await userEvent.click(within(tasks).getByRole("button", { name: "全部" }));
     expect(within(tasks).getAllByRole("listitem")).toHaveLength(
@@ -82,13 +95,15 @@ describe("public administration readiness", () => {
       screen.getByRole("heading", { name: "Membership rules" }),
     ).toBeVisible();
     expect(screen.getByText(/no private accounts/)).toBeVisible();
-    const tasks = screen.getByRole("region", { name: "Remaining work" });
+    const tasks = screen.getByRole("region", { name: "Feature status" });
     await userEvent.click(
       within(tasks).getByRole("button", {
         name: "Approved content",
       }),
     );
-    expect(within(tasks).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(tasks).getAllByRole("listitem")).toHaveLength(
+      readinessItems.filter((i) => i.kind === "content").length,
+    );
     expect(screen.getByText("Permanent administrator")).toBeVisible();
     expect(
       screen.getByRole("link", { name: /Public bibliography/ }),
