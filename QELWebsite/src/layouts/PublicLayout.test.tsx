@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderAt } from "../test/render";
@@ -36,9 +36,9 @@ describe("public navigation disclosures", () => {
     const menu = document.getElementById(
       trigger.getAttribute("aria-controls")!,
     )!;
-    expect(
-      await within(menu).findByRole("link", { name: "關於 QEL" }),
-    ).toHaveFocus();
+    const first = await within(menu).findByRole("link", { name: "關於 QEL" });
+    // Focus moves after the menu opens (next frame); wait for it on slow CI.
+    await waitFor(() => expect(first).toHaveFocus());
     await user.keyboard("{Escape}");
     expect(trigger).toHaveFocus();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
