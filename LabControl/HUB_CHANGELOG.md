@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.74 — 2026-12-18
+
+網站的「儲存位置」用實驗室 NAS：NAS 容量、各類檔案的資料夾與大小、規劃存在 NAS。詳見 [docs/releases/hub/v1.0.74.md](docs/releases/hub/v1.0.74.md)。
+
 ## 1.0.73 — 2026-12-18
 
 更新 Hub 後控制代理自動套用容器設定（qel-web 掛上 edits/、建立或改好 qel-tunnel、qel-indexer 改 json-file 紀錄），不用手動換 compose。詳見 [docs/releases/hub/v1.0.73.md](docs/releases/hub/v1.0.73.md)。

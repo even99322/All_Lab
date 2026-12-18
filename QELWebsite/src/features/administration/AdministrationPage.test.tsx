@@ -33,8 +33,7 @@ describe("public administration readiness", () => {
     // Not signed in as staff (tests): the tools say they are a local preview.
     expect(
       within(tools).getAllByText("本機預覽・登入工作人員後接上 NAS"),
-    ).toHaveLength(4);
-    expect(within(tools).getByText("本機預覽（尚未接上）")).toBeVisible();
+    ).toHaveLength(5);
   });
   it("states what is connected, labels limits honestly and offers no fake account actions", () => {
     renderAt("/workspace/administration", <AdministrationPage />);
@@ -43,7 +42,7 @@ describe("public administration readiness", () => {
     ).toBeVisible();
     expect(
       screen.getByText(
-        /已接上 NAS.*公告寄信、從網站上傳論文、線上編輯網站內容與儲存位置尚未啟用/,
+        /已接上 NAS.*儲存位置使用實驗室 NAS；公告寄信、從網站上傳論文與線上編輯網站內容尚未啟用/,
       ),
     ).toBeVisible();
     expect(screen.getByText("以下為席次上限，非目前人數")).toBeVisible();

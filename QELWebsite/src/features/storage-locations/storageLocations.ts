@@ -21,7 +21,7 @@ export const CONTENT_KINDS = [
   "backup",
 ] as const;
 export type ContentKind = (typeof CONTENT_KINDS)[number];
-export type Provider = "google-drive" | "other";
+export type Provider = "nas" | "google-drive" | "other";
 
 export type StorageLocation = {
   id: string;
@@ -45,6 +45,27 @@ export const defaultLocations = (): StorageLocation[] => [
     active: true,
   },
 ];
+
+/** Signed in as staff: the lab NAS holds everything (capacity reported by the NAS). */
+export const nasLocations = (): StorageLocation[] => [
+  {
+    id: "nas",
+    name: "實驗室 NAS",
+    provider: "nas",
+    quotaGB: 1,
+    kinds: [...CONTENT_KINDS],
+    active: true,
+  },
+];
+
+export function isLocationList(value: unknown): value is StorageLocation[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_LOCATIONS &&
+    value.every(isLocation)
+  );
+}
 
 export type RouteResult =
   | { status: "ok"; location: StorageLocation }
@@ -157,7 +178,9 @@ function isLocation(value: unknown): value is StorageLocation {
   return (
     typeof l.id === "string" &&
     typeof l.name === "string" &&
-    (l.provider === "google-drive" || l.provider === "other") &&
+    (l.provider === "nas" ||
+      l.provider === "google-drive" ||
+      l.provider === "other") &&
     typeof l.quotaGB === "number" &&
     l.quotaGB > 0 &&
     Array.isArray(l.kinds) &&

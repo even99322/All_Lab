@@ -12,7 +12,8 @@
 * 1.0.71 網站資料（存在網站資料夾的 ``edits/``，見 webdata.py）：
   ``GET /api/web/people``（公開的成員更新）、``GET|PUT /api/web/profile``、``POST /api/web/profile/avatar``、
   ``GET /api/web/alumni``、``PUT /api/web/alumni/<卡片>``、``POST /api/web/alumni/<卡片>/photo|restore``、
-  ``GET|PUT /api/web/roster``、``GET /api/web/audit``、``GET /api/web/media/<檔名>``。
+  ``GET|PUT /api/web/roster``、``GET /api/web/audit``、``GET /api/web/media/<檔名>``、
+  ``GET|PUT /api/web/storage``（1.0.74：NAS 容量、各類檔案的資料夾與大小、儲存位置規劃）。
 * 論文與壁報：``GET /api/web/library`` → 書目（誰都看得到）；``GET /api/web/library/<id>`` → 檔案（要登入）。
   檔案放在 NAS 的網站資料夾 ``library/論文/<學士|碩士|博士>/``、``library/壁報/``，
   檔名 ``<年>[-<月>]_<作者>_<題目>.pdf``；``library/library.json`` 可以改題目、作者、日期或隱藏某個檔。
@@ -702,7 +703,8 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
         routes = (("GET", r"/api/web/profile"), ("PUT", r"/api/web/profile"), ("POST", r"/api/web/profile/avatar"),
                   ("GET", r"/api/web/alumni"), ("PUT", r"/api/web/alumni/([^/]{1,80})"),
                   ("POST", r"/api/web/alumni/([^/]{1,80})/photo"), ("POST", r"/api/web/alumni/([^/]{1,80})/restore"),
-                  ("GET", r"/api/web/roster"), ("PUT", r"/api/web/roster"), ("GET", r"/api/web/audit"))
+                  ("GET", r"/api/web/roster"), ("PUT", r"/api/web/roster"), ("GET", r"/api/web/audit"),
+                  ("GET", r"/api/web/storage"), ("PUT", r"/api/web/storage"))
         hit = None
         for mth, rx in routes:
             mm = re.fullmatch(rx, path)
@@ -752,6 +754,12 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
                 out = dict(D.roster_put(user, w, b.get("revision"), b.get("people")), ok=True)
                 with g.lock:
                     g._me.clear()                                  # 角色、狀態改了 → 重新判斷
+            elif rx == r"/api/web/storage" and method == "GET":
+                if not D.is_staff(w):
+                    raise DataError(403, "只有工作人員可以看", "forbidden")
+                out = D.storage_view(fresh="fresh=1" in (urllib.parse.urlsplit(self.path).query or ""))
+            elif rx == r"/api/web/storage":
+                out = D.storage_put(user, w, self._jbody().get("locations"))
             else:
                 if not D.is_staff(w):
                     raise DataError(403, "只有工作人員可以看", "forbidden")

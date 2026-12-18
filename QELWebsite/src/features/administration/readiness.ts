@@ -86,13 +86,13 @@ export const readinessItems = [
   {
     id: "storage",
     kind: "service",
-    status: "todo",
+    status: "done",
     zh: "儲存位置",
     en: "Storage locations",
     bodyZh:
-      "尚未完成：「儲存位置」仍是本機預覽。目前網站的檔案都放在 NAS 的「實驗室網站」資料夾（site、library、edits）。",
+      "已完成：所有檔案存在實驗室 NAS 的「實驗室網站」資料夾（site、library、edits）；「儲存位置」顯示 NAS 回報的容量、各類檔案的資料夾與大小，規劃存在 NAS。雲端硬碟尚未接上（需要時再加）。",
     bodyEn:
-      "Not done: Storage locations is still a local preview. Today every site file lives in the NAS website folder (site, library, edits).",
+      "Done: every file is kept in the lab NAS website folder (site, library, edits). Storage locations shows the NAS-reported capacity and each kind's folder and size; the plan is stored on the NAS. Cloud drives are not connected (add one when needed).",
   },
   {
     id: "editor",
