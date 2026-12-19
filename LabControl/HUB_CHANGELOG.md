@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.76 — 2026-12-19
+
+網站成員卡片對應 Hub 帳號：帳號清單、依名字自動對應、建立卡片。詳見 [docs/releases/hub/v1.0.76.md](docs/releases/hub/v1.0.76.md)。
+
 ## 1.0.75 — 2026-12-18
 
 網站成員帳號可用中文、日文；校友共用帳號改 ccuqel_alumnus，修改要站長或工作人員核准才公開。詳見 [docs/releases/hub/v1.0.75.md](docs/releases/hub/v1.0.75.md)。

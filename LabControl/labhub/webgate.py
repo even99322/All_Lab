@@ -60,7 +60,8 @@ from .webdata import DataError, WebData
 log = logging.getLogger("labhub.webgate")
 
 #: Hub 只接受從入口轉來的這幾個網址
-GATE_PATHS = {("POST", "/api/platform/login"), ("POST", "/api/platform/logout"), ("GET", "/api/platform/me")}
+GATE_PATHS = {("POST", "/api/platform/login"), ("POST", "/api/platform/logout"), ("GET", "/api/platform/me"),
+              ("GET", "/api/platform/users")}      # 1.0.76：站長看 Hub 帳號清單（Hub 只給站長）
 GATE_HEADER = "X-QEL-Gate"
 IP_HEADER = "X-QEL-Client-IP"
 MODULE_ID = "qelweb"
@@ -705,7 +706,7 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
                   ("POST", r"/api/web/alumni/([^/]{1,80})/photo"), ("POST", r"/api/web/alumni/([^/]{1,80})/restore"),
                   ("POST", r"/api/web/alumni/([^/]{1,80})/approve"), ("POST", r"/api/web/alumni/([^/]{1,80})/reject"),
                   ("GET", r"/api/web/roster"), ("PUT", r"/api/web/roster"), ("GET", r"/api/web/audit"),
-                  ("GET", r"/api/web/storage"), ("PUT", r"/api/web/storage"))
+                  ("GET", r"/api/web/storage"), ("PUT", r"/api/web/storage"), ("GET", r"/api/web/accounts"))
         hit = None
         for mth, rx in routes:
             mm = re.fullmatch(rx, path)
@@ -757,6 +758,18 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
                 out = dict(D.roster_put(user, w, b.get("revision"), b.get("people")), ok=True)
                 with g.lock:
                     g._me.clear()                                  # 角色、狀態改了 → 重新判斷
+            elif rx == r"/api/web/accounts":
+                if not D.is_staff(w):
+                    raise DataError(403, "只有工作人員可以看", "forbidden")
+                fresh: Optional[List[Dict[str, Any]]] = None
+                if user.get("owner"):                              # 站長：向 Hub 拿最新的帳號清單（存一份給工作人員看）
+                    try:
+                        st, _h, b = g.hub_call("GET", "/api/platform/users", self.ip, cookie)
+                        if st == 200:
+                            fresh = list((json.loads(b.decode("utf-8")) or {}).get("users") or [])
+                    except (OSError, ValueError):
+                        fresh = None
+                out = D.accounts_view(fresh)
             elif rx == r"/api/web/storage" and method == "GET":
                 if not D.is_staff(w):
                     raise DataError(403, "只有工作人員可以看", "forbidden")
