@@ -47,7 +47,8 @@ _ACCOUNT = re.compile(r"^[^\s\x00-\x1f\x7f/\\<>\"']{1,64}$")         # 1.0.75：
 _MEDIA = re.compile(r"^[a-z0-9][a-z0-9-]{0,100}\.(png|jpg|webp)$")
 MEDIA_PREFIX = "/api/web/media/"
 _PROFILE_CAPS = {"name": 80, "englishName": 100, "program": 160, "bio": 600, "interests": 300, "email": 200,
-                 "website": 400, "github": 400, "joinedYear": 4, "graduatedYear": 4, "avatar": 200}
+                 "website": 400, "github": 400, "joinedYear": 4, "graduatedYear": 4, "avatar": 200,
+                 "hideOther": 1200}
 _VIS = ("avatar", "bio", "interests", "email", "links", "years")
 
 
@@ -208,8 +209,7 @@ class WebData:
             r = self.roster()
             p = self._person(r, account=uname)
             if p is None:
-                dn = str(user.get("display_name") or "").strip()
-                cands = [x for x in r["people"] if dn and not x.get("account") and x.get("name") == dn]
+                cands = self._free_cards(r, user.get("display_name"))
                 if len(cands) == 1 and self.writable():
                     p = cands[0]
                     p["account"] = uname
@@ -218,6 +218,67 @@ class WebData:
                     self._audit(uname, "link", p["id"], "第一次登入，依名字自動綁定卡片")
         role = "owner" if user.get("owner") else (p or {}).get("role") or "member"
         return {"role": role, "card": (p or {}).get("id"), "status": (p or {}).get("status") or "active"}
+
+    def _free_cards(self, r: Dict[str, Any], name: Any) -> List[Dict[str, Any]]:
+        """還沒綁帳號、名字相同（不分大小寫、忽略空白）的在學卡片。"""
+        n = self._norm(name)
+        return [x for x in r["people"] if n and not x.get("account") and x.get("status") != "alumni"
+                and self._norm(x.get("name")) == n]
+
+    def duplicates(self) -> List[Dict[str, str]]:
+        """新成員自己建的卡片（不在 NAS 名單上）跟 NAS 名單上還沒綁帳號的卡片同名 → 可能是同一個人。"""
+        r = self.roster()
+        b = self.base()
+        listed = set(b["current"]) | set(b["alumni"])
+        out = []
+        for p in r["people"]:
+            if p["id"] in listed or not p.get("account"):
+                continue
+            cands = [x for x in self._free_cards(r, p.get("name")) if x["id"] in listed]
+            if len(cands) == 1:
+                out.append({"from": p["id"], "into": cands[0]["id"], "name": str(p.get("name") or ""),
+                            "account": str(p.get("account") or "")})
+        return out
+
+    def merge(self, user: Dict[str, Any], w: Dict[str, Any], src: Any, dst: Any) -> Dict[str, Any]:
+        """把新成員自己建的卡片併回 NAS 名單上原本那張：帳號、個人設定搬過去，新卡片移除。"""
+        if not self.is_staff(w):
+            raise DataError(403, "只有工作人員可以管理成員", "forbidden")
+        b = self.base()
+        listed = set(b["current"]) | set(b["alumni"])
+        with self.lock:
+            r = self.roster()
+            a = self._person(r, pid=str(src or ""))
+            t = self._person(r, pid=str(dst or ""))
+            if a is None or t is None or a is t:
+                raise DataError(404, "找不到要合併的卡片", "missing")
+            if a["id"] in listed:
+                raise DataError(400, "NAS 名單上的卡片不能被併掉，只能併新成員自己建的卡片", "state")
+            if t.get("account") and str(t["account"]).lower() != str(a.get("account") or "").lower():
+                raise DataError(400, "原本的卡片已經綁了別的帳號", "duplicate")
+            if a.get("role") == "staff" and w.get("role") != "owner":
+                raise DataError(403, "工作人員的席次只有站長可以調整", "staff")
+            rec = self._read(f"profiles/{a['id']}.json", None)
+            if isinstance(rec, dict) and isinstance(rec.get("data"), dict):
+                cur = self._read(f"profiles/{t['id']}.json", None)
+                rev = int(cur.get("revision") or 0) if isinstance(cur, dict) else 0
+                self._write(f"profiles/{t['id']}.json", dict(rec, revision=rev + 1, card=t["id"]))
+            t["account"] = a.get("account") or t.get("account") or ""
+            if a.get("email") and not t.get("email"):
+                t["email"] = a["email"]
+            if a.get("role") == "staff":
+                t["role"] = "staff"
+            if isinstance(rec, dict) and isinstance(rec.get("data"), dict) and rec["data"].get("name"):
+                t["name"] = rec["data"]["name"]
+            r["people"] = [x for x in r["people"] if x is not a]
+            r["revision"] = int(r.get("revision") or 0) + 1
+            self._write("roster.json", r)
+            try:
+                (self.root / "profiles" / f"{a['id']}.json").unlink()
+            except OSError:
+                pass
+            self._audit(str(user.get("username") or ""), "merge", t["id"], f"{a['id']} 併入 {t['id']}")
+            return r
 
     def is_staff(self, w: Dict[str, Any]) -> bool:
         return w.get("role") in ("owner", "staff") and w.get("status") == "active"
@@ -327,6 +388,16 @@ class WebData:
         uname = str(user.get("username") or "")
         with self.lock:
             card = w.get("card")
+            if not card:                                     # NAS 名單上已經有同名、還沒綁帳號的卡片 → 綁那張
+                r = self.roster()
+                cands = self._free_cards(r, clean["name"])
+                if len(cands) == 1:
+                    card = cands[0]["id"]
+                    cands[0]["account"] = uname
+                    r["revision"] = int(r.get("revision") or 0) + 1
+                    self._write("roster.json", r)
+                    self._audit(uname, "link", card, "第一次儲存個人設定，依名字綁定原本的卡片")
+                    w["card"] = card
             if not card:                                     # 新成員：第一次存就新增一張卡片
                 r = self.roster()
                 if sum(1 for p in r["people"] if p["status"] == "active") >= SEAT_LIMIT:

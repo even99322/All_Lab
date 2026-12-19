@@ -134,3 +134,62 @@ describe("signed-in settings start from the member's card", () => {
     ).toBe("/api/web/media/p-x-0123456789abcdef.webp");
   });
 });
+describe("card icons after saving settings", () => {
+  it("shows GitHub once and lets the member hide the card's other icons", async () => {
+    const { draftFromRecord, mergeProfile, extraIcons, validateProfile } =
+      await import("./profile");
+    const { exampleContent } = await import("../../content/exampleContent");
+    const src = exampleContent.currentMembers[1]!;
+    const zh = src.content["zh-TW"];
+    const prof = {
+      ...zh,
+      links: [
+        {
+          label: { en: "GitHub", "zh-TW": "GitHub" },
+          href: "https://github.com/example",
+          platform: "github" as const,
+        },
+      ],
+      other: [
+        {
+          label: { en: "GitHub", "zh-TW": "GitHub" },
+          platform: "github" as const,
+        },
+        { label: { en: "Game", "zh-TW": "遊戲" }, platform: "game" as const },
+      ],
+    };
+    const base = { ...src, content: { en: prof, "zh-TW": prof } };
+    const d = draftFromRecord(base, "");
+    expect(d.github).toBe("https://github.com/example");
+    const icons = (r: { content: typeof src.content }) => [
+      ...(r.content["zh-TW"].links ?? []).map((l) => l.platform),
+      ...(r.content["zh-TW"].other ?? []).map((l) => l.platform),
+    ];
+    expect(icons(mergeProfile(base, d, base.id, base.group, 0))).toEqual([
+      "github",
+      "game",
+    ]);
+    const extras = extraIcons(base);
+    expect(extras.map((x) => x.label)).toEqual(["遊戲"]);
+    const hidden = validateProfile({ ...d, hideOther: extras[0]!.key });
+    expect(icons(mergeProfile(base, hidden, base.id, base.group, 0))).toEqual([
+      "github",
+    ]);
+    // links switched off: no GitHub, other icons stay
+    expect(
+      icons(
+        mergeProfile(
+          base,
+          { ...d, visible: { ...d.visible, links: false } },
+          base.id,
+          base.group,
+          0,
+        ),
+      ),
+    ).toEqual(["game"]);
+    // settings saved before hideOther existed still load
+    const old: Partial<typeof d> = { ...d };
+    delete old.hideOther;
+    expect(validateProfile(old).hideOther).toBe("");
+  });
+});

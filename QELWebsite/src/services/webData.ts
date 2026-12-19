@@ -95,6 +95,8 @@ export type ServerRoster = {
   people: ServerRosterPerson[];
   writable?: boolean;
   alumniAccount?: string;
+  /** a card a new member made on first save that looks like an existing one */
+  duplicates?: { from: string; into: string; name: string; account: string }[];
 };
 export type ServerAudit = {
   at: string;
@@ -173,6 +175,8 @@ export const webData = {
       { at },
     ),
   roster: () => call<ServerRoster>("GET", "/api/web/roster"),
+  mergeCards: (from: string, into: string) =>
+    call<ServerRoster>("POST", "/api/web/roster/merge", { from, into }),
   saveRoster: (revision: number, people: ServerRosterPerson[]) =>
     call<ServerRoster>("PUT", "/api/web/roster", { revision, people }),
   audit: () => call<{ entries: ServerAudit[] }>("GET", "/api/web/audit"),

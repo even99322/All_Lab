@@ -367,3 +367,34 @@ def test_http_owner_reads_hub_accounts(site):
     st, _, d = _req(g + "/api/web/accounts", cookie=ack)
     assert st == 200 and d["live"] and {"admin", "alice"} <= {a["username"] for a in d["accounts"]}
     assert all("email" not in a for a in d["accounts"])
+
+
+def test_first_save_uses_existing_card_and_duplicates_merge(data):
+    # Hub 的顯示名稱跟卡片不一樣，但第一次儲存填的名字一樣 → 綁原本的卡片，不另建
+    u = {"username": "QEL_TEST1", "display_name": "testname", "owner": False}
+    w = data.who(u)
+    assert w["card"] is None
+    out = data.profile_put(u, w, 0, _draft(name="成員 乙", stage="undergraduate"))
+    assert out["card"] == "member-乙" and len(data.roster()["people"]) == 3
+    # 之前已經多建了一張的（舊版行為）→ 列成可能重複，工作人員可以合併
+    r = data.roster()
+    r["people"].append({"id": "m-0123456789", "name": "成員甲", "account": "dup", "email": "", "role": "member",
+                        "status": "active", "announcementEmail": True})
+    r["revision"] += 1
+    data._write("roster.json", r)
+    dup = {"username": "dup", "display_name": "x", "owner": False}
+    wd = data.who(dup)
+    assert wd["card"] == "m-0123456789"
+    data.profile_put(dup, wd, 0, _draft(name="成員甲", bio="我的簡介"))
+    assert data.duplicates() == [{"from": "m-0123456789", "into": "member-甲", "name": "成員甲", "account": "dup"}]
+    staff_w = {"role": "staff", "status": "active"}
+    with pytest.raises(DataError):
+        data.merge(dup, wd, "m-0123456789", "member-甲")               # 不是工作人員
+    with pytest.raises(DataError):
+        data.merge(ADMIN, staff_w, "member-甲", "m-0123456789")       # NAS 名單上的卡片不能被併掉
+    data.merge(ADMIN, {"role": "owner", "status": "active"}, "m-0123456789", "member-甲")
+    ids = [p["id"] for p in data.roster()["people"]]
+    assert "m-0123456789" not in ids and data.who(dup)["card"] == "member-甲"
+    assert data._read("profiles/member-甲.json", None)["data"]["bio"] == "我的簡介"
+    assert data.duplicates() == [] and "m-0123456789" not in data.public()["profiles"]
+    assert data.audit_tail()[0]["action"] == "merge"
