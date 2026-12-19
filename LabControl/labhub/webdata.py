@@ -515,6 +515,49 @@ class WebData:
             self._audit(e["by"], "restore", cid, str(at))
             return {"ok": True, "entry": e}
 
+    # ---- 1.0.76：Hub 的帳號清單 ↔ 網站成員卡片 ----
+    @staticmethod
+    def _norm(v: Any) -> str:
+        return re.sub(r"\s+", "", str(v or "")).lower()
+
+    def accounts_view(self, fresh: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """Hub（論文庫）的帳號：誰已經對到卡片、哪些可以依名字自動對上、哪些還沒有卡片。
+        站長打開時拿最新的並存一份（只存帳號與顯示名稱，不存信箱），工作人員看存下來的那份。"""
+        if fresh is not None:
+            keep = [{"username": str(u.get("username") or ""), "display_name": str(u.get("display_name") or ""),
+                     "disabled": bool(u.get("disabled")), "owner": bool(u.get("owner"))}
+                    for u in fresh if isinstance(u, dict) and u.get("username")]
+            if self.writable():
+                self._write("accounts.json", {"at": self.now(), "accounts": keep})
+            cache: Dict[str, Any] = {"at": self.now(), "accounts": keep}
+        else:
+            c = self._read("accounts.json", None)
+            cache = c if isinstance(c, dict) else {"at": None, "accounts": []}
+        r = self.roster()
+        by_acc = {str(p.get("account") or "").lower(): p for p in r["people"] if p.get("account")}
+        free_cards: Dict[str, List[Dict[str, Any]]] = {}
+        for p in r["people"]:
+            if not p.get("account") and p.get("status") != "alumni":
+                free_cards.setdefault(self._norm(p.get("name")), []).append(p)
+        out, suggest = [], {}
+        taken: set = set()
+        for a in cache.get("accounts") or []:
+            u = a["username"]
+            if u.lower() == self.alumni_account:
+                continue
+            card = by_acc.get(u.lower())
+            item = dict(a, card=card["id"] if card else None, cardName=card["name"] if card else "")
+            if card is None and not a.get("disabled"):
+                cands = [c for c in free_cards.get(self._norm(a.get("display_name")), []) or
+                         free_cards.get(self._norm(u), []) if c["id"] not in taken]
+                if len(cands) == 1:
+                    suggest[cands[0]["id"]] = u
+                    taken.add(cands[0]["id"])
+                    item["suggest"] = cands[0]["id"]
+            out.append(item)
+        return {"ok": True, "fetchedAt": cache.get("at"), "accounts": out, "suggestions": suggest,
+                "alumniAccount": self.alumni_account, "live": fresh is not None}
+
     # ---- 1.0.74：儲存位置（實驗室 NAS）----
     STORAGE_KINDS = ("thesis", "knowledge", "journal", "avatar", "backup")
     _FOLDERS = {"thesis": ("library/論文", "library/壁報"), "knowledge": ("edits/media/knowledge",),

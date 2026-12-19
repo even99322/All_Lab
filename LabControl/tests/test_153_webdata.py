@@ -334,3 +334,36 @@ def test_nas_storage_status_and_plan(data, tmp_path):
         with pytest.raises(DataError):
             data.storage_put(ADMIN, w_owner, bad)
     assert data.storage_put(ADMIN, w_owner, plan)["locations"] == plan
+
+
+def test_hub_accounts_map_to_cards(data):
+    hub = [{"username": "alice", "display_name": "Alice", "email": "a@example.org"},
+           {"username": "u2", "display_name": "成員 甲"},                # 名字中間有空白也對得上
+           {"username": "newbie", "display_name": "新同學"},             # 沒有卡片
+           {"username": "gone", "display_name": "成員乙", "disabled": True},
+           {"username": "ccuqel_alumnus", "display_name": "校友"}]
+    v = data.accounts_view(hub)
+    assert v["live"] and v["suggestions"] == {"member-alice": "alice", "member-甲": "u2"}
+    names = {a["username"]: a for a in v["accounts"]}
+    assert "ccuqel_alumnus" not in names and names["newbie"]["card"] is None and "suggest" not in names["gone"]
+    assert "a@example.org" not in (data.root / "accounts.json").read_text()       # 不存信箱
+    # 工作人員看到的是站長存下來的那份
+    again = data.accounts_view(None)
+    assert not again["live"] and again["fetchedAt"] and len(again["accounts"]) == 4
+    # 對上之後就不再建議
+    r = data.roster()
+    people = [dict(p, account="alice") if p["id"] == "member-alice" else p for p in r["people"]]
+    data.roster_put(ADMIN, data.who(ADMIN), r["revision"], people)
+    v = data.accounts_view(None)
+    assert v["suggestions"] == {"member-甲": "u2"}
+    assert {a["username"]: a["card"] for a in v["accounts"]}["alice"] == "member-alice"
+
+
+def test_http_owner_reads_hub_accounts(site):
+    g = site
+    _, _, ck = _login(g, "alice", "alicepw")
+    assert _req(g + "/api/web/accounts", cookie=ck)[0] == 403
+    _, _, ack = _login(g, "admin", "adminpw")
+    st, _, d = _req(g + "/api/web/accounts", cookie=ack)
+    assert st == 200 and d["live"] and {"admin", "alice"} <= {a["username"] for a in d["accounts"]}
+    assert all("email" not in a for a in d["accounts"])

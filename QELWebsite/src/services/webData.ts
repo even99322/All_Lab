@@ -103,6 +103,23 @@ export type ServerAudit = {
   target: string;
   detail: string;
 };
+export type HubAccount = {
+  username: string;
+  display_name: string;
+  disabled: boolean;
+  owner: boolean;
+  card: string | null;
+  cardName: string;
+  suggest?: string;
+};
+export type HubAccounts = {
+  fetchedAt: number | null;
+  accounts: HubAccount[];
+  suggestions: Record<string, string>;
+  alumniAccount: string;
+  live: boolean;
+};
+
 export type PeopleOverlay = {
   version: 1;
   profiles: Record<string, { data: ProfileDraft; updatedAt: string }>;
@@ -159,6 +176,7 @@ export const webData = {
   saveRoster: (revision: number, people: ServerRosterPerson[]) =>
     call<ServerRoster>("PUT", "/api/web/roster", { revision, people }),
   audit: () => call<{ entries: ServerAudit[] }>("GET", "/api/web/audit"),
+  accounts: () => call<HubAccounts>("GET", "/api/web/accounts"),
 };
 
 /** Same-site media written by the gateway (avatars, alumni photos). */

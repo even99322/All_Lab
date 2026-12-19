@@ -3,6 +3,7 @@ import { isStaff, useSession } from "../auth/session";
 import {
   WebDataError,
   webData,
+  type HubAccounts,
   type ServerAudit,
   type ServerRosterPerson,
 } from "../../services/webData";
@@ -73,6 +74,7 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
   }>({ name: "", email: "", account: "", role: "member" });
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [accounts, setAccounts] = useState<Record<string, string>>({});
+  const [hub, setHub] = useState<HubAccounts | null>(null);
   const auditFrom = (entries: ServerAudit[]) =>
     entries.map((a) => ({
       at: a.at,
@@ -81,14 +83,17 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
       detail: `${a.by} · ${a.detail}`,
     }));
   const loadServer = () =>
-    Promise.all([webData.roster(), webData.audit().catch(() => null)]).then(
-      ([r, a]) => {
-        setRoster({ people: r.people, audit: a ? auditFrom(a.entries) : [] });
-        setRevision(r.revision);
-        if (r.alumniAccount) setAlumniAccount(r.alumniAccount);
-        setLoadState("ready");
-      },
-    );
+    Promise.all([
+      webData.roster(),
+      webData.audit().catch(() => null),
+      webData.accounts().catch(() => null),
+    ]).then(([r, a, h]) => {
+      setHub(h);
+      setRoster({ people: r.people, audit: a ? auditFrom(a.entries) : [] });
+      setRevision(r.revision);
+      if (r.alumniAccount) setAlumniAccount(r.alumniAccount);
+      setLoadState("ready");
+    });
   useEffect(() => {
     if (!server || loadState !== "idle") return;
     queueMicrotask(() => setLoadState("loading"));
@@ -342,6 +347,126 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
         </form>
       )}
 
+      {server && hub && mode !== "graduation" && (
+        <section className="staff-card" aria-labelledby="hub-accounts-title">
+          <h2 id="hub-accounts-title">
+            {copy("Hub accounts", "Hub 帳號對應")}
+          </h2>
+          <p className="staff-muted">
+            {copy(
+              "Each lab account (the same as the paper library) signs in to edit the card it is matched to.",
+              "每個實驗室帳號（跟論文庫同一組）登入後，就是編輯它對應的那張卡片。",
+            )}{" "}
+            {hub.fetchedAt
+              ? copy(
+                  `List read ${new Date(hub.fetchedAt * 1000).toLocaleString("en")}${hub.live ? "" : " (refreshed when the owner opens this page)"}.`,
+                  `清單讀取於 ${new Date(hub.fetchedAt * 1000).toLocaleString("zh-TW")}${hub.live ? "" : "（站長打開這一頁時會更新）"}。`,
+                )
+              : copy(
+                  "The owner has not opened this page yet, so the account list is not available.",
+                  "站長還沒打開過這一頁，所以還沒有帳號清單。",
+                )}
+          </p>
+          {Object.keys(hub.suggestions).length > 0 && (
+            <p>
+              <Button
+                onClick={() =>
+                  apply(
+                    () =>
+                      Object.entries(hub.suggestions).reduce(
+                        (r, [card, acc]) => setAccount(r, card, acc, now()),
+                        roster,
+                      ),
+                    copy("Accounts matched by name.", "已依名字對應帳號。"),
+                  )
+                }
+              >
+                {copy(
+                  `Match ${Object.keys(hub.suggestions).length} by name`,
+                  `依名字自動對應 ${Object.keys(hub.suggestions).length} 筆`,
+                )}
+              </Button>{" "}
+              <small className="staff-muted">
+                {Object.entries(hub.suggestions)
+                  .map(
+                    ([card, acc]) =>
+                      `${roster.people.find((p) => p.id === card)?.name ?? card} ← ${acc}`,
+                  )
+                  .join("、")}
+              </small>
+            </p>
+          )}
+          <ul className="staff-plain">
+            {hub.accounts
+              .filter((a) => !a.card && !a.suggest && !a.disabled)
+              .map((a) => (
+                <li key={a.username}>
+                  <strong>{a.display_name || a.username}</strong>{" "}
+                  <small className="staff-muted">{a.username}</small>{" "}
+                  <select
+                    aria-label={copy(
+                      `Match ${a.username} to a card`,
+                      `把 ${a.username} 對到卡片`,
+                    )}
+                    value=""
+                    onChange={(e) => {
+                      const card = e.target.value;
+                      if (card === "__new__")
+                        apply(
+                          () =>
+                            addPerson(
+                              roster,
+                              {
+                                name: a.display_name || a.username,
+                                email: "",
+                                account: a.username,
+                                role: "member",
+                              },
+                              now(),
+                              crypto.randomUUID(),
+                            ),
+                          copy("Card created.", "已建立卡片。"),
+                        );
+                      else if (card)
+                        apply(
+                          () => setAccount(roster, card, a.username, now()),
+                          copy("Account matched.", "已對應帳號。"),
+                        );
+                    }}
+                  >
+                    <option value="">{copy("Match to…", "對到…")}</option>
+                    {roster.people
+                      .filter((p) => !p.account && p.status !== "alumni")
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    <option value="__new__">
+                      {copy("New card with this name", "用這個名字建立新卡片")}
+                    </option>
+                  </select>
+                </li>
+              ))}
+          </ul>
+          {hub.accounts.length > 0 &&
+            !hub.accounts.some((a) => !a.card && !a.suggest && !a.disabled) && (
+              <p className="staff-muted">
+                {copy(
+                  "Every active account is matched to a card.",
+                  "所有啟用中的帳號都已經對到卡片。",
+                )}
+              </p>
+            )}
+          <datalist id="hub-account-list">
+            {hub.accounts.map((a) => (
+              <option key={a.username} value={a.username}>
+                {a.display_name}
+              </option>
+            ))}
+          </datalist>
+        </section>
+      )}
       <section className="staff-card" aria-labelledby="staff-list">
         <h2 id="staff-list">
           {mode === "graduation"
@@ -369,6 +494,7 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
                     <input
                       placeholder={copy("Lab account", "實驗室帳號")}
                       autoComplete="off"
+                      list={hub ? "hub-account-list" : undefined}
                       value={accounts[p.id] ?? p.account ?? ""}
                       onChange={(e) =>
                         setAccounts({ ...accounts, [p.id]: e.target.value })
