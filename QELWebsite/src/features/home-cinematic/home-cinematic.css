@@ -744,3 +744,14 @@
     height: 30px;
   }
 }
+
+/* snap points of the slide pager on touch screens */
+.home-snap {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}

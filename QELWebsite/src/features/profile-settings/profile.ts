@@ -37,6 +37,8 @@ export type ProfileDraft = {
   joinedYear: string;
   graduatedYear: string;
   avatar: string;
+  /** Keys (see `extraKey`) of the approved card's other icons the member hid. */
+  hideOther?: string;
   visible: Visibility;
 };
 export type ProfileRecord = {
@@ -65,6 +67,7 @@ export const emptyProfile = (): ProfileDraft => ({
   joinedYear: "",
   graduatedYear: "",
   avatar: "",
+  hideOther: "",
   visible: {
     avatar: true,
     bio: true,
@@ -127,9 +130,12 @@ export function validateProfile(value: unknown): ProfileDraft {
     graduatedYear: 4,
     // base64 data URL of a 1 MB image plus its prefix
     avatar: 1_400_000,
+    hideOther: 1200,
   };
   for (const [key, limit] of Object.entries(caps)) {
-    const s = d[key as keyof typeof caps];
+    const v = d[key as keyof typeof caps];
+    // saved before hideOther existed
+    const s = v === undefined && key === "hideOther" ? "" : v;
     if (typeof s !== "string" || s.length > limit)
       throw new ProfileError("validation");
   }
@@ -159,7 +165,7 @@ export function validateProfile(value: unknown): ProfileDraft {
     throw new ProfileError("validation");
   const clean = emptyProfile();
   for (const key of Object.keys(caps) as (keyof typeof caps)[])
-    clean[key] = d[key].trim();
+    clean[key] = (d[key] ?? "").trim();
   clean.stage = d.stage;
   clean.visible = { ...d.visible };
   return clean;
@@ -324,6 +330,36 @@ export function draftFromRecord(
   return d;
 }
 
+type CardLink = NonNullable<PersonRecord["content"]["en"]["links"]>[number];
+type CardOther = NonNullable<PersonRecord["content"]["en"]["other"]>[number];
+/** Website and GitHub icons are edited by the two link fields. */
+const managed = (l: { href?: string; platform?: string }) =>
+  l.platform === "github" ||
+  l.platform === "website" ||
+  l.platform === "custom" ||
+  /github\.com/i.test(l.href ?? "");
+export const extraKey = (l: { href?: string; platform?: string }, i: number) =>
+  `${l.platform ?? "link"}|${l.href ?? "#" + i}`;
+/** Icons on the approved card besides Website / GitHub (each can be hidden). */
+export function extraIcons(
+  base: PersonRecord | null | undefined,
+): { key: string; label: string; platform: string }[] {
+  const zh = base?.content["zh-TW"];
+  return [...(zh?.links ?? []), ...(zh?.other ?? [])].flatMap((l, i) =>
+    managed(l)
+      ? []
+      : [
+          {
+            key: extraKey(l, i),
+            label: l.label["zh-TW"] || l.label.en || l.platform || "",
+            platform: l.platform ?? "custom",
+          },
+        ],
+  );
+}
+const hiddenSet = (d: ProfileDraft) =>
+  new Set((d.hideOther ?? "").split("\n").filter(Boolean));
+
 /**
  * Apply a member's saved settings to their public card. Fields the member left
  * empty keep the approved NAS card (portrait, other links); hidden fields are removed.
@@ -364,13 +400,18 @@ export function mergeProfile(
       out.portrait = p.portrait;
       out.portraitVariants = undefined;
     }
-    out.links = d.visible.links
-      ? p.links?.length
-        ? p.links
-        : b?.links
-      : (b?.links ?? []).filter(
-          (l) => l.platform !== "github" && l.platform !== "website",
-        );
+    // Website / GitHub come only from the member's two link fields; the
+    // approved card's other icons stay unless the member hid them.
+    const hidden = hiddenSet(d);
+    const bl = b?.links ?? [],
+      bo = b?.other ?? [];
+    const keep = <T extends CardLink | CardOther>(l: T, i: number) =>
+      !managed(l) && !hidden.has(extraKey(l, i));
+    out.links = [
+      ...(d.visible.links ? (p.links ?? []) : []),
+      ...bl.filter(keep),
+    ];
+    out.other = bo.filter((l, i) => keep(l, bl.length + i));
     return out;
   };
   return {

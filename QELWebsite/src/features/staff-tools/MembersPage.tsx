@@ -5,6 +5,7 @@ import {
   webData,
   type HubAccounts,
   type ServerAudit,
+  type ServerRoster,
   type ServerRosterPerson,
 } from "../../services/webData";
 import { Link } from "react-router-dom";
@@ -75,6 +76,7 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [accounts, setAccounts] = useState<Record<string, string>>({});
   const [hub, setHub] = useState<HubAccounts | null>(null);
+  const [dups, setDups] = useState<NonNullable<ServerRoster["duplicates"]>>([]);
   const auditFrom = (entries: ServerAudit[]) =>
     entries.map((a) => ({
       at: a.at,
@@ -89,6 +91,7 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
       webData.accounts().catch(() => null),
     ]).then(([r, a, h]) => {
       setHub(h);
+      setDups(r.duplicates ?? []);
       setRoster({ people: r.people, audit: a ? auditFrom(a.entries) : [] });
       setRevision(r.revision);
       if (r.alumniAccount) setAlumniAccount(r.alumniAccount);
@@ -345,6 +348,58 @@ export function MembersPage({ mode }: { mode: "members" | "graduation" }) {
           </label>
           <Button type="submit">{copy("Add", "加入")}</Button>
         </form>
+      )}
+
+      {server && dups.length > 0 && mode !== "graduation" && (
+        <section className="staff-card" aria-labelledby="dup-cards-title">
+          <h2 id="dup-cards-title">
+            {copy("Possible duplicate cards", "可能重複的卡片")}
+          </h2>
+          <p className="staff-muted">
+            {copy(
+              "These members made a new card when they first saved their settings, but the lab list already had a card with the same name. Merging moves the account and settings to the original card and removes the new one.",
+              "這些成員第一次儲存個人設定時多建了一張新卡片，但實驗室名單上原本就有同名的卡片。合併會把帳號和個人設定搬到原本那張，再拿掉新的那張。",
+            )}
+          </p>
+          <ul className="staff-list">
+            {dups.map((d) => (
+              <li key={d.from}>
+                <span>
+                  {d.name} · {d.account}
+                </span>
+                <Button
+                  size="small"
+                  variant="outline"
+                  onClick={() =>
+                    webData
+                      .mergeCards(d.from, d.into)
+                      .then(() => loadServer())
+                      .then(() =>
+                        setMessage({
+                          tone: "ok",
+                          text: copy(
+                            `Merged into ${d.name}'s original card.`,
+                            `已併回 ${d.name} 原本的卡片。`,
+                          ),
+                        }),
+                      )
+                      .catch((e: unknown) =>
+                        setMessage({
+                          tone: "error",
+                          text:
+                            e instanceof WebDataError
+                              ? e.message
+                              : copy("Could not merge.", "合併失敗。"),
+                        }),
+                      )
+                  }
+                >
+                  {copy("Merge into the original card", "併回原本的卡片")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {server && hub && mode !== "graduation" && (

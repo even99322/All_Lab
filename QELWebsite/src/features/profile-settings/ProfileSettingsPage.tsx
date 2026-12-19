@@ -13,6 +13,7 @@ import { WebDataError, webData } from "../../services/webData";
 import {
   draftFromRecord,
   emptyRecord,
+  extraIcons,
   mergeProfile,
   readProfile,
   saveProfile,
@@ -141,6 +142,19 @@ export default function ProfileSettingsPage() {
   }, [server]);
   const edit = (key: keyof Omit<ProfileDraft, "visible">, value: string) => {
     setDraft((d) => ({ ...d, [key]: value }));
+    setNotice("");
+  };
+  const extras = useMemo(() => extraIcons(base), [base]);
+  const hiddenExtras = new Set(
+    (draft.hideOther ?? "").split("\n").filter(Boolean),
+  );
+  const showExtra = (key: string, value: boolean) => {
+    setDraft((d) => {
+      const set = new Set((d.hideOther ?? "").split("\n").filter(Boolean));
+      if (value) set.delete(key);
+      else set.add(key);
+      return { ...d, hideOther: [...set].join("\n") };
+    });
     setNotice("");
   };
   const show = (key: keyof Visibility, value: boolean) => {
@@ -536,6 +550,32 @@ export default function ProfileSettingsPage() {
                 </label>
               ))}
             </div>
+            {server && extras.length > 0 && (
+              <>
+                <p className="profile-settings__hint">
+                  {copy(
+                    "Other icons on your card (from the lab's list). Untick to remove one.",
+                    "卡片上的其他圖示（實驗室名單原本就有的）。取消勾選就會從卡片拿掉。",
+                  )}
+                </p>
+                <div className="profile-settings__visibility">
+                  {extras.map((x) => (
+                    <label key={x.key}>
+                      <input
+                        type="checkbox"
+                        aria-label={copy(
+                          "Show icon " + x.label,
+                          "顯示圖示 " + x.label,
+                        )}
+                        checked={!hiddenExtras.has(x.key)}
+                        onChange={(e) => showExtra(x.key, e.target.checked)}
+                      />
+                      <span>{x.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
           <div className="profile-settings__save">
             {error && (

@@ -12,7 +12,7 @@
 * 1.0.71 網站資料（存在網站資料夾的 ``edits/``，見 webdata.py）：
   ``GET /api/web/people``（公開的成員更新）、``GET|PUT /api/web/profile``、``POST /api/web/profile/avatar``、
   ``GET /api/web/alumni``、``PUT /api/web/alumni/<卡片>``、``POST /api/web/alumni/<卡片>/photo|restore``、
-  ``GET|PUT /api/web/roster``、``GET /api/web/audit``、``GET /api/web/media/<檔名>``、
+  ``GET|PUT /api/web/roster``、``POST /api/web/roster/merge``、``GET /api/web/audit``、``GET /api/web/media/<檔名>``、
   ``GET|PUT /api/web/storage``（1.0.74：NAS 容量、各類檔案的資料夾與大小、儲存位置規劃）。
 * 論文與壁報：``GET /api/web/library`` → 書目（誰都看得到）；``GET /api/web/library/<id>`` → 檔案（要登入）。
   檔案放在 NAS 的網站資料夾 ``library/論文/<學士|碩士|博士>/``、``library/壁報/``，
@@ -705,7 +705,8 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
                   ("GET", r"/api/web/alumni"), ("PUT", r"/api/web/alumni/([^/]{1,80})"),
                   ("POST", r"/api/web/alumni/([^/]{1,80})/photo"), ("POST", r"/api/web/alumni/([^/]{1,80})/restore"),
                   ("POST", r"/api/web/alumni/([^/]{1,80})/approve"), ("POST", r"/api/web/alumni/([^/]{1,80})/reject"),
-                  ("GET", r"/api/web/roster"), ("PUT", r"/api/web/roster"), ("GET", r"/api/web/audit"),
+                  ("GET", r"/api/web/roster"), ("PUT", r"/api/web/roster"), ("POST", r"/api/web/roster/merge"),
+                  ("GET", r"/api/web/audit"),
                   ("GET", r"/api/web/storage"), ("PUT", r"/api/web/storage"), ("GET", r"/api/web/accounts"))
         hit = None
         for mth, rx in routes:
@@ -752,7 +753,13 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
             elif rx == r"/api/web/roster" and method == "GET":
                 if not D.is_staff(w):
                     raise DataError(403, "只有工作人員可以管理成員", "forbidden")
-                out = dict(D.roster(), ok=True, writable=D.writable(), alumniAccount=D.alumni_account)
+                out = dict(D.roster(), ok=True, writable=D.writable(), alumniAccount=D.alumni_account,
+                           duplicates=D.duplicates())
+            elif rx == r"/api/web/roster/merge":
+                b = self._jbody()
+                out = dict(D.merge(user, w, b.get("from"), b.get("into")), ok=True, duplicates=D.duplicates())
+                with g.lock:
+                    g._me.clear()
             elif rx == r"/api/web/roster":
                 b = self._jbody()
                 out = dict(D.roster_put(user, w, b.get("revision"), b.get("people")), ok=True)
