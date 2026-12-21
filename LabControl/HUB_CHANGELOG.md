@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.80 — 2026-12-21
+
+3D 列印顯示第幾層、剩餘時間與預計完成時間。詳見 [docs/releases/hub/v1.0.80.md](docs/releases/hub/v1.0.80.md)。
+
 ## 1.0.79 — 2026-12-21
 
 3D 列印：SD 卡清單分出檔案與資料夾；修正選好的檔案會被頁面更新清掉。詳見 [docs/releases/hub/v1.0.79.md](docs/releases/hub/v1.0.79.md)。
