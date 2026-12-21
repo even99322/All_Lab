@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import gcodeinfo
 from .server import Handler, HubHTTPError, route
 
 WANT_S = 90.0                 # 有人開著網頁：這段時間內代連電腦保持連線
@@ -64,6 +65,37 @@ class PrinterStore:
         self.results: Dict[str, List[Dict[str, Any]]] = {}
         self.wanted: Dict[str, float] = {}
         self.bridge_seen: Dict[str, float] = {}
+        # 1.0.80：經平台送的 G-code 分析（每層位置、切片估計時間），用檔名查；檔案本身 3 天後刪，分析留著
+        self.meta_file = Path(data_dir) / "printer_meta.json"
+        try:
+            m = json.loads(self.meta_file.read_text(encoding="utf-8"))
+            self.meta: Dict[str, Dict[str, Any]] = m if isinstance(m, dict) else {}
+        except (OSError, ValueError):
+            self.meta = {}
+
+    def analyze_upload(self, name: str, path: Path, now: float) -> None:
+        try:
+            info = gcodeinfo.analyze(path)
+        except OSError:
+            return
+        with self.lock:
+            self.meta[name] = dict(info, t=now)
+            for k in sorted(self.meta, key=lambda k: self.meta[k].get("t", 0))[:-60]:
+                self.meta.pop(k, None)
+            try:
+                tmp = self.meta_file.with_suffix(".tmp")
+                tmp.write_text(json.dumps(self.meta, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(self.meta_file)
+            except OSError:
+                pass
+
+    def _meta_for(self, name: str) -> Optional[Dict[str, Any]]:
+        if not name:
+            return None
+        if name in self.meta:
+            return self.meta[name]
+        low = name.lower()
+        return next((v for k, v in self.meta.items() if k.lower() == low), None)
 
     def _load(self) -> Dict[str, Any]:
         try:
@@ -165,6 +197,8 @@ class PrinterStore:
         d = self.files_dir / fid
         d.mkdir(parents=True, exist_ok=True)
         shutil.move(str(data_path), str(d / "data"))
+        threading.Thread(target=self.analyze_upload, args=(name, d / "data", now), daemon=True,
+                         name="gcode-info").start()
         with self.lock:
             self.uploads[fid] = {"pid": pid, "name": name, "bytes": size, "t": now,
                                  "by": _s(user.get("display_name") or user.get("username"), 60)}
@@ -232,7 +266,12 @@ class PrinterStore:
                 if ls and ls["user"] == user.get("username"):
                     ls["last"] = now
                 st = self.status.get(pid) or {}
-                items.append({"id": pid, **p, "bridge_online": now - self.bridge_seen.get(pid, 0) < BRIDGE_OFFLINE_S,
+                stt = st.get("state") or {}
+                job = gcodeinfo.estimate(self._meta_for(str(stt.get("file") or "")), stt, str(stt.get("file") or "")) \
+                    if stt.get("printing") else {}
+                if job.get("remaining_s") is not None:
+                    job["eta"] = int(now + job["remaining_s"])
+                items.append({"id": pid, **p, "job": job, "bridge_online": now - self.bridge_seen.get(pid, 0) < BRIDGE_OFFLINE_S,
                               "status": st or None, "stale": bool(st) and now - st.get("t", 0) > 30,
                               "lease": {k: ls[k] for k in ("user", "name", "since")} if ls else None,
                               "mine": bool(ls and ls["user"] == user.get("username")),

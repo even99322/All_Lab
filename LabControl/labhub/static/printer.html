@@ -61,6 +61,9 @@ const PICK = {}, AUTO = {}, UPMSG = {}, SHOWSYS = {};
 let pickFor = "";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : (n || 0) + " B";
+const hm = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + " 小時 " + (m % 60) + " 分" : m + " 分"; };
+const clock = (t) => { const d = new Date(t * 1000), n = new Date(); const hh = d.toTimeString().slice(0, 5);
+  return d.toDateString() === n.toDateString() ? hh : (d.getMonth() + 1) + "/" + d.getDate() + " " + hh; };
 const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? Math.round(s) + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分前" : new Date(t * 1000).toLocaleString(); };
 const OPN = {refresh: "重新讀取", print: "列印", pause: "暫停", resume: "繼續", stop: "停止", delete: "刪除", estop: "緊急停止", upload: "送檔"};
 let D = null, busy = false;
@@ -85,6 +88,7 @@ function conn(p) {
 }
 function card(p) {
   const st = p.status || {}, s = st.state || {}, info = st.info || {}, mine = p.mine, owner = D.owner;
+  const job = p.job || {};
   const printing = s.printing, pct = Math.max(0, Math.min(100, +s.progress || 0));
   const lease = p.lease ? (mine ? `<span class="pill acc">你在使用</span> <button class="btn sm" data-act="release" data-p="${p.id}">放開</button>`
       : `<span class="pill warn">${esc(p.lease.name || p.lease.user)} 在使用</span>` + (owner ? ` <button class="btn sm" data-act="force" data-p="${p.id}">站長收回</button>` : ""))
@@ -103,7 +107,11 @@ function card(p) {
     <div class="stats">
       <div class="stat"><div class="v">${printing ? "列印中" : s.paused ? "暫停" : st.connected ? "待機" : "—"}</div><div class="k">${esc(s.file || info.machine || "")}</div>
         ${printing ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
-      <div class="stat"><div class="v">${printing ? pct + "%" : "—"}</div><div class="k">進度${s.elapsed_min ? "・已印 " + s.elapsed_min + " 分" : ""}</div></div>
+      <div class="stat"><div class="v">${printing ? pct + "%" : "—"}</div><div class="k">進度${s.elapsed_min ? "・已印 " + hm(s.elapsed_min * 60) : ""}</div></div>
+      <div class="stat"><div class="v">${printing && job.layers ? `${job.layer} / ${job.layers}` : printing && job.z != null ? job.z + " mm" : "—"}</div>
+        <div class="k">${printing && job.layers ? "層" + (job.z != null ? "・Z " + job.z + " mm" : "") : printing && job.z != null ? "目前高度（經平台送的檔才算得出層數）" : "層"}</div></div>
+      <div class="stat"><div class="v">${printing && job.remaining_s != null ? hm(job.remaining_s) : "—"}</div>
+        <div class="k" title="${esc(job.basis || "")}">${printing && job.eta ? "剩餘・約 " + clock(job.eta) + " 完成" : "剩餘"}${job.basis ? "・" + esc(job.basis) : ""}</div></div>
       <div class="stat"><div class="v">${s.nozzle ?? "—"}°C</div><div class="k">噴頭</div></div>
       <div class="stat"><div class="v">${s.bed ?? "—"}°C</div><div class="k">熱床</div></div>
     </div>
