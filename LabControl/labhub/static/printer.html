@@ -73,7 +73,7 @@ async function api(url, opt = {}) {
 function conn(p) {
   const st = p.status;
   if (!p.bridge) return `<span class="pill warn">還沒設定代連電腦</span>`;
-  if (!p.bridge_online) return `<span class="pill err">代連電腦（${esc(p.bridge)}）沒開桌面版</span>`;
+  if (!p.bridge_online) return `<span class="pill err" title="代連電腦要開著量子工程平台桌面版並登入；設定填的名稱或 IP 要跟那台電腦一樣">代連電腦（${esc(p.bridge)}）沒連上（桌面版沒開、沒登入或名稱不符）</span>`;
   if (!st) return `<span class="pill">等代連電腦回報…</span>`;
   if (st.by_other) return `<span class="pill warn">被 ${esc(st.by_other)} 連著（PingWifi？）</span>`;
   if (st.error && !st.connected) return `<span class="pill err" title="${esc(st.error)}">連不到印表機</span>`;
@@ -134,7 +134,7 @@ function cfgView() {
   const rows = D.printers.map((p) => [p.id, p.name, p.ip, p.bridge]);
   if (!rows.length) rows.push(["p200", "P200（328）", "", ""]);
   $("#cfg").innerHTML = `<div class="card"><details${D.printers.length ? "" : " open"}><summary><b>設定（站長）</b></summary>
-    <p class="small muted">代連電腦：跟印表機在同一個網路（328）、一直開著量子工程平台桌面版、有登入的那台電腦的電腦名稱（Windows「設定 → 系統 → 系統資訊」的裝置名稱）。</p>
+    <p class="small muted">代連電腦：跟印表機在同一個網路（328）、一直開著量子工程平台桌面版、有登入的那台電腦。填它的電腦名稱（Windows「設定 → 系統 → 系統資訊」的裝置名稱）或 IP（例如 192.168.1.20）都可以；填 IP 要桌面版 0.3.10 以上。</p>
     <table><thead><tr><th>代號</th><th>名稱</th><th>印表機 IP</th><th>代連電腦</th></tr></thead><tbody id="cfgrows">
     ${rows.map((r) => `<tr>${r.map((v) => `<td><input type="text" value="${esc(v)}"></td>`).join("")}</tr>`).join("")}</tbody></table>
     <div class="row"><button class="btn" id="cfgadd">＋ 一台</button><button class="btn pri" id="cfgsave">儲存</button><span id="cfgmsg" class="small"></span></div></details></div>`;
