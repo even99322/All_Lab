@@ -66,6 +66,9 @@ def _num(rx: str, text: str) -> Optional[float]:
 def parse_status(text: str) -> Dict[str, Any]:
     """M4000 的回覆 → {nozzle, bed, fan, x, y, z, done, total, progress, elapsed_min, printing}。"""
     s: Dict[str, Any] = {"nozzle": _num(r"\bE1:\s*(-?[\d.]+)", text), "bed": _num(r"\bB:\s*(-?[\d.]+)", text),
+                         # 0.3.11：目標溫度（B:現在/目標 E1:現在/目標）
+                         "nozzle_target": _num(r"\bE1:\s*-?[\d.]+\s*/\s*(-?[\d.]+)", text),
+                         "bed_target": _num(r"\bB:\s*-?[\d.]+\s*/\s*(-?[\d.]+)", text),
                          "fan": _num(r"\bF:\s*(-?[\d.]+)", text), "x": _num(r"\bX:\s*(-?[\d.]+)", text),
                          "y": _num(r"\bY:\s*(-?[\d.]+)", text), "z": _num(r"\bZ:\s*(-?[\d.]+)", text)}
     m = re.search(r"D:\s*(\d+)/(\d+)", text)
@@ -268,6 +271,67 @@ class P200:
                 self.send(f"M30 {name}")
                 raise
 
+    def export(self, name: str, limit: int = 40 * 1024 * 1024) -> bytes:
+        """0.3.11：把 SD 卡上的檔讀回來（原廠 PingWifi 的「匯出」）：
+        M22 → M6032 '<檔名>' → M3000 拿下一塊（第一次先回 ok L:<大小>），每塊 = 資料 ＋ 位移 <I ＋ XOR ＋ 0x83，
+        檢查碼錯就 M3001 I<位移> 重拿，一塊不滿 1280 bytes 就是最後一塊；結束再 M22。"""
+        with self.lock:
+            self._drain()
+            self.send("M22")
+            try:
+                self.recv(timeout=3)
+            except PrinterError:
+                pass
+            self.send(f"M6032 '{name}'")
+            buf = bytearray()
+            ask_next, misses = True, 0
+            try:
+                while True:
+                    if ask_next:
+                        self.send("M3000")
+                    ask_next = True
+                    self.sock.settimeout(3)
+                    try:
+                        msg, _ = self.sock.recvfrom(4096)
+                    except socket.timeout:
+                        misses += 1
+                        if misses > 10:
+                            raise PrinterError("讀檔逾時") from None
+                        self.send(f"M3001 I{len(buf)}")
+                        ask_next = False
+                        continue
+                    finally:
+                        self.sock.settimeout(self.timeout)
+                    if msg[-1:] == b"\x83" and len(msg) >= 6:
+                        body = msg[:-6]
+                        x = 0
+                        for b in body + struct.pack("<I", len(buf)):
+                            x ^= b
+                        if msg[-2] != x:
+                            self.send(f"M3001 I{len(buf)}")
+                            ask_next = False
+                            continue
+                        buf += body
+                        misses = 0
+                        if len(buf) > limit:
+                            raise PrinterError("檔案太大")
+                        if len(msg) < CHUNK + 6:
+                            return bytes(buf)
+                        continue
+                    t = self._dec(msg).strip()
+                    if re.search(r"connected by IP", t):
+                        raise BusyError(t.split(":")[-1].strip())
+                    m = re.search(r"ok L:\s*(\d+)", t)
+                    if m:
+                        if int(m.group(1)) == 0:
+                            raise PrinterError("印表機說這個檔是空的或找不到")
+                        self.send(f"M3001 I{len(buf)}")      # 拿到大小 → 從位移 0 開始拿（跟原廠一樣）
+                    elif "error" in t.lower() or "fail" in t.lower():
+                        raise PrinterError("印表機回：" + t[:80])
+                    ask_next = False
+            finally:
+                self.send("M22")
+
     def print_file(self, name: str) -> str:
         return self.ask(f"M6030 '{name}'")
 
@@ -304,6 +368,7 @@ class PrinterBridge:
         self.last_list: Dict[str, float] = {}
         self.files: Dict[str, List[Dict[str, Any]]] = {}
         self.mine: List[str] = []
+        self.analyzed: Dict[str, float] = {}
         self.error = ""
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -427,6 +492,8 @@ class PrinterBridge:
                 self.files[pid] = c.list_files()
                 self.last_list[pid] = time.time()
             rep["files"] = self.files.get(pid, [])
+            if not st.get("printing") and not p.get("commands"):
+                self._analyze_one(c, pid, p, base)
             rep["connected"] = True
             self.error = ""
         except BusyError as e:
@@ -442,6 +509,35 @@ class PrinterBridge:
                 c.close()
         rep["log"] = list(self.logs.get(pid, []))
         return rep
+
+    def _analyze_one(self, c: P200, pid: str, p: Dict[str, Any], base: str) -> None:
+        """0.3.11：印表機閒著時，把一個 Hub 還沒分析過的 G-code 從 SD 卡讀出來送去分析（算層數、高度、時間）。"""
+        for name in p.get("analyze") or []:
+            key = f"{pid}/{name}"
+            if time.time() - self.analyzed.get(key, 0) < 3600:
+                continue
+            self.analyzed[key] = time.time()
+            say = self._log(pid)
+            say(f"讀取 {name} 給 Hub 分析層數與時間…")
+            try:
+                data = c.export(str(name))
+            except BusyError:
+                raise
+            except (PrinterError, OSError) as e:
+                say(f"讀不到 {name}：{e}")
+                return
+            _, token = self.hub()
+            req = urllib.request.Request(
+                f"{base}/api/printer/{pid}/gcode?name={urllib.parse.quote(str(name))}", data=data, method="PUT",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/octet-stream",
+                         "User-Agent": f"QELApp/{__version__}"})
+            try:
+                with _NO_PROXY.open(req, timeout=120) as r:
+                    d = json.loads(r.read() or b"{}")
+                say(f"{name}：{d.get('layers') or 0} 層、高度 {d.get('height') or '?'} mm")
+            except (OSError, ValueError) as e:
+                say(f"送去分析失敗：{e}")
+            return                                 # 一次只讀一個，別佔著印表機太久
 
     def _run(self, c: P200, cmd: Dict[str, Any], base: str, rep: Dict[str, Any]) -> Dict[str, Any]:
         op, name, cid = str(cmd.get("op")), str(cmd.get("name") or ""), cmd.get("cid")

@@ -26,6 +26,10 @@ _TIME_TOTAL = re.compile(rb"^;\s*TIME:\s*(\d+)")
 _TIME_ELAPSED = re.compile(rb"^;\s*TIME_ELAPSED:\s*([\d.]+)")
 _M73_R = re.compile(rb"^M73\b[^;\n]*\bR(\d+)")
 _EST = re.compile(rb"estimated printing time[^=:]*[=:]\s*(.+)$", re.I)
+_ZCOMMENT = re.compile(rb"^;\s*Z:\s*([\d.]+)")
+_MOVE = re.compile(rb"^G[01]\b")
+_ZWORD = re.compile(rb"\bZ(-?[\d.]+)")
+_EWORD = re.compile(rb"\bE(-?[\d.]+)")
 MAX_PTS = 4000
 
 
@@ -62,18 +66,25 @@ def analyze(path: Path) -> Dict[str, Any]:
     """一次讀過檔案：每一層開始的位置、切片估計的時間點（位置同時記位元組與行號，
     因為不確定印表機回報的「已印 / 總共」是哪一種）。"""
     layers: Dict[str, List[Tuple[int, int]]] = {k: [] for k, _ in _LAYER}
+    lz: Dict[str, List[Optional[float]]] = {k: [] for k, _ in _LAYER}
+    zl: List[Tuple[int, int, float]] = []     # 沒有層註解時：Z 往上、而且有出料的位置當成新的一層
     elapsed: List[Tuple[int, int, float]] = []
     remain: List[Tuple[int, int, float]] = []
     total_time: Optional[float] = None
     est: Optional[int] = None
     off = n = 0
+    z = 0.0
+    last_kind = ""
     with open(path, "rb") as f:
         for line in f:
-            if line[:1] in (b";", b"M"):
+            c0 = line[:1]
+            if c0 in (b";", b"M"):
                 s = line.strip()
                 for k, rx in _LAYER:
                     if rx.match(s):
                         layers[k].append((off, n))
+                        lz[k].append(None)
+                        last_kind = k
                         break
                 else:
                     m = _TIME_ELAPSED.match(s)
@@ -81,10 +92,30 @@ def analyze(path: Path) -> Dict[str, Any]:
                         elapsed.append((off, n, float(m.group(1))))
                     elif (m := _M73_R.match(s)):
                         remain.append((off, n, float(m.group(1)) * 60))
+                    elif (m := _ZCOMMENT.match(s)):
+                        if last_kind and lz[last_kind] and lz[last_kind][-1] is None:
+                            lz[last_kind][-1] = float(m.group(1))
                     elif total_time is None and (m := _TIME_TOTAL.match(s)):
                         total_time = float(m.group(1))
                     elif est is None and (m := _EST.search(s)):
                         est = _dur(m.group(1).decode("ascii", "ignore"))
+            elif c0 == b"G" and _MOVE.match(line):
+                code = line.split(b";", 1)[0]
+                m = _ZWORD.search(code)
+                if m:
+                    try:
+                        z = float(m.group(1))
+                    except ValueError:
+                        pass
+                    if last_kind and lz[last_kind] and lz[last_kind][-1] is None:
+                        lz[last_kind][-1] = z
+                e = _EWORD.search(code)
+                if e and (not zl or z > zl[-1][2] + 0.005):
+                    try:
+                        if float(e.group(1)) > 0:
+                            zl.append((off, n, z))
+                    except ValueError:
+                        pass
             off += len(line)
             n += 1
     kind = max(layers, key=lambda k: len(layers[k]))
@@ -99,8 +130,18 @@ def analyze(path: Path) -> Dict[str, Any]:
     elif total_time or est:
         total_time = float(total_time or est or 0)
     lay = layers[kind]
+    zs: List[float] = []
+    prev = 0.0
+    for v in lz[kind]:
+        prev = v if v is not None else prev
+        zs.append(round(prev, 3))
+    if not lay and zl:                         # 沒有層註解：用 Z 往上的位置
+        kind = "z"
+        lay = [(a, b) for a, b, _ in zl]
+        zs = [round(c, 3) for _, _, c in zl]
     return {"size": off, "lines": n, "slicer": kind if lay else "",
             "layers": [a for a, _ in lay], "layers_l": [b for _, b in lay],
+            "layer_z": zs, "height": max(zs) if zs else None,
             "time_total": int(total_time) if total_time else None,
             "time_pts": _thin([(a, c) for a, _, c in pts]), "time_pts_l": _thin([(b, c) for _, b, c in pts])}
 
@@ -117,34 +158,46 @@ def _interp(pts: List[List[float]], x: float) -> float:
 
 
 def estimate(meta: Optional[Dict[str, Any]], state: Dict[str, Any], name: str = "") -> Dict[str, Any]:
-    """印表機狀態（done / total 位元組、elapsed_min、z）＋ 檔案分析 → 第幾層、剩多久。"""
+    """印表機狀態（done / total、elapsed_min、z）＋ 檔案分析 → 第幾層、總高度、剩多久。
+
+    meta 是用檔名找到的分析。進度數字跟檔案大小（或行數）對得上 → 用進度對回位置；
+    對不上（例如印表機回報的單位不一樣）→ 用目前 Z 高度對回第幾層。"""
     done, total = int(state.get("done") or 0), int(state.get("total") or 0)
     elapsed = float(state.get("elapsed_min") or 0) * 60
+    z = state.get("z")
     out: Dict[str, Any] = {}
     if not (done and total):
         return out
     p = min(1.0, done / total)
-    if state.get("z") is not None:
-        out["z"] = state["z"]
-    unit = ""
+    if z is not None:
+        out["z"] = z
+    unit: Optional[str] = None
     if meta:
-        tol = max(64, total // 100)
-        if abs(int(meta.get("size") or 0) - total) <= tol:
+        if abs(int(meta.get("size") or 0) - total) <= max(64, total // 100):
             unit = ""                                    # 位元組
         elif meta.get("lines") and abs(int(meta["lines"]) - total) <= max(5, total // 100):
             unit = "_l"                                  # 行號
-        else:
-            meta = None
-    same = bool(meta)
-    if same and meta.get("layers" + unit):
-        lay = meta["layers" + unit]
-        out["layer"] = max(1, bisect_right(lay, done))
-        out["layers"] = len(lay)
+        if meta.get("height"):
+            out["height"] = meta["height"]
+    lay = (meta or {}).get("layers") or []
+    pos: Optional[float] = None                          # 目前在檔案的哪個位元組
+    if unit is not None and meta.get("layers" + unit):
+        li = bisect_right(meta["layers" + unit], done)
+        out["layer"], out["layers"] = max(1, li), len(lay)
+        if unit == "":
+            pos = done
+        elif li >= 1:
+            pos = lay[li - 1]
+    elif meta and lay and z is not None and meta.get("layer_z"):
+        li = bisect_right(meta["layer_z"], float(z) + 0.005)
+        out["layer"], out["layers"] = max(1, min(li, len(lay))), len(lay)
+        out["by_z"] = True
+        pos = lay[max(0, min(li, len(lay)) - 1)]
     rem: Optional[float] = None
-    if same and meta.get("time_total"):
+    if meta and meta.get("time_total") and pos is not None:
         T = float(meta["time_total"])
-        pts = meta.get("time_pts" + unit) or []
-        e_done = _interp(pts, done) if len(pts) >= 2 else T * p
+        pts = meta.get("time_pts") or []
+        e_done = _interp(pts, pos) if len(pts) >= 2 else T * pos / max(1, int(meta.get("size") or 1))
         rem = max(0.0, T - e_done)
         basis = "切片軟體估計"
         if e_done > 300 and elapsed > 300:        # 依實際速度校正（印表機比估計快或慢）
@@ -152,13 +205,33 @@ def estimate(meta: Optional[Dict[str, Any]], state: Dict[str, Any], name: str = 
             basis = "切片軟體估計（依實際速度校正）"
         out["basis"] = basis
     else:
-        named = time_from_name(name) if name else None
+        named = (time_from_name(name) if name else None) or (meta or {}).get("time_total")
         if named and (p < 0.1 or elapsed < 600):
             rem = max(0.0, named - elapsed)
-            out["basis"] = "檔名標示的時間"
+            out["basis"] = "檔名標示的時間" if time_from_name(name or "") else "切片軟體估計"
         elif p >= 0.02 and elapsed >= 120:
             rem = elapsed * (1 - p) / p
             out["basis"] = "依進度推算（粗估）"
     if rem is not None:
         out["remaining_s"] = int(rem)
     return out
+
+
+def heat_eta(samples: List[Tuple[float, float]], target: Optional[float]) -> Optional[int]:
+    """加熱還要多久：最近一分鐘的溫度（時間, 溫度）取斜率，(目標 - 現在) / 斜率。"""
+    if not target or target <= 0 or len(samples) < 3:
+        return None
+    t1 = samples[-1][0]
+    pts = [(t, v) for t, v in samples if t1 - t <= 60]
+    if len(pts) < 3 or pts[-1][0] - pts[0][0] < 6:
+        return None
+    cur = pts[-1][1]
+    if target - cur <= 1:
+        return 0
+    mt = sum(t for t, _ in pts) / len(pts)
+    mv = sum(v for _, v in pts) / len(pts)
+    den = sum((t - mt) ** 2 for t, _ in pts)
+    slope = sum((t - mt) * (v - mv) for t, v in pts) / den if den else 0
+    if slope < 0.02:
+        return None
+    return int((target - cur) / slope)

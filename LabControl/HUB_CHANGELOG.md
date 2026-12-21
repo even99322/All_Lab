@@ -3,6 +3,10 @@
 1.0.36 起 Hub 跟 Lab Control 分開發佈（GitHub 發佈 `hub-v<版本>`）；1.0.35 以前的紀錄在 [CHANGELOG.md](CHANGELOG.md)。
 每一版的說明在 [docs/releases/hub/](docs/releases/hub/)。
 
+## 1.0.81 — 2026-12-21
+
+3D 列印：目標溫度與加熱還要多久；G-code 層高、總高度，用 Z 高度判斷印到哪；SD 卡上的檔也能分析。詳見 [docs/releases/hub/v1.0.81.md](docs/releases/hub/v1.0.81.md)。
+
 ## 1.0.80 — 2026-12-21
 
 3D 列印顯示第幾層、剩餘時間與預計完成時間。詳見 [docs/releases/hub/v1.0.80.md](docs/releases/hub/v1.0.80.md)。

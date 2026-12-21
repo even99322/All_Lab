@@ -31,7 +31,19 @@ class FakeP200:
         self.paused = False
         self.drop = drop_first_chunk_at
         self.stopped = False
+        self.contents = {}
+        self.exp = None
         threading.Thread(target=self._run, daemon=True).start()
+
+    def _send_chunk(self, addr):
+        name, data, off = self.exp
+        chunk = data[off:off + pr.CHUNK]
+        pkt = chunk + struct.pack("<I", off)
+        x = 0
+        for b in pkt:
+            x ^= b
+        self.sock.sendto(pkt + bytes([x, 0x83]), addr)
+        self.exp[2] = off + len(chunk)
 
     def close(self):
         self.stopped = True
@@ -61,7 +73,25 @@ class FakeP200:
                 self._say("ok V1.4.1RC50", addr)
             elif cmd == "M4000":
                 d = "D:500/1000/1 T:600" if self.printing else "D:0/0/0 T:0"
-                self._say(f"ok B:60 E1:210 X:1.5 Y:2 Z:3 F:100 {d}", addr)
+                self._say(f"ok B:60/60 E1:180/210 X:1.5 Y:2 Z:3 F:100 {d}", addr)
+            elif cmd == "M22":
+                self.exp = None
+                self._say("ok", addr)
+            elif cmd.startswith("M6032 '"):
+                n = cmd[7:-1]
+                data = self.contents.get(n, self.received.get(n))
+                self.exp = [n, data, 0] if data is not None else None
+                self.exp_sized = False
+            elif cmd == "M3000" or cmd.startswith("M3001 I"):
+                if self.exp is None:
+                    self._say("ok L:0", addr)
+                elif cmd == "M3000" and not self.exp_sized:
+                    self.exp_sized = True
+                    self._say(f"ok L:{len(self.exp[1])}", addr)
+                else:
+                    if cmd.startswith("M3001"):
+                        self.exp[2] = int(cmd[7:])
+                    self._send_chunk(addr)
             elif cmd == "M4006":
                 self._say(f"ok '{self.printing or 'NONE'}'", addr)
             elif cmd == "M20":
@@ -137,7 +167,7 @@ def test_connect_status_files_and_print(fake):
         assert info["machine"] == "Delta(1)" and info["heads"] == 1 and info["encoding"] == "UTF-8"
         assert info["firmware"] == "V1.4.1RC50" and info["heat_bed"] is True
         st = c.status()
-        assert st["nozzle"] == 210 and st["bed"] == 60 and not st["printing"]
+        assert st["nozzle"] == 180 and st["bed"] == 60 and not st["printing"]
         files = c.list_files()
         assert {f["name"]: f["size"] for f in files} == {"old part.gcode": 812097, "零件.gcode": 1200}
         c.print_file("零件.gcode")
@@ -222,6 +252,18 @@ def test_bridge_with_the_real_hub(hub, fake):
         assert any(f["name"] == "cube.gcode" for f in v["status"]["files"])
         assert any("M4000" in line for line in v["status"]["log"])
         assert "代連" in br.describe()
+        # 印完、印表機閒著：Hub 要分析 SD 卡上還沒分析過的 G-code → 代連電腦讀出來送去
+        fake.printing = None
+        fake.files = {"零件.gcode": 0}
+        fake.contents["零件.gcode"] = (";LAYER:0\nG1 Z0.2\nG1 X1 E1\n;LAYER:1\nG1 Z0.4\nG1 X2 E1\n").encode()
+        fake.files["零件.gcode"] = len(fake.contents["零件.gcode"])
+        _call(base + "/api/printer/p200/cmd", "POST", {"op": "refresh"}, admin)
+        for _ in range(4):
+            br.once()
+        assert "M6032 '零件.gcode'" in fake.cmds
+        v = _call(base + "/api/printer", cookie=admin)["printers"][0]
+        assert any("2 層" in line for line in v["status"]["log"]), v["status"]["log"][-5:]
+        assert v["status"]["state"]["nozzle_target"] == 210
         # 被 PingWifi 連走：回報是誰
         fake.other = "192.0.2.88"
         br.once()
@@ -230,6 +272,25 @@ def test_bridge_with_the_real_hub(hub, fake):
         assert v["status"]["by_other"] == "192.0.2.88" and not v["status"]["connected"]
     finally:
         br.stop()
+
+
+def test_status_targets_and_export(fake):
+    c = _client(fake)
+    try:
+        c.connect()
+        st = c.status()
+        assert st["nozzle"] == 180 and st["nozzle_target"] == 210 and st["bed"] == 60 and st["bed_target"] == 60
+        data = (";LAYER:0\nG1 Z0.2\nG1 X1 E1\n" * 200).encode()
+        fake.contents["零件.gcode"] = data
+        assert c.export("零件.gcode") == data                        # 好幾塊
+        fake.contents["小.gcode"] = b"G28\n"
+        assert c.export("小.gcode") == b"G28\n"
+        with pytest.raises(pr.PrinterError):
+            c.export("沒有.gcode")
+        time.sleep(0.2)
+        assert fake.cmds[-1] == "M22"
+    finally:
+        c.close()
 
 
 def test_bridge_reports_its_ips():
