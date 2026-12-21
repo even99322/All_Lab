@@ -90,7 +90,17 @@ def test_lease_commands_bridge_and_upload(hub):
     v = _call(u + "/api/printer", cookie=alice)[1]["printers"][0]
     assert v["bridge_online"] and v["status"]["state"]["progress"] == 42 and v["queue"] == []
     assert [x["op"] for x in v["results"]][:3] == ["upload", "print", "estop"]
-    assert v["status"]["files"] == [{"name": "part.gcode", "size": 1234, "dir": False}]
+    assert v["status"]["files"] == [{"name": "part.gcode", "size": 1234, "kind": "gcode", "dir": False}]
+    # SD 卡上有資料夾（大小 0、沒副檔名）、STL、系統檔：資料夾不能印也不能刪，STL 不能印
+    _call(u + "/api/printer/bridge", "POST", {"host": "PC-328", "printers": {"p200": {
+        "connected": True, "files": [{"name": "Alice", "size": 0}, {"name": "LOST.DIR", "size": 0},
+                                     {"name": "holder.stl", "size": 4000}, {"name": "part.gcode", "size": 1234}]}}}, alice)
+    v = _call(u + "/api/printer", cookie=alice)[1]["printers"][0]
+    assert [(f["name"], f["kind"]) for f in v["status"]["files"]] == [
+        ("Alice", "dir"), ("part.gcode", "gcode"), ("holder.stl", "file"), ("LOST.DIR", "system")]
+    for op, name in (("print", "Alice"), ("delete", "Alice"), ("print", "holder.stl"), ("delete", "LOST.DIR")):
+        assert _call(u + "/api/printer/p200/cmd", "POST", {"op": op, "name": name}, alice)[0] == 400, (op, name)
+    assert _call(u + "/api/printer/p200/cmd", "POST", {"op": "delete", "name": "holder.stl"}, alice)[0] == 200
     # 放開使用權
     assert _call(u + "/api/printer/p200/lease", "POST", {"take": False}, alice)[0] == 200
     assert _call(u + "/api/printer", cookie=admin)[1]["printers"][0]["lease"] is None
@@ -131,3 +141,14 @@ def test_bridge_can_be_given_as_an_ip(tmp_path):
     assert st.bridge("SOME-PC", {}, 100.0, "192.0.2.11")["printers"][0]["id"] == "p200"         # 舊版：來源 IP
     assert st.view({"username": "a"}, 101.0)["printers"][0]["bridge_online"]
     assert st.bridge("SOME-PC", {"ips": "192.0.2.11"}, 100.0)["printers"] == []     # 格式不對就不算
+
+
+def test_sd_card_entries_are_classified():
+    k = pr.file_kind
+    assert k("Prints", 0) == "dir" and k("Bob", 0) == "dir" and k("folder/", 0) == "dir"
+    assert k("System Volume Information", 0) == "system" and k(".Spotlight-V100", 0) == "system"
+    assert k("._notes", 4096) == "system" and k("LOST.DIR", 0) == "system"
+    assert k("PING 200(0.4)_holder_1H_20g.gcode", 1500000) == "gcode" and k("EMPTY.GCODE", 0) == "gcode"
+    assert k("YIG holder (dimer).stl", 24000) == "file" and k("README", 12) == "file"
+    out = pr._files([{"name": "<DIR> New folder", "size": 0}, {"name": "D", "size": 4294967295}])
+    assert [(f["name"], f["kind"]) for f in out] == [("D", "dir"), ("New folder", "dir")]

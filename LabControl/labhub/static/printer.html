@@ -52,9 +52,13 @@
     （10 分鐘沒動作會自動放開）。沒有人開著這頁、也沒有人拿使用權時，代連電腦會放開印表機，原本的 PingWifi 照樣可以連。</p>
   <div id="list"><p class="muted">讀取中…</p></div>
   <div id="cfg"></div>
+  <input type="file" id="picker" accept=".gcode,.gco,.gc,.g" hidden>
 </main>
 <script>
 const $ = (s) => document.querySelector(s);
+// 頁面每 3 秒重畫一次：選的檔、勾選、送檔訊息放在這裡，不放在會被換掉的元素上
+const PICK = {}, AUTO = {}, UPMSG = {}, SHOWSYS = {};
+let pickFor = "";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : (n || 0) + " B";
 const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? Math.round(s) + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分前" : new Date(t * 1000).toLocaleString(); };
@@ -86,7 +90,12 @@ function card(p) {
       : `<span class="pill warn">${esc(p.lease.name || p.lease.user)} 在使用</span>` + (owner ? ` <button class="btn sm" data-act="force" data-p="${p.id}">站長收回</button>` : ""))
     : `<button class="btn pri" data-act="take" data-p="${p.id}">我要使用</button>`;
   const dis = mine ? "" : " disabled";
-  const files = (st.files || []).filter((f) => !f.dir);
+  const all = (st.files || []).map((f) => ({...f, kind: f.kind || (f.dir ? "dir" : /\.(gcode|gco|gc|g)$/i.test(f.name) ? "gcode" : "file")}));
+  const files = all.filter((f) => f.kind !== "system");
+  const nSys = all.length - files.length, nDir = files.filter((f) => f.kind === "dir").length;
+  const nG = files.filter((f) => f.kind === "gcode").length, nF = files.length - nDir - nG;
+  const showSys = !!SHOWSYS[p.id];
+  const rows = showSys ? all : files;
   const sending = st.sending && st.sending.name ? `<div class="row small">送檔中：${esc(st.sending.name)} ${Math.round(+st.sending.pct || 0)}%
     <div class="bar" style="flex:1"><i style="width:${Math.round(+st.sending.pct || 0)}%"></i></div></div>` : "";
   return `<div class="card" data-id="${p.id}">
@@ -107,19 +116,26 @@ function card(p) {
       <button class="btn red" data-op="estop" data-p="${p.id}" title="馬上停住所有動作（任何人都能按）">緊急停止</button>
     </div>
     <div class="row">
-      <input type="file" accept=".gcode,.gco,.g" id="f-${p.id}"${dis}>
-      <label class="small"><input type="checkbox" id="pr-${p.id}"${dis}> 送完直接列印</label>
-      <button class="btn pri" data-act="upload" data-p="${p.id}"${dis}>⬆ 送到 SD 卡</button>
-      <span class="small muted" id="up-${p.id}"></span>
+      <button class="btn" data-act="pick" data-p="${p.id}"${dis}>選擇 .gcode 檔</button>
+      <span class="small${PICK[p.id] ? "" : " muted"}">${PICK[p.id] ? esc(PICK[p.id].name) + "（" + kb(PICK[p.id].size) + "）" : "未選擇檔案"}</span>
+      <label class="small"><input type="checkbox" data-autoprint="${p.id}"${AUTO[p.id] ? " checked" : ""}${dis}> 送完直接列印</label>
+      <button class="btn pri" data-act="upload" data-p="${p.id}"${dis}${PICK[p.id] ? "" : " disabled"}>⬆ 送到 SD 卡</button>
+      <span class="small muted">${esc(UPMSG[p.id] || "")}</span>
     </div>
     ${sending}
-    <details${files.length ? " open" : ""}><summary>SD 卡（${files.length} 個檔）</summary>
-      <table><thead><tr><th>檔名</th><th>大小</th><th></th></tr></thead><tbody>
-      ${files.map((f) => `<tr><td>${esc(f.name)}</td><td>${kb(f.size)}</td><td style="text-align:right">
-        <button class="btn sm" data-op="print" data-name="${esc(f.name)}" data-p="${p.id}"${dis}>列印</button>
+    <details${files.length ? " open" : ""}><summary>SD 卡（${nG} 個可列印${nF ? "、" + nF + " 個其他檔" : ""}${nDir ? "、" + nDir + " 個資料夾" : ""}）</summary>
+      <table><thead><tr><th>名稱</th><th>大小</th><th></th></tr></thead><tbody>
+      ${rows.map((f) => f.kind === "dir" || f.kind === "system"
+        ? `<tr class="muted"><td>📁 ${esc(f.name)}</td><td>${f.kind === "system" ? "系統" : "資料夾"}</td><td></td></tr>`
+        : `<tr><td>${f.kind === "gcode" ? "" : "📄 "}${esc(f.name)}</td><td>${kb(f.size)}</td><td style="text-align:right">
+        ${f.kind === "gcode" ? `<button class="btn sm" data-op="print" data-name="${esc(f.name)}" data-p="${p.id}"${dis}>列印</button>` : `<span class="small muted" title="印表機只能印 .gcode 檔">不能直接印</span>`}
         <button class="btn sm" data-op="delete" data-name="${esc(f.name)}" data-p="${p.id}"${dis}>刪除</button></td></tr>`).join("")
         || `<tr><td colspan="3" class="muted">${st.connected ? "沒有檔案（或還沒讀取）" : "連上印表機後才看得到"}</td></tr>`}
-      </tbody></table></details>
+      </tbody></table>
+      ${nDir ? `<p class="small muted">這裡只看得到 SD 卡最上層；資料夾裡的檔要印，請用讀卡機搬到最上層，或直接在這裡重新送檔。</p>` : ""}
+      ${nSys ? `<p class="small muted">另外有 ${nSys} 個電腦或手機自動建的隱藏檔與系統資料夾（例如 System Volume Information），不用理它。
+        <button class="btn sm" data-act="sys" data-p="${p.id}">${showSys ? "隱藏" : "顯示"}</button></p>` : ""}
+      </details>
     <details><summary>指令紀錄${p.queue.length ? `（${p.queue.length} 個等待中）` : ""}</summary>
       <table><tbody>${p.queue.map((c) => `<tr><td>⏳ ${OPN[c.op] || c.op} ${esc(c.name || "")}</td><td>${esc(c.by)}</td><td>${ago(c.t)}</td></tr>`).join("")}
       ${p.results.map((c) => `<tr><td>${c.ok ? "✔" : "✖"} ${OPN[c.op] || c.op} ${esc(c.name || "")}</td><td>${esc(c.by)}</td>
@@ -166,21 +182,32 @@ document.addEventListener("click", async (ev) => {
     if (act === "take") await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: true}});
     else if (act === "release") await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: false}});
     else if (act === "force") { if (!confirm("收回使用權？")) return; await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: true, force: true}}); }
+    else if (act === "pick") { pickFor = pid; $("#picker").value = ""; $("#picker").click(); return; }
+    else if (act === "sys") { SHOWSYS[pid] = !SHOWSYS[pid]; return; }
     else if (act === "upload") {
-      const f = document.getElementById("f-" + pid).files[0];
+      const f = PICK[pid];
       if (!f) { alert("先選一個 .gcode 檔"); return; }
-      const pr = document.getElementById("pr-" + pid).checked;
-      document.getElementById("up-" + pid).textContent = "上傳到 Hub…";
-      await api(`/api/printer/${pid}/upload?name=${encodeURIComponent(f.name)}&print=${pr ? 1 : 0}`, {method: "PUT", body: f});
-      document.getElementById("up-" + pid).textContent = "已上傳，代連電腦接著送進 SD 卡";
+      UPMSG[pid] = "上傳到 Hub…"; b.disabled = true; b.nextElementSibling.textContent = UPMSG[pid];
+      await api(`/api/printer/${pid}/upload?name=${encodeURIComponent(f.name)}&print=${AUTO[pid] ? 1 : 0}`, {method: "PUT", body: f});
+      UPMSG[pid] = "已上傳，代連電腦接著送進 SD 卡"; delete PICK[pid];
     } else {
       if (op === "stop" && !confirm("停止列印？")) return;
       if (op === "delete" && !confirm(`刪除 SD 卡上的「${b.dataset.name}」？`)) return;
       if (op === "estop" && !confirm("緊急停止會馬上停住印表機（之後要重新開機）。確定？")) return;
       await api(`/api/printer/${pid}/cmd`, {method: "POST", json: {op, name: b.dataset.name}});
     }
-  } catch (e) { alert(e.message); }
+  } catch (e) { if (act === "upload") UPMSG[pid] = ""; alert(e.message); }
   finally { busy = false; load(true); }
+});
+$("#picker").addEventListener("change", (ev) => {
+  const f = ev.target.files[0];
+  if (!f || !pickFor) return;
+  if (!/\.(gcode|gco|gc|g)$/i.test(f.name)) { alert("只能送 .gcode 檔（STL 要先用切片軟體轉成 G-code）"); return; }
+  PICK[pickFor] = f; UPMSG[pickFor] = ""; load(true);
+});
+document.addEventListener("change", (ev) => {
+  const t = ev.target.closest("[data-autoprint]");
+  if (t) AUTO[t.dataset.autoprint] = t.checked;
 });
 load(true);
 setInterval(load, 3000);
