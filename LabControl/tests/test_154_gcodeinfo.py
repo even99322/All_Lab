@@ -28,9 +28,13 @@ def test_cura_layers_and_time(tmp_path):
     # 印表機回報的是行號
     j3 = gi.estimate(m, {"done": m["layers_l"][4] + 3, "total": m["lines"], "elapsed_min": 24})
     assert j3["layer"] == 5
-    # 不是同一個檔（大小對不上）：不亂套層數
-    j4 = gi.estimate(m, {"done": 500, "total": size * 3, "elapsed_min": 10}, "x.gcode")
-    assert "layer" not in j4 and j4["basis"] == "依進度推算（粗估）"
+    assert m["layer_z"][:3] == [0.2, 0.4, 0.6] and m["height"] == 2.0
+    # 進度單位對不上（不知道印表機怎麼算）：用 Z 高度對回第幾層
+    j4 = gi.estimate(m, {"done": 500, "total": size * 3, "elapsed_min": 10, "z": 1.2}, "x.gcode")
+    assert j4["layer"] == 6 and j4["by_z"] and j4["height"] == 2.0 and "切片" in j4["basis"]
+    # 沒有 Z、單位也對不上：不亂套層數，用切片的總時間
+    j5 = gi.estimate(m, {"done": 500, "total": size * 3, "elapsed_min": 10}, "x.gcode")
+    assert "layer" not in j5 and j5["remaining_s"] == 3000
 
 
 def test_prusa_m73(tmp_path):
@@ -82,3 +86,41 @@ def test_printer_page_shows_layer_and_remaining(tmp_path):
     job = st.view(user, 200.0)["printers"][0]["job"]
     assert job["layer"] == 3 and job["layers"] == 10 and job["eta"] == 200 + job["remaining_s"]
     assert pr.PrinterStore(tmp_path).meta["part.gcode"]["layers"]          # 重開 Hub 還在
+
+
+def test_layers_from_z_when_no_comments(tmp_path):
+    lines = ["G28", "G1 Z5 F3000", "G1 Z0.3"]
+    for k in range(4):
+        z = 0.3 + 0.25 * k
+        lines += [f"G0 Z{z:.2f}", "G1 X10 Y10 E1.2", "G1 Z{:.2f}".format(z + 0.4), "G0 X0", f"G1 Z{z:.2f}", "G1 X5 E2"]
+    p = tmp_path / "c.gcode"
+    p.write_bytes(("\n".join(lines) + "\n").encode())
+    m = gi.analyze(p)
+    assert m["slicer"] == "z" and m["layer_z"] == [0.3, 0.55, 0.8, 1.05] and m["height"] == 1.05
+
+
+def test_heating_eta():
+    s = [(t, 30 + 1.5 * t) for t in range(0, 20, 2)]          # 每秒升 1.5 度，現在 57 度
+    assert 110 <= gi.heat_eta(s, 230) <= 120
+    assert gi.heat_eta(s, 50) == 0                              # 已經到了
+    assert gi.heat_eta([(0, 30), (2, 30), (8, 30)], 230) is None  # 沒在升溫
+    assert gi.heat_eta(s, None) is None and gi.heat_eta(s[:2], 230) is None
+
+
+def test_hub_heating_and_sd_analysis_list(tmp_path):
+    from labhub import printer as pr
+
+    st = pr.PrinterStore(tmp_path)
+    st.configure([{"id": "p200", "name": "P200", "ip": "192.0.2.50", "bridge": "PC-328"}])
+    files = [{"name": "a.gcode", "size": 100}, {"name": "Box", "size": 0}, {"name": "b.stl", "size": 9}]
+    for k in range(6):                          # 舊版桌面版：目標溫度只在通訊紀錄裡
+        t = 100.0 + 2 * k
+        r = st.bridge("PC-328", {"printers": {"p200": {
+            "connected": True, "state": {"nozzle": 100 + 3 * k, "bed": 60}, "files": files,
+            "log": [f"<- ok B:60/60 E1:{100 + 3 * k}/230 X:0 Y:0 Z:0 F:0 D:0/0/0 T:0"]}}}, t)
+    heat = st.view({"username": "a"}, 111.0)["printers"][0]["job"]["heat"]
+    assert heat["bed"] == {"target": 60, "eta_s": 0}
+    assert heat["nozzle"]["target"] == 230 and 70 <= heat["nozzle"]["eta_s"] <= 80     # 每秒 1.5 度，還差 115 度
+    assert r["printers"][0]["analyze"] == ["a.gcode"]                                  # 資料夾、STL 不用
+    st.meta["a.gcode"] = {"size": 100}
+    assert st.bridge("PC-328", {}, 120.0)["printers"][0]["analyze"] == []

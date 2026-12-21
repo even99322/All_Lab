@@ -13,6 +13,7 @@ P200 一次只讓一台裝置連線（Wi-Fi，UDP 3000），所以平台由「�
     PUT  /api/printer/<id>/upload?name=&print=1   body = 檔案（要有使用權；代連電腦下載後送進 SD 卡）
     POST /api/printer/bridge               代連電腦（桌面版，登入的帳號）回報狀態、拿指令
     GET  /api/printer/file/<fid>           代連電腦下載要送的檔
+    PUT  /api/printer/<id>/gcode?name=     代連電腦把 SD 卡上的 G-code 讀出來送來分析（1.0.81）
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ LEASE_IDLE_S = 600.0          # 使用權 10 分鐘沒動作就自動放掉
 BRIDGE_OFFLINE_S = 90.0
 MAX_FILE = 256 * 1024 * 1024
 MAX_FILES = 30
+ANALYZE_MAX = 40 * 1024 * 1024
 FILE_KEEP_S = 3 * 86400
 OPS = ("refresh", "print", "pause", "resume", "stop", "delete", "estop")
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -65,6 +67,8 @@ class PrinterStore:
         self.results: Dict[str, List[Dict[str, Any]]] = {}
         self.wanted: Dict[str, float] = {}
         self.bridge_seen: Dict[str, float] = {}
+        self.temps: Dict[str, List[Any]] = {}           # 1.0.81：最近的溫度（算加熱還要多久）
+        self.analyze_tried: Dict[str, float] = {}
         # 1.0.80：經平台送的 G-code 分析（每層位置、切片估計時間），用檔名查；檔案本身 3 天後刪，分析留著
         self.meta_file = Path(data_dir) / "printer_meta.json"
         try:
@@ -88,6 +92,21 @@ class PrinterStore:
                 tmp.replace(self.meta_file)
             except OSError:
                 pass
+
+    def _to_analyze(self, pid: str, now: float) -> List[str]:
+        """1.0.81：SD 卡上還沒分析過的 G-code（代連電腦在印表機閒著時讀出來給 Hub 分析，最多 40 MB）。"""
+        out = []
+        for f in (self.status.get(pid) or {}).get("files") or []:
+            if f.get("kind") != "gcode" or not 0 < int(f.get("size") or 0) <= ANALYZE_MAX:
+                continue
+            m = self._meta_for(f["name"])
+            if m and abs(int(m.get("size") or 0) - int(f["size"])) <= max(64, int(f["size"]) // 100):
+                continue
+            tried = self.analyze_tried.get(f"{pid}/{f['name']}")
+            if tried is not None and now - tried < 3600:
+                continue
+            out.append(f["name"])
+        return out[:3]
 
     def _meta_for(self, name: str) -> Optional[Dict[str, Any]]:
         if not name:
@@ -237,6 +256,15 @@ class PrinterStore:
                 self.bridge_seen[pid] = now
                 rep = reports.get(pid)
                 if isinstance(rep, dict):
+                    state = rep.get("state") if isinstance(rep.get("state"), dict) else None
+                    if state is not None:
+                        state = dict(state)
+                        _targets(state, rep.get("log"))
+                        if isinstance(state.get("nozzle"), (int, float)) or isinstance(state.get("bed"), (int, float)):
+                            h = self.temps.setdefault(pid, [])
+                            h.append((now, state.get("nozzle"), state.get("bed")))
+                            del h[:-40]
+                        rep = dict(rep, state=state)
                     self.status[pid] = {"t": now, "connected": bool(rep.get("connected")),
                                         "by_other": _s(rep.get("by_other"), 64), "error": _s(rep.get("error"), 300),
                                         "info": _clean(rep.get("info")), "state": _clean(rep.get("state")),
@@ -252,7 +280,7 @@ class PrinterStore:
                         del res[:-30]
                 want = now < self.wanted.get(pid, 0) or bool(self.holder(pid, now)) or bool(q)
                 out.append({"id": pid, "ip": p["ip"], "name": p["name"], "want": want,
-                            "commands": [dict(c) for c in q[:5]]})
+                            "commands": [dict(c) for c in q[:5]], "analyze": self._to_analyze(pid, now)})
         return {"printers": out, "every": 2 if any(x["want"] for x in out) else (15 if out else 60)}
 
     # ---- 網頁 ------------------------------------------------------------------------------------
@@ -269,8 +297,19 @@ class PrinterStore:
                 stt = st.get("state") or {}
                 job = gcodeinfo.estimate(self._meta_for(str(stt.get("file") or "")), stt, str(stt.get("file") or "")) \
                     if stt.get("printing") else {}
+                if stt.get("printing") and not job.get("layers") and not self._meta_for(str(stt.get("file") or "")):
+                    job["no_info"] = True
                 if job.get("remaining_s") is not None:
                     job["eta"] = int(now + job["remaining_s"])
+                hist = self.temps.get(pid) or []
+                heat = {}
+                for k, i in (("nozzle", 1), ("bed", 2)):
+                    tgt = stt.get(k + "_target")
+                    if isinstance(tgt, (int, float)) and tgt > 0:
+                        e = gcodeinfo.heat_eta([(x[0], x[i]) for x in hist if isinstance(x[i], (int, float))], tgt)
+                        heat[k] = {"target": tgt, "eta_s": e}
+                if heat:
+                    job["heat"] = heat
                 items.append({"id": pid, **p, "job": job, "bridge_online": now - self.bridge_seen.get(pid, 0) < BRIDGE_OFFLINE_S,
                               "status": st or None, "stale": bool(st) and now - st.get("t", 0) > 30,
                               "lease": {k: ls[k] for k in ("user", "name", "since")} if ls else None,
@@ -278,6 +317,24 @@ class PrinterStore:
                               "queue": [{k: c.get(k) for k in ("cid", "op", "name", "by", "t")} for c in self.queue.get(pid, [])],
                               "results": list(reversed(self.results.get(pid, [])))[:15]})
         return {"printers": items, "owner": bool(user.get("owner")), "me": user.get("username", "")}
+
+
+_TGT = re.compile(r"\b(B|E1):\s*(-?[\d.]+)\s*/\s*(-?[\d.]+)")
+
+
+def _targets(state: Dict[str, Any], log: Any) -> None:
+    """1.0.81：目標溫度。M4000 回的是「B:現在/目標 E1:現在/目標」；桌面版 0.3.11 起直接回報，
+    舊版只回報現在溫度，從通訊紀錄最後一筆 M4000 的回覆讀。"""
+    if "nozzle_target" in state and "bed_target" in state:
+        return
+    for line in reversed(log if isinstance(log, list) else []):
+        found = {k: (float(c), float(t)) for k, c, t in _TGT.findall(str(line))}
+        if found:
+            for key, k in (("bed", "B"), ("nozzle", "E1")):
+                if k in found:
+                    cur, tgt = found[k]
+                    state.setdefault(key + "_target", int(tgt) if tgt.is_integer() else tgt)
+            return
 
 
 def _clean(v: Any) -> Optional[Dict[str, Any]]:
@@ -427,6 +484,40 @@ def _upload(h: Handler, pid: str) -> None:
         raise HubHTTPError(400, "上傳中斷，請重新上傳")
     c = st.add_upload(pid, name, tmp, n, u, now, q.get("print") in ("1", "true", "yes"))
     h._json({"ok": True, "command": c})
+
+
+@route("PUT", r"/api/printer/([a-z0-9_-]+)/gcode", auth="user")
+def _gcode(h: Handler, pid: str) -> None:
+    """1.0.81：代連電腦把 SD 卡上的 G-code 讀出來送來分析（只存分析結果，不留檔案）。"""
+    st = store(h)
+    st.get(pid)
+    name = safe_name(h._query().get("name"))
+    listed = {f["name"] for f in (st.status.get(pid) or {}).get("files") or []}
+    if name not in listed:
+        raise HubHTTPError(400, "SD 卡清單裡沒有這個檔")
+    st.analyze_tried[f"{pid}/{name}"] = time.time()
+    n = h._length()
+    if n <= 0 or n > ANALYZE_MAX:
+        raise HubHTTPError(413, "檔案太大")
+    tmp_dir = st.files_dir / "_in"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp = tmp_dir / secrets.token_hex(8)
+    got = 0
+    try:
+        with open(tmp, "wb") as f:
+            while got < n:
+                chunk = h.rfile.read(min(1 << 20, n - got))
+                if not chunk:
+                    break
+                f.write(chunk)
+                got += len(chunk)
+        if got != n:
+            raise HubHTTPError(400, "上傳中斷")
+        st.analyze_upload(name, tmp, time.time())
+    finally:
+        tmp.unlink(missing_ok=True)
+    m = st.meta.get(name) or {}
+    h._json({"ok": True, "layers": len(m.get("layers") or []), "height": m.get("height")})
 
 
 @route("POST", r"/api/printer/bridge", auth="user")

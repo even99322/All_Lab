@@ -64,6 +64,13 @@ const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? 
 const hm = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + " 小時 " + (m % 60) + " 分" : m + " 分"; };
 const clock = (t) => { const d = new Date(t * 1000), n = new Date(); const hh = d.toTimeString().slice(0, 5);
   return d.toDateString() === n.toDateString() ? hh : (d.getMonth() + 1) + "/" + d.getDate() + " " + hh; };
+// 溫度：現在 / 目標；還沒到目標而且在升溫 → 估計還要多久
+const temp = (label, cur, tgt, h) => {
+  const heating = tgt > 0 && cur != null && tgt - cur > 1;
+  const k = tgt == null ? "" : heating ? (h && h.eta_s ? `加熱中・約 ${h.eta_s < 60 ? h.eta_s + " 秒" : hm(h.eta_s)}後到` : "加熱中") : tgt > 0 ? "已到目標" : "沒在加熱";
+  return `<div class="stat"><div class="v">${cur ?? "—"}${tgt != null ? " / " + tgt : ""}°C</div><div class="k">${label}${k ? "・" + k : ""}</div>
+    ${heating && cur > 0 ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, cur * 100 / tgt))}%"></i></div>` : ""}</div>`;
+};
 const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? Math.round(s) + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分前" : new Date(t * 1000).toLocaleString(); };
 const OPN = {refresh: "重新讀取", print: "列印", pause: "暫停", resume: "繼續", stop: "停止", delete: "刪除", estop: "緊急停止", upload: "送檔"};
 let D = null, busy = false;
@@ -88,7 +95,7 @@ function conn(p) {
 }
 function card(p) {
   const st = p.status || {}, s = st.state || {}, info = st.info || {}, mine = p.mine, owner = D.owner;
-  const job = p.job || {};
+  const job = p.job || {}, heat = job.heat || {};
   const printing = s.printing, pct = Math.max(0, Math.min(100, +s.progress || 0));
   const lease = p.lease ? (mine ? `<span class="pill acc">你在使用</span> <button class="btn sm" data-act="release" data-p="${p.id}">放開</button>`
       : `<span class="pill warn">${esc(p.lease.name || p.lease.user)} 在使用</span>` + (owner ? ` <button class="btn sm" data-act="force" data-p="${p.id}">站長收回</button>` : ""))
@@ -109,11 +116,12 @@ function card(p) {
         ${printing ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
       <div class="stat"><div class="v">${printing ? pct + "%" : "—"}</div><div class="k">進度${s.elapsed_min ? "・已印 " + hm(s.elapsed_min * 60) : ""}</div></div>
       <div class="stat"><div class="v">${printing && job.layers ? `${job.layer} / ${job.layers}` : printing && job.z != null ? job.z + " mm" : "—"}</div>
-        <div class="k">${printing && job.layers ? "層" + (job.z != null ? "・Z " + job.z + " mm" : "") : printing && job.z != null ? "目前高度（經平台送的檔才算得出層數）" : "層"}</div></div>
+        <div class="k">${printing && job.layers ? "層・高度 " + (job.z != null ? job.z : "?") + (job.height ? " / " + job.height : "") + " mm" + (job.by_z ? "（依 Z 高度）" : "")
+          : printing && job.z != null ? (job.no_info ? "目前高度（G-code 還沒讀到，印表機閒著時代連電腦會讀）" : "目前高度") : "層"}</div></div>
       <div class="stat"><div class="v">${printing && job.remaining_s != null ? hm(job.remaining_s) : "—"}</div>
-        <div class="k" title="${esc(job.basis || "")}">${printing && job.eta ? "剩餘・約 " + clock(job.eta) + " 完成" : "剩餘"}${job.basis ? "・" + esc(job.basis) : ""}</div></div>
-      <div class="stat"><div class="v">${s.nozzle ?? "—"}°C</div><div class="k">噴頭</div></div>
-      <div class="stat"><div class="v">${s.bed ?? "—"}°C</div><div class="k">熱床</div></div>
+        <div class="k" title="${esc(job.basis || "")}">${printing && job.eta ? "剩餘・約 " + clock(job.eta) + " 完成" : "剩餘"}${printing && job.basis ? "<br>" + esc(job.basis) : ""}</div></div>
+      ${temp("噴頭", s.nozzle, s.nozzle_target, heat.nozzle)}
+      ${temp("熱床", s.bed, s.bed_target, heat.bed)}
     </div>
     <div class="row">
       <button class="btn" data-op="pause" data-p="${p.id}"${dis}>⏸ 暫停</button>
