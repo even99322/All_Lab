@@ -254,6 +254,27 @@ def _clean(v: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
+GCODE_EXT = (".gcode", ".gco", ".gc", ".g")
+_SYSTEM = {"system volume information", "lost.dir", "$recycle.bin", "found.000", "android", "dcim"}
+_DIR_MARK = re.compile(r"^(?:<DIR>|\[DIR\]|DIR:)\s*|\s+(?:<DIR>|\[DIR\])$", re.I)
+
+
+def file_kind(name: str, size: int, is_dir: bool = False) -> str:
+    """1.0.79：SD 卡清單只有「名稱 大小」，分出 gcode（可以印）、file（其他檔）、dir（資料夾）、
+    system（電腦或手機自己寫的隱藏檔、系統資料夾）。印表機回的資料夾是大小 0、沒有副檔名。"""
+    base = name.rstrip("/").rsplit("/", 1)[-1]
+    low = base.lower()
+    if base.startswith(".") or low in _SYSTEM:
+        return "system"
+    if is_dir or name.endswith("/") or size < 0:
+        return "dir"
+    if low.endswith(GCODE_EXT):
+        return "gcode"
+    if size == 0 and "." not in base:
+        return "dir"
+    return "file"
+
+
 def _files(v: Any) -> List[Dict[str, Any]]:
     out = []
     for f in (v or [])[:500] if isinstance(v, list) else []:
@@ -262,8 +283,16 @@ def _files(v: Any) -> List[Dict[str, Any]]:
                 size = int(f.get("size") or 0)
             except (TypeError, ValueError):
                 size = 0
-            out.append({"name": _s(f["name"], 200), "size": max(0, size), "dir": bool(f.get("dir"))})
-    return out
+            name = _s(f["name"], 200)
+            marked = bool(_DIR_MARK.search(name))
+            name = _DIR_MARK.sub("", name).strip() or name
+            if size == 4294967295:
+                size = -1
+            kind = file_kind(name, size, bool(f.get("dir")) or marked)
+            out.append({"name": name.rstrip("/") or name, "size": max(0, size), "kind": kind,
+                        "dir": kind in ("dir", "system")})
+    order = {"dir": 0, "gcode": 1, "file": 2, "system": 3}
+    return sorted(out, key=lambda f: (order[f["kind"]], f["name"].lower()))
 
 
 def store(h: Handler) -> PrinterStore:
@@ -318,6 +347,13 @@ def _cmd(h: Handler, pid: str) -> None:
     name = safe_name(b["name"]) if op in ("print", "delete") else None
     if op in ("print", "delete") and not name:
         raise HubHTTPError(400, "要指定檔名")
+    if op in ("print", "delete"):
+        listed = {f["name"]: f for f in (store(h).status.get(pid) or {}).get("files") or []}
+        kind = (listed.get(name) or {}).get("kind") or file_kind(name, 1)
+        if op == "print" and kind != "gcode":
+            raise HubHTTPError(400, "只能列印 .gcode 檔（資料夾、STL 之類的檔不能直接印）")
+        if op == "delete" and kind in ("dir", "system"):
+            raise HubHTTPError(400, "資料夾和系統檔不能從這裡刪，請用讀卡機")
     c = store(h).command(pid, op, _user(h), time.time(), name=name)
     h._json({"ok": True, "command": c})
 
