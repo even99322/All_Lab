@@ -230,3 +230,9 @@ def test_bridge_with_the_real_hub(hub, fake):
         assert v["status"]["by_other"] == "192.0.2.88" and not v["status"]["connected"]
     finally:
         br.stop()
+
+
+def test_bridge_reports_its_ips():
+    br = pr.PrinterBridge(lambda: (["http://127.0.0.1:9"], "t"), host="x")
+    ips = br._ips()
+    assert isinstance(ips, list) and all(not i.startswith(("127.", "169.254.")) for i in ips)

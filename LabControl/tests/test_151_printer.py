@@ -120,3 +120,14 @@ def test_names_are_safe_for_the_printer_command():
     for bad in ("", "a/b.gcode", "a\\b", "x'y", 'x"y', "a\nb", "x" * 121):
         with pytest.raises(Exception):
             pr.safe_name(bad)
+
+
+def test_bridge_can_be_given_as_an_ip(tmp_path):
+    st = pr.PrinterStore(tmp_path)
+    st.configure([{"id": "p200", "name": "P200", "ip": "192.0.2.50", "bridge": " 192.0.2.11 "}])
+    assert st.bridge("SOME-PC", {}, 100.0)["printers"] == []                       # 名稱對不上
+    assert st.bridge("SOME-PC", {"ips": ["192.0.2.11"]}, 100.0)["printers"][0]["id"] == "p200"   # 桌面版回報的 IP
+    st.bridge_seen.clear()
+    assert st.bridge("SOME-PC", {}, 100.0, "192.0.2.11")["printers"][0]["id"] == "p200"         # 舊版：來源 IP
+    assert st.view({"username": "a"}, 101.0)["printers"][0]["bridge_online"]
+    assert st.bridge("SOME-PC", {"ips": "192.0.2.11"}, 100.0)["printers"] == []     # 格式不對就不算

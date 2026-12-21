@@ -6,7 +6,7 @@ P200 一次只讓一台裝置連線（Wi-Fi，UDP 3000），所以平台由「�
 
     GET  /printer                          → 網頁「3D 列印」
     GET  /api/printer                      → 每台印表機的狀態、SD 卡、誰有使用權、指令紀錄（有人在看 → 代連電腦連上）
-    PUT  /api/printer/config               {printers: [{id?, name, ip, bridge}]}（站長；bridge = 代連電腦的電腦名稱）
+    PUT  /api/printer/config               {printers: [{id?, name, ip, bridge}]}（站長；bridge = 代連電腦的電腦名稱或 IP）
     POST /api/printer/<id>/lease           {take: true|false, force?}（拿 / 放使用權；站長 force 可以搶）
     POST /api/printer/<id>/cmd             {op: refresh|print|pause|resume|stop|delete|estop, name?}
                                            （estop 緊急停止誰都可以按；其他要有使用權）
@@ -186,9 +186,15 @@ class PrinterStore:
         return p if p.is_file() else None
 
     # ---- 代連電腦 --------------------------------------------------------------------------------
-    def bridge(self, host: str, body: Dict[str, Any], now: float) -> Dict[str, Any]:
-        host_l = _s(host, 64).lower()
-        mine = {pid: p for pid, p in self.printers.items() if p.get("bridge") and p["bridge"].lower() == host_l}
+    def bridge(self, host: str, body: Dict[str, Any], now: float, src_ip: str = "") -> Dict[str, Any]:
+        # 1.0.78：代連電腦可以填電腦名稱或它的 IP；桌面版 0.3.10 起會回報自己的 IP，舊版只回報名稱，
+        # 這時用連線的來源 IP（Hub 跟代連電腦在同一個網路才看得到）
+        names = {_s(host, 64).lower()} | {_s(x, 64) for x in (body.get("ips") or [])[:16] if isinstance(x, str)}
+        if src_ip:
+            names.add(_s(src_ip, 64))
+        names.discard("")
+        mine = {pid: p for pid, p in self.printers.items()
+                if p.get("bridge") and p["bridge"].strip().lower() in names}
         out = []
         with self.lock:
             done = {str(r.get("cid")): r for r in (body.get("results") or []) if isinstance(r, dict)}
@@ -351,7 +357,7 @@ def _upload(h: Handler, pid: str) -> None:
 @route("POST", r"/api/printer/bridge", auth="user")
 def _bridge(h: Handler) -> None:
     b = h._json_body() or {}
-    h._json(store(h).bridge(str(b.get("host") or ""), b, time.time()))
+    h._json(store(h).bridge(str(b.get("host") or ""), b, time.time(), h.ip))
 
 
 @route("GET", r"/api/printer/file/([0-9a-f]{16})", auth="user")

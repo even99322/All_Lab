@@ -27,6 +27,7 @@ import struct
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -355,8 +356,33 @@ class PrinterBridge:
         q = self.logs.setdefault(pid, deque(maxlen=60))
         return lambda s: q.append(time.strftime("%H:%M:%S ") + s)
 
+    def _ips(self) -> List[str]:
+        """這台電腦的 IPv4（不含 127.x、169.254.x），讓站長在設定填 IP 也對得上。"""
+        out: List[str] = []
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                out.append(str(info[4][0]))
+        except OSError:
+            pass
+        hubs, _ = self.hub()
+        for base in hubs[:3]:                      # 連到 Hub 用的那張網卡
+            host = urllib.parse.urlsplit(base).hostname or ""
+            if not host:
+                continue
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+                    sk.connect((host, 9))
+                    out.append(sk.getsockname()[0])
+            except OSError:
+                pass
+        seen: List[str] = []
+        for ip in out:
+            if ip not in seen and not ip.startswith(("127.", "169.254.", "0.")):
+                seen.append(ip)
+        return seen[:16]
+
     def once(self) -> float:
-        body = {"host": self.host, "printers": self.reports, "results": self.results}
+        body = {"host": self.host, "ips": self._ips(), "printers": self.reports, "results": self.results}
         resp = self._call(body)
         if resp is None:
             return 60.0
