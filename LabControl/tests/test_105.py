@@ -93,6 +93,7 @@ def test_agent_reads_container_logs_and_state():
     assert d.logs("abc") == ["plain line"]
 
     a = agent.Agent.__new__(agent.Agent)
+    a._logs, a.heal = {}, {}                        # Hub 1.0.70：容器紀錄快取、自動重新啟動紀錄（__init__ 建的）
     a.cfg = type("C", (), {"indexer_container": "qel-indexer"})()
 
     class D:
@@ -110,7 +111,11 @@ def test_agent_reads_container_logs_and_state():
     a.docker = D({"Id": "x", "RestartCount": 7, "State": {"Status": "restarting", "Running": False, "ExitCode": 1,
                                                           "Error": ""}})
     s = a.indexer_status()
-    assert s["status"] == "restarting" and not s["running"] and s["restarts"] == 7 and s["log"] == ["Bind mount failed"]
+    # Hub 1.0.70：重新啟動中不讀紀錄（Synology 的紀錄資料庫會被鎖住），停下來之後才讀
+    assert s["status"] == "restarting" and not s["running"] and s["restarts"] == 7 and s["log"] == []
+    a.docker = D({"Id": "x", "RestartCount": 7, "State": {"Status": "exited", "Running": False, "ExitCode": 1,
+                                                          "Error": "", "StartedAt": "t1"}})
+    assert a.indexer_status()["log"] == ["Bind mount failed"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="沒有 node")

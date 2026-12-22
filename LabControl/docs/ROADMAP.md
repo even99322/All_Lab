@@ -82,8 +82,10 @@
 - 迴圈內多個量測步驟、條件分支；共振追蹤 hook（依最深點平移 VNA 視窗）
 - 連續斜坡程序（精確邊界搜尋）；實驗佇列（過夜量測）
 
-## 0.5.0 — SHFQC 實機
-- SHFQC driver（zhinst-toolkit，沿用 shfqc_app 程式碼；參數表已定義，只需實作 connect / configure / acquire）
+## SHFQC+ 實機（1.0.43 起）
+- ✅ 1.0.43：S21 頻譜量測（Sweeper）、SG 通道連續波（sg1–sg6）、zhinst 25.4.0（待上機驗證刻度）
+- 下一步：時域 / 脈衝讀出（readout 模式、scope、積分結果）、即時監控 SHFQC 面板與遠端控制、
+  SG 通道 AWG 脈衝、多工讀出（積分權重、判別）、PSD
 
 ## 1.0.0 — Instrument Server 獨立程序（多程序架構；Hub 已提供遠端通道）
 - Station 成為獨立服務程序，獨佔所有 VISA 連線；Qt、網頁、Jupyter、logview 都是 client

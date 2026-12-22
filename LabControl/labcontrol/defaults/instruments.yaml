@@ -82,10 +82,13 @@ instruments:
     labber_name: VNA
 
   SHFQC1:
-    driver: zi.shfqc           # 實機 driver 尚未實作；模擬模式可用
+    driver: zi.shfqc           # SHFQC+：量 S21（跟 VNA 一樣）＋ SG 通道連續波（1.0.43，未實機驗證）
     node: [LAB-1, LAB-2]
     label: SHFQC
     labber_name: SHFQC
+    # device: devXXXXX         # ★ 背板上的序號（填在各電腦的這個檔，不要寫進 repo）
+    # host: localhost          # LabOne Data Server 在哪台電腦（裝 LabOne 的那台；預設這台）
+    # interface: 1GbE          # 1GbE 或 USB
     sim:
       coupling:
         magnet_A: {I0: 0.075, df_dI: -8.0e7}

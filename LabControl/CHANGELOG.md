@@ -5,6 +5,12 @@
 
 ---
 
+## 1.0.43 — 2026-12-22
+
+SHFQC+ 實機 driver：跟 VNA 一樣量 S21（Sweeper 頻譜模式），SG 通道（sg1–sg6）可當連續波輸出、在流程圖掃描；新增套件 zhinst 25.4.0（配 LabOne 25.04）。詳見 [docs/releases/v1.0.43.md](docs/releases/v1.0.43.md)。
+
+---
+
 ## 1.0.42 — 2026-12-16
 
 儀器伺服器可以替每台儀器設「說明」，量測流程圖方塊顯示說明（儀器名稱不變）；Hub「量測設置」頁也能改名稱與說明；修正儀器伺服器右鍵選單出錯。詳見 [docs/releases/v1.0.42.md](docs/releases/v1.0.42.md)。
