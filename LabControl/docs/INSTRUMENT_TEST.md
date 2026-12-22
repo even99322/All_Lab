@@ -68,5 +68,6 @@ python -m labcontrol test all                      # 全部儀器（只讀）
 | GS820 | 兩個通道分開測；`:CHAN<n>:` 指令無錯誤；`measured` 與面板一致 |
 | ZNA | `trace 清單` 有 S21；平均 ≥ 2 時每次量測面板平均計數從 1 開始；IF 頻寬 6 kHz 讀回 7 kHz（⚠ 屬正常捨入） |
 | 電磁鐵組 | 小幅度輸出後兩台電供回到原值；平均電流讀值正確 |
+| SHFQC+ | ① 連線後 LabOne 網頁的 In/Out 沒有任何改變（連線只讀）② QA Output 直接接 Input（loopback，中間加衰減器）量 S21：曲線平坦、約 0 dB 減掉衰減值；跟 LabOne 的 Sweeper 用同樣設定量的形狀一樣 ③ 換中心頻率跨過 100 MHz 格點、span 1 GHz 各量一次 ④ SG1 開 −20 dBm 接到 QA Input，用 QA 量收到的功率，確認 SG 功率正確 ⑤ SG1 開著時把 SG2 設到 SG1 頻率 +600 MHz 會被拒絕 |
 
 測完後把 `docs/MIGRATION.md` 的「上機前檢查」逐項打勾，並把驗證過的安全值寫進 `instruments.yaml`。

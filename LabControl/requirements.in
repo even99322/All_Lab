@@ -10,3 +10,4 @@ pyvisa>=1.13
 PyQt6>=6.5
 pyqtgraph>=0.13
 flask>=2.3
+zhinst==25.4.0         # SHFQC+（zhinst-core 25.4.0.628 = LabOne 25.04.0.628；Data Server 升級時這裡一起改）

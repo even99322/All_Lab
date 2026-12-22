@@ -41,7 +41,15 @@ def run() -> int:
         import yaml  # noqa: F401
         from PyQt6 import QtCore
 
-        return f"numpy {numpy.__version__}, h5py {h5py.__version__}, xarray {xarray.__version__}, Qt {QtCore.QT_VERSION_STR}"
+        import zhinst.core
+        import zhinst.toolkit  # noqa: F401 - 1.0.43 SHFQC
+        from zhinst.toolkit.driver.modules import shfqa_sweeper
+
+        nodes = Path(shfqa_sweeper.__file__).parent.parent.parent / "resources" / "shfqa_sweeper_nodes.json"
+        if not nodes.exists():
+            raise RuntimeError(f"zhinst-toolkit 缺少 {nodes.name}（打包沒有收進來）")
+        return (f"numpy {numpy.__version__}, h5py {h5py.__version__}, xarray {xarray.__version__}, "
+                f"Qt {QtCore.QT_VERSION_STR}, zhinst {zhinst.core.__version__}")
 
     def lab_folder() -> str:
         from .paths import ensure_lab_home, lab_home
@@ -58,7 +66,8 @@ def run() -> int:
 
         ensure_builtins_loaded()
         names = DRIVERS.names()
-        for need in ("yokogawa.gs200", "yokogawa.gs820", "rs.zna", "virtual.interleaved_pair", "sim.vna"):
+        for need in ("yokogawa.gs200", "yokogawa.gs820", "rs.zna", "zi.shfqc", "virtual.interleaved_pair", "sim.vna",
+                     "sim.shfqc"):
             if need not in names:
                 raise RuntimeError(f"缺少驅動 {need}")
         wr = WRITERS.names()

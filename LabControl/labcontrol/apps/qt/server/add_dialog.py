@@ -177,8 +177,12 @@ class AddInstrumentDialog(QtWidgets.QDialog):
         pair = d == VIRTUAL_PAIR
         self.pair_box.setVisible(pair)
         self.src_box.setVisible(info["source"])
+        zi = d.startswith("zi.")                       # 1.0.43：SHFQC 走 LabOne Data Server，不是 VISA
         for w in (self.address, self.b_scan, self.b_probe, self.timeout):
-            w.setEnabled(not info["virtual"])
+            w.setEnabled(not info["virtual"] and (w is self.address or not zi))
+        self.address.lineEdit().setPlaceholderText(
+            "序號，例如 dev12345（Data Server 在別台：dev12345@那台的 IP）" if zi
+            else "例如 USB0::0x0B21::0x0039::90ZC38697::0::INSTR、TCPIP0::192.168.1.11::INSTR")
         if not self.name.text().strip() or self.name.property("auto"):
             base = {"yokogawa": "DC", "rs": "VNA", "zi": "SHFQC", "virtual": "magnet_"}.get(d.split(".")[0], "INST")
             self.name.setText(self._free_name(base))
@@ -258,7 +262,14 @@ class AddInstrumentDialog(QtWidgets.QDialog):
         opts: Dict[str, Any] = {"driver": d}
         if self.label.text().strip():
             opts["label"] = self.label.text().strip()
-        if not info["virtual"]:
+        if d.startswith("zi."):
+            dev, _, host = self._addr().partition("@")
+            if not re.fullmatch(r"dev\d+", dev.strip().lower()):
+                raise ValueError("SHFQC 請填序號，例如 dev12345（背板上的 DEV 編號）")
+            opts["device"] = dev.strip().lower()
+            if host.strip():
+                opts["host"] = host.strip()
+        elif not info["virtual"]:
             addr = self._addr()
             if not addr:
                 raise ValueError("請填位址")

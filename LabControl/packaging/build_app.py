@@ -139,6 +139,9 @@ def pyinstaller(extra, work: Path) -> None:
         args += ["--copy-metadata", pkg.replace("_", "-") if pkg == "pyvisa_py" else pkg]
     for pkg in _optional(["pyvisa_py"]):
         args += ["--collect-submodules", pkg]
+    # 1.0.43：SHFQC（zhinst）只在連線時才 import，要明確收進來（含 toolkit 的節點說明 json、版本資訊）
+    for pkg in _optional(["zhinst.core", "zhinst.toolkit", "zhinst.utils"]):
+        args += ["--collect-all", pkg, "--copy-metadata", pkg.replace(".", "-")]
     # 功能更新包（只換 Lab Control 的程式碼）以後可能用到現在還沒用的模組：把標準函式庫與常用套件的子模組都放進去
     for mod in future_imports():
         args += ["--hidden-import", mod]

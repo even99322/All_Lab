@@ -255,8 +255,30 @@ class SimVNA(Instrument, TraceAcquirer):
         pass
 
 
+class SimSGChannel(Channel):
+    """模擬 SHFQC 的 SG 通道（參數表取自 zi.shfqc 的 SGChannel，存在記憶體）。"""
+
+    def __init__(self, parent: Instrument, key: str, specs) -> None:
+        self._s: Dict[str, Any] = {}
+        super().__init__(parent, key)
+        build_memory_parameters(self, specs, self._s,
+                                ((parent.options.get("channels") or {}).get(key) or {}).get("parameters"))
+
+
 @register_driver("sim.shfqc")
 class SimSHFQC(SimVNA):
-    """模擬 SHFQC 頻譜量測（參數表取自 zi.shfqc）。"""
+    """模擬 SHFQC 頻譜量測（參數表取自 zi.shfqc）＋ SG 通道（sg1–sg6）。"""
 
     FALLBACK_REAL = "zi.shfqc"
+
+    def __init__(self, name: str, **kw: Any) -> None:
+        super().__init__(name, **kw)
+        from ..zurich.shfqc import MAX_SG, SGChannel
+
+        for i in range(1, min(MAX_SG, int(self.options.get("sg_channels", MAX_SG))) + 1):
+            self.add_channel(SimSGChannel(self, f"sg{i}", SGChannel.PARAMS))
+
+    def acquire(self, name: Optional[str] = None) -> np.ndarray:
+        from ..zurich.shfqc import SHFQC
+
+        return super().acquire(SHFQC.TRACE_ALIASES.get(str(name), name))

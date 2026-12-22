@@ -26,6 +26,20 @@
 
 `instruments.yaml` 裡單台的 `on_connect.function` / `on_connect.range` 優先。
 
+## SHFQC+（1.0.43）
+
+| 設定（instruments.yaml 的 SHFQC1） | 意思 | 預設 |
+|---|---|---|
+| `device` | 背板上的序號（devXXXXX） | 一定要填 |
+| `host` | LabOne Data Server 在哪台（裝 LabOne 的電腦） | localhost |
+| `interface` | `1GbE` 或 `USB` | 1GbE |
+| `sg_channels` | 最多用幾個 SG 通道（實際以儀器為準） | 6 |
+| `normalize` | S21 = 收到的電壓 / 送出的電壓；`false` = Sweeper 原始值（V rms） | true |
+
+- 量測方塊的功率：程式自動選輸出範圍（5 dB 一級，−30 ~ +10 dBm），再用振幅補到你填的值；低於 −30 dBm 也可以。
+- 輸入範圍要大於收到的功率（面板 Input「Over」燈亮紅 = 太小）。
+- 這台電腦的 zhinst 版本要跟 LabOne 一樣（目前 25.04）。版本不一致時連線會直接說。
+
 ## instruments.yaml 重點
 
 | 想改的東西 | 位置 |
