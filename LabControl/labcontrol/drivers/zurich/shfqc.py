@@ -11,7 +11,7 @@ SG 通道（sg1–sg6，連線時依實際台數）可以當連續波輸出：�
 
 儀器本身的限制（手冊 3.1、5.2.1、6.2）由 driver 處理，使用者照 VNA 的方式填就好：
 
-* 中心頻率只能是 100 MHz 的倍數、一次頻寬 ±500 MHz：依 center / span 自動選合成器中心，掃描用相對偏移。
+* 中心頻率只能是 200 MHz 的倍數（LabOne 24.10 起；以前是 100 MHz）、一次頻寬 ±500 MHz：依 center / span 自動選合成器中心，掃描用相對偏移。
   QA 合成器 1–8 GHz；SG 合成器 0.6–8 GHz，而且 SG1&2、3&4、5&6 共用一個合成器。
 * 功率範圍以 5 dB 一級（輸出 −30 ~ +10 dBm，輸入 −50 ~ +10 dBm）：功率 = 輸出範圍 + 20·log10(振幅)，
   自動選「不小於功率的最小一級」再用振幅（0–1）補。
@@ -47,7 +47,7 @@ from ...core.errors import ConfigError, InstrumentBusy, InstrumentError
 from ...core.instrument import Channel, Instrument, is_live_reading
 from ...core.registry import register_driver
 
-GRID = 100e6                 # 合成器中心頻率的步進（手冊 4.1.5、5.2.1）
+GRID = 200e6                 # 合成器中心頻率的步進（RF path；手冊 1.9.1、5.2.1。給別的值 LabOne 會自己改成最近的倍數）
 BAND = 500e6                 # 一次頻寬 ±500 MHz（RF path，手冊 6.2 Table 6.4）
 QA_SYNTH = (1e9, 8e9)        # QA 合成器範圍
 SG_SYNTH = (0.6e9, 8e9)      # SG 合成器範圍
@@ -66,6 +66,7 @@ def _db_step(v: float, lo: float, hi: float, up: bool = True) -> float:
 FS = 2e9                     # QA 取樣率（示波器與脈衝波形都是 2 GSa/s 的複數）
 SCOPE_GRAIN, SCOPE_MAX = 16, 1 << 16        # 示波器記錄長度：16 點的倍數，單通道最多 64 kSa（手冊 Scope Tab）
 PULSE_GRAIN, PULSE_MAX = 4, 1 << 15         # 脈衝波形：4 點的倍數，最多 32 kSa（有 16W 選配 64 kSa；手冊 QA Setup Tab）
+DELAY_GRAIN = 4              # 示波器觸發延遲：2 ns = 4 點
 SEQ_GRAIN = 16               # playZero 的長度是 16 點的倍數
 SETTLE_SAMPLES = 160         # 振盪器相位歸零 → 觸發（80 ns，跟官方 Sweeper 的 settling time 一樣）
 WAVE_MARGIN = 1e-6           # 記錄與脈衝都結束後，至少再等這麼久才送下一發
@@ -88,7 +89,7 @@ def plan_wave(s: Dict[str, Any], long_pulse: bool = False) -> Dict[str, Any]:
     m = max(1, int(round(float(s["time_step"]) * FS)))
     if m > n:
         raise ConfigError(f"時間解析度 {float(s['time_step']) * 1e9:.6g} ns 比記錄長度還長")
-    start = round(float(s["record_start"]) * FS) / FS
+    start = round(float(s["record_start"]) * FS / DELAY_GRAIN) * DELAY_GRAIN / FS       # 示波器延遲 2 ns 一格（手冊 Table 5.55）
     need = max(start + n / FS, pulse / FS) + WAVE_MARGIN            # 重複週期不夠長時自動加長
     period = int(math.ceil(max(float(s["period"]), need) * FS / SEQ_GRAIN - 1e-6)) * SEQ_GRAIN
     shots = max(1, int(s["shots"]))
@@ -139,13 +140,18 @@ def plan_power(power_dbm: float) -> Tuple[float, float]:
 
 def plan_center(f_lo: float, f_hi: float, synth: Tuple[float, float] = QA_SYNTH,
                 what: str = "頻率") -> float:
-    """[f_lo, f_hi] 要落在 合成器中心 ±500 MHz 內：選最靠近中間、100 MHz 倍數的中心。"""
+    """[f_lo, f_hi] 要落在 合成器中心 ±500 MHz 內：選最靠近中間、200 MHz 倍數的中心。"""
     if f_hi - f_lo > 2 * BAND + 1e-3:
         raise ConfigError(f"{what}範圍 {(f_hi - f_lo) / 1e6:.6g} MHz 超過 SHFQC 一次可掃的 1 GHz")
     lo = max(synth[0], f_hi - BAND)
     hi = min(synth[1], f_lo + BAND)
-    c = round((f_lo + f_hi) / 2 / GRID) * GRID
+    mid = (f_lo + f_hi) / 2
+    c = round(mid / GRID) * GRID
     c = min(max(c, math.ceil(lo / GRID - 1e-9) * GRID), math.floor(hi / GRID + 1e-9) * GRID)
+    if not (lo - 1e-3 <= c <= hi + 1e-3) and synth[0] - BAND <= f_lo and f_hi <= synth[1] + BAND:
+        near = min(max(round(mid / GRID) * GRID, synth[0]), synth[1])        # 頻寬接近 1 GHz：中心對不到 200 MHz 的格點
+        raise ConfigError(f"{what} {f_lo / 1e9:.6g}–{f_hi / 1e9:.6g} GHz 一次掃不完：SHFQC 的合成器只能停在 200 MHz 的倍數。"
+                          f"把中心改成 {near / 1e9:g} GHz，或頻寬縮到 {2 * (BAND - abs(mid - near)) / 1e6:.6g} MHz 以內")
     if not (lo - 1e-3 <= c <= hi + 1e-3):
         raise ConfigError(f"{what} {f_lo / 1e9:.6g}–{f_hi / 1e9:.6g} GHz 不在 SHFQC 的範圍內"
                           f"（合成器 {synth[0] / 1e9:g}–{synth[1] / 1e9:g} GHz ±0.5 GHz）")
@@ -160,7 +166,7 @@ class SGChannel(Channel):
                   doc="sgchannels/n/output/on（手冊 4.1.1）"),
         ParamSpec("freq", label="頻率", unit="Hz", display_unit="GHz", limits=(0.1e9, 8.5e9), default="5 GHz",
                   sweepable=True,
-                  doc="合成器中心（100 MHz 倍數，SG1&2、3&4、5&6 共用）＋ 振盪器 oscs/0/freq（±500 MHz）"),
+                  doc="合成器中心（200 MHz 倍數，SG1&2、3&4、5&6 共用）＋ 振盪器 oscs/0/freq（±500 MHz）"),
         ParamSpec("power", label="功率", unit="dBm", display_unit="dBm", limits=(-100, 10), default="-30 dBm",
                   sweepable=True,
                   doc="輸出範圍 output/range（5 dB 一級）＋ 正弦振幅 sines/0/i,q（手冊 4.1.1）；★上機確認實際功率"),
@@ -501,8 +507,13 @@ class SHFQC(Instrument, TraceAcquirer):
         """中心頻率、範圍、輸入輸出開關先寫到儀器，有變就等 settle_s（手冊 5.2.1：換完至少等 0.5 秒再量）。"""
         qa = dev.qachannels[QA]
         wait = False
+        for io in (qa.input, qa.output):  # RF path（0.5–8.5 GHz）；有人在 LabOne 切到 LF path 的話中心頻率不算數
+            if not int(io.rflfpath()):
+                io.rflfpath(1)
+                wait = True
         if self._settle("center", p["center"]):
             qa.centerfreq(p["center"])
+            self._same_center(p["center"], float(qa.centerfreq()))
             wait = True
         if self._settle("in", p["in"]):
             qa.input.range(p["in"])
@@ -519,6 +530,13 @@ class SHFQC(Instrument, TraceAcquirer):
             wait = True
         if wait and self.settle_s > 0:
             time.sleep(self.settle_s)
+
+    def _same_center(self, want: float, got: float) -> None:
+        """LabOne 會把不合格的中心頻率改成最近的合格值而不報錯：不一樣就停，免得整條曲線的頻率是錯的。"""
+        if abs(want - got) > 1.0:
+            self._applied.pop("center", None)
+            raise InstrumentError(f"[{self.name}] 合成器中心頻率設 {want / 1e9:g} GHz，儀器實際是 {got / 1e9:g} GHz："
+                                  "LabOne 版本的頻率步進跟程式不同")
 
     # ---- 時域波形 ---------------------------------------------------------------
     def _acquire_wave(self, dev: Any) -> np.ndarray:
@@ -733,6 +751,7 @@ class SHFQC(Instrument, TraceAcquirer):
                     f"{busy[0].key.upper()} 開著時 {ch.key.upper()} 只能在 {(cur - BAND) / 1e9:g}–{(cur + BAND) / 1e9:g} GHz")
             cur = plan_center(f, f, SG_SYNTH, f"{ch.key.upper()} 頻率")
             dev.synthesizers[synth].centerfreq(cur)
+            self._same_center(cur, float(dev.synthesizers[synth].centerfreq()))
             wait = True
         rng = _db_step(p, *OUT_RANGE)
         amp = float(min(1.0, 10 ** ((p - rng) / 20)))

@@ -30,6 +30,15 @@ class V:
         return self.value
 
 
+class Center(V):
+    """合成器中心頻率：跟 LabOne 24.10 以後一樣，自己改成最近的 200 MHz 倍數、不報錯。"""
+
+    grid = 200e6
+
+    def __call__(self, *a: Any) -> Any:
+        return super().__call__(round(a[0] / self.grid) * self.grid) if a else super().__call__()
+
+
 class N:
     """節點群組（屬性）。"""
 
@@ -136,12 +145,12 @@ class Device:
         self.writes: List = []
         self.compatible = compatible
         w = self.writes
-        self.qachannels = [N(centerfreq=V(w, "qa/centerfreq", 5e9), input=_io(w, "qa/input"), output=_io(w, "qa/output"),
+        self.qachannels = [N(centerfreq=Center(w, "qa/centerfreq", 5e9), input=_io(w, "qa/input"), output=_io(w, "qa/output"),
                              mode=V(w, "qa/mode", 0))]
         self.sgchannels = [N(output=_io(w, f"sg{i}/output"), synthesizer=V(w, f"sg{i}/synthesizer", 1 + i // 2, True),
                              oscs=[N(freq=V(w, f"sg{i}/oscs/0/freq", 0.0))], sines=[_sine(w, f"sg{i}/sines/0")])
                            for i in range(n_sg)]
-        self.synthesizers = [N(centerfreq=V(w, f"synth{k}/centerfreq", 5e9)) for k in range(4)]
+        self.synthesizers = [N(centerfreq=Center(w, f"synth{k}/centerfreq", 5e9)) for k in range(4)]
         qa, sp = self.qachannels[0], "qa/spectroscopy"
         qa.oscs = [N(freq=V(w, "qa/oscs/0/freq", 0.0), gain=V(w, "qa/oscs/0/gain", 0.0))]
         qa.spectroscopy = N(envelope=N(wave=V(w, sp + "/envelope/wave", []), enable=V(w, sp + "/envelope/enable", 0),
