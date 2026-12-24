@@ -1197,7 +1197,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
     def closeEvent(self, ev: QtGui.QCloseEvent) -> None:
         if self.monitor.busy:
             q = QtWidgets.QMessageBox.question(self, "量測中", "量測進行中，確定要中斷並關閉？"
-                                               "（電流會依設定斜坡回到停靠位置）")
+                                               "\n已經量到的點會存檔，電流會依設定斜坡回到停靠位置。")
             if q != QtWidgets.QMessageBox.StandardButton.Yes:
                 ev.ignore()
                 return
@@ -1213,6 +1213,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
                 ev.ignore()
                 return
         self._save_layout()
+        self.monitor.wait_saved(60)                      # 剛量完、檔案還在寫
         if getattr(self, "local_link", None) is not None:
             self.local_link.stop()
         if getattr(self, "_drop_filter", None) is not None:

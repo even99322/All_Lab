@@ -219,6 +219,36 @@ def test_measure_with_background_ends_on_the_main_result(win, monkeypatch, tmp_p
     assert pump(lambda: win.run_btn.text() == window.RUN_TEXT, 3)
 
 
+def test_closing_waits_until_the_file_is_written(win, monkeypatch, tmp_path):  # noqa: F811
+    """量測中關閉：已量到的點要存好才結束（以前寫檔的執行緒會被切斷，或根本沒開始存）。"""
+    from labcontrol.measure.experiment import Experiment
+
+    def small(s):
+        b = _sweep(s)
+        b.points, b.step, b.settle = 400, None, 0.02
+        _measure(s).settings["points"] = 51
+        s.output["root"] = str(tmp_path / "data")
+    win.doc.mutate(small)
+    real = Experiment.export
+
+    def slow(self, *a, **k):
+        time.sleep(0.5)
+        return real(self, *a, **k)
+    monkeypatch.setattr(Experiment, "export", slow)
+    win.start_measurement()
+    assert pump(lambda: win.monitor.progress.value() > 2, 15)
+    from PyQt6 import QtWidgets
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes))
+    win.close()
+    files = list((tmp_path / "data").rglob("*.nc"))
+    assert len(files) == 1 and not win.monitor.busy, files                       # 主數據有存，沒有接著量背景
+    import xarray as xr
+
+    with xr.open_dataset(files[0], engine="h5netcdf") as ds:
+        assert ds.sizes
+
+
 def test_run_button_opens_the_monitor_while_measuring(win, monkeypatch):  # noqa: F811
     opened = []
     with monkeypatch.context() as m:

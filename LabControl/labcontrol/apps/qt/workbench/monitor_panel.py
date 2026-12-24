@@ -76,6 +76,8 @@ class MonitorPanel(QtWidgets.QWidget):
         self._own_run_id: Optional[str] = None
         self._post = False                             # 主數據量完，還要量背景 / 去背
         self._ending = False                           # 後面還有背景的量測：從開始到這裡收到「結束」為止都算忙
+        self._saving: Any = None                       # 正在寫檔的執行緒
+        self._closing = False
         self._main = (None, None)                      # 主量測的 (runner, dataset)
         #: run.started 時找出對應的 runner（本機：Runner 清單；遠端：RemoteRunnerProxy）
         self.runner_resolver = _local_runner
@@ -1000,7 +1002,7 @@ class MonitorPanel(QtWidgets.QWidget):
             return                   # 不是這個畫面啟動的量測（例如遠端要求的）：由啟動者負責匯出
         exp, out = self.exp, self.output
         self._main = (self.runner, ds)
-        if Experiment.needs_review(ds) and any(len(r.shots) > 1 for r in ds.retained):
+        if not self._closing and Experiment.needs_review(ds) and any(len(r.shots) > 1 for r in ds.retained):
             self._log(f"有 {len(ds.retained)} 個保留點：在 QC 視窗挑好每一點要用的數據後存檔")
             self._final_review(ds, lambda d: self._start_export(exp, d, out))
             return
@@ -1010,7 +1012,7 @@ class MonitorPanel(QtWidgets.QWidget):
         self._post = bool(exp.config.get("post")) and len(ds) >= ds.planned_points     # 還要量背景：這段時間不能開始下一次
         if self._post:
             self._set_state("finished")
-        start_thread(lambda: self._export(exp, ds, out), name="export")
+        self._saving = start_thread(lambda: self._export(exp, ds, out), name="export")
 
     def _on_exported(self, paths: List[Any]) -> None:
         """全部存好了（含背景與去背）：畫面回到主量測的結果，列出檔名與接下來要做的。"""
@@ -1098,14 +1100,22 @@ class MonitorPanel(QtWidgets.QWidget):
             pass
 
     def stop_all(self, timeout: float) -> None:
-        """關閉程式：停掉現在的量測，後面的背景量測也不做。"""
-        exp = self.exp
+        """關閉程式：停掉現在的量測（後面的背景量測也不做），已量到的點存好檔才回來。"""
+        exp, self._closing = self.exp, True
         if exp is not None:
             exp.skip_post = True
         for r in (self.runner, getattr(exp, "post_runner", None)):
             if r is not None and r.is_active:
                 r.stop()
                 r.wait(timeout)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.MetaCall.value)     # 收到「結束」→ 開始存檔
+        self.wait_saved(timeout)
+        self._closing = False
+
+    def wait_saved(self, timeout: float) -> None:
+        """檔案還在寫就等它寫完（程式結束時背景執行緒會被切斷，檔案會壞掉）。"""
+        if self._saving is not None:
+            self._saving.join(timeout)
 
     def _tell_exported(self, paths) -> None:
         try:

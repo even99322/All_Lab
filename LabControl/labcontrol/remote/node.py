@@ -111,6 +111,7 @@ class NodeService:
         self._work: "queue.Queue" = queue.Queue()
         self._live: "queue.Queue" = queue.Queue()
         self._tokens: List[int] = []
+        self._saves: List[threading.Event] = []       # 正在寫的數據檔：寫完才設定；關閉前要等
         self._threads: List[threading.Thread] = []
         self._restarting = False
         self._err_logged = ""
@@ -161,6 +162,8 @@ class NodeService:
         from ..core.nodes import register_running
 
         register_running(self.name, False)
+        for saved in self._saves:                     # 剛量完、檔案還在寫：等寫完（上傳不等）
+            saved.wait(60)
         self._stop.set()
         self._work.put(None)
         self._live.put(None)
@@ -479,7 +482,9 @@ class NodeService:
             self.station.bus.unsubscribe(tok)
             ds = p.get("dataset")
             if ds is not None and len(ds):
-                threading.Thread(target=self._export, args=(exp, ds, out, runner.run_id, root_dir),
+                saved = threading.Event()
+                self._saves = [e for e in self._saves if not e.is_set()] + [saved]
+                threading.Thread(target=self._export, args=(exp, ds, out, runner.run_id, root_dir, saved),
                                  daemon=True).start()
         tok = self.station.bus.subscribe("run.finished", finished)
         self.station.bus.log(f"🛰 {by} 從遠端開始量測「{sch.name}」")
@@ -488,7 +493,8 @@ class NodeService:
         return {"run_id": runner.run_id, "folder": str(out.folder), "file_name": out.file_name,
                 "points": res.total_points, "est_seconds": res.est_seconds}
 
-    def _export(self, exp, ds, out, run_id: Optional[str] = None, root_dir: Optional[Path] = None) -> None:
+    def _export(self, exp, ds, out, run_id: Optional[str] = None, root_dir: Optional[Path] = None,
+                saved: Optional[threading.Event] = None) -> None:
         written: List[Path] = []                      # 其中一種格式失敗時，已寫好的檔仍要上傳
         tok = self.station.bus.subscribe("data.exported", lambda t, p: written.append(Path(p["path"])))
         from ..integrations.platform import suspend_uploads
@@ -501,6 +507,8 @@ class NodeService:
             paths = []
         finally:
             self.station.bus.unsubscribe(tok)
+            if saved is not None:
+                saved.set()
         paths = list(dict.fromkeys([*paths, *written]))
         if out.raw_path is not None and Path(out.raw_path).exists():
             paths.append(Path(out.raw_path))
