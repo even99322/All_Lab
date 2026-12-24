@@ -1,6 +1,6 @@
 # 量子工程平台（桌面版，QELApp）
 
-在電腦上直接用 Hub 與論文庫，不用開瀏覽器、不用記網址、不用 https。網頁版 Hub 照常保留，這只是另一個用戶端。
+在電腦上直接用 Hub 與論文庫，不用開瀏覽器、不用記網址、不用 https。Hub 1.0.82 起，電腦上請用這個程式；手機瀏覽器照舊可以開網頁。
 
 - **兩條通道**：實驗室內網（`http://192.168.50.2:8765`，328 與 330 都連得到）優先，連不上自動走 VPN
   （`http://100.114.33.20:8765`，在實驗室外才需要，要開 Tailscale）。
@@ -75,6 +75,11 @@ Android 的簽章金鑰在 repo 的 Actions secrets（`QELAPP_ANDROID_KEYSTORE` 
 本機：`pyinstaller packaging/qelapp.spec`，Windows 再 `iscc /DAppVersion=<版本> packaging/installer.iss`。
 
 ## 版本
+
+### v0.3.12
+
+- 登入後自動向 Hub 核准這台電腦的回報（流量、HFSS 授權）；另一間實驗室的代讀電腦更新後要請站長在控制台核准一次。
+- 「用瀏覽器開這一頁」只在論文庫顯示（站長不受影響）：Hub 的頁面在電腦上改由桌面版開。要 Hub 1.0.82 以上。
 
 ### v0.3.11
 

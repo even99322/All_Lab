@@ -165,3 +165,39 @@ def test_license_server_log_shows_who_borrows(hub, tmp_path):
     assert 0 < evs[1]["t"] - evs[0]["t"] < 60
     # 不是授權伺服器：不做事
     assert LmLogWatcher(lambda: [hub["base"]], find=lambda: [str(log)], server=lambda: False).once() is None
+
+
+def test_enroll_after_login_and_reports_carry_the_key(hub, tmp_path, monkeypatch):
+    """0.3.12：登入後用帳號核准這台的回報憑證；流量與 HFSS 回報都帶同一組。"""
+    from qelapp import monitor as m
+
+    monkeypatch.setattr(m, "home", lambda: tmp_path)
+    monkeypatch.setenv("QELNETMETER_HOME", str(tmp_path / "netmeter"))
+    key = m.device_key()
+    assert key.startswith("r_") and m.device_key() == key
+    who = [["http://127.0.0.1:1", hub["base"]], ""]
+    en = m.DeviceEnroll(lambda: tuple(who))
+    assert en.once() is False                                   # 還沒登入
+    who[1] = m._post(hub["base"] + "/api/platform/login", {"username": "alice", "password": "alicepw"}, 5.0)["token"]
+    assert en.once() is True and en.once() is False             # 送一次就好
+    r = m._post(hub["base"] + "/api/netusage/report", {"id": "nm-abc12345", "host": "PC", "days": {}}, 5.0)
+    assert r["credential"] == "ok"
+    from netmeter import hub as nm_hub
+
+    assert nm_hub.report([hub["base"]], {"id": "nm-abc12345", "host": "PC", "days": {}})[1]["credential"] == "ok"
+
+
+def test_enroll_with_old_hub_waits(tmp_path, monkeypatch):
+    import urllib.error
+
+    from qelapp import monitor as m
+
+    n = []
+
+    def post(url, *a, **k):
+        n.append(url)
+        raise urllib.error.HTTPError(url, 404, "x", {}, None)
+    monkeypatch.setattr(m, "home", lambda: tmp_path)
+    monkeypatch.setattr(m, "_post", post)
+    en = m.DeviceEnroll(lambda: (["http://h"], "u_x"))
+    assert en.once() is False and en.once() is False and len(n) == 1        # 不會一直打
