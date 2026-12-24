@@ -121,7 +121,7 @@ def _si(v: float, err: float, scale: float, unit: str) -> str:
     v, err = v / scale, err / scale
     if not math.isfinite(err) or err <= 0:
         return f"{v:.4g} {unit}"
-    dec = min(6, max(0, 1 - int(math.floor(math.log10(err)))))          # 誤差留兩位
+    dec = min(6, max(0, -int(math.floor(math.log10(err)))))             # 誤差留一位
     return f"{v:.{dec}f} ± {err:.{dec}f} {unit}"
 
 
@@ -130,6 +130,7 @@ def summary(r: Ringdown, carrier: float) -> Tuple[str, ...]:
     ts, tu = (1e-9, "ns") if r.tau < 1e-6 else (1e-6, "µs")
     k = r.kappa
     ks, ku = (1e3, "kHz") if k < 1e6 else (1e6, "MHz")
+    ds, du = (1e3, "kHz") if abs(r.delta) < 1e6 else (1e6, "MHz")
     return (f"τ = {_si(r.tau, r.tau_err, ts, tu)}（振幅）", f"光子壽命 1/κ = {r.lifetime / ts:.4g} {tu}",
             f"κ/2π = {_si(k, k * r.tau_err / r.tau, ks, ku)}", f"Q = {r.q(carrier):.4g}",
-            f"共振 − 載波 = {_si(r.delta, r.delta_err, 1e6, 'MHz')}")
+            f"共振 − 載波 = {_si(r.delta, r.delta_err, ds, du)}")

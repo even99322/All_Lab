@@ -136,6 +136,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if a.scheme:
             w.doc.path = str(Path(a.scheme))
         w.showMinimized() if a.minimized else w.show()
+        QtCore.QTimer.singleShot(1500, w.offer_tour)            # 第一次開：問要不要看新手教學
         if a.node or setting("remote.node_enabled", False):
             w.act_node.setChecked(True)
         if a.target:

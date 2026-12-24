@@ -343,7 +343,7 @@ class WaveEditor(QtWidgets.QDialog):
         pw.showGrid(x=True, y=True, alpha=0.25)
         pw.setMenuEnabled(False)
         if len(curves) > 1:
-            pw.addLegend(offset=(-8, 8))
+            pw.addLegend(offset=(-8, 2), colCount=len(curves))
         out = [pw.plot([], [], name=name, pen=pg.mkPen(theme.c(col), width=1.5)) for name, col in curves]
         theme.style_plot(pw, *zip(out, (col for _n, col in curves)))
         return pw, out
@@ -525,6 +525,8 @@ class WaveEditor(QtWidgets.QDialog):
         for c, v in zip(self.curves, (np.abs(y), y.real, y.imag)):
             c.setData(te, edge(v))
         self.curves[2].setVisible(bool(np.abs(y.imag).max() > 1e-9))
+        low, high = min(0.0, y.real.min(), y.imag.min()), max(1.0, np.abs(y).max())
+        self.plot.setYRange(1.08 * low - 0.03, high + 0.22 * (high - low), padding=0)       # 上面留給圖例
         n = max(1 << 15, 1 << int(np.ceil(np.log2(y.size * 4))))
         spec = np.abs(np.fft.fftshift(np.fft.fft(y, n)))
         db = 20 * np.log10(spec / spec.max() + 1e-9)

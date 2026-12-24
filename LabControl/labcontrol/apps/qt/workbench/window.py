@@ -415,6 +415,11 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         m = QtWidgets.QMenu(lab)
         m.addAction("📖 說明…\tF1", self.open_help)          # 1.0.36：說明（每章可以一鍵複製成 Markdown 問 AI）
         QtGui.QShortcut(QtGui.QKeySequence("F1"), self, self.open_help)
+        from ..tour import TITLES
+
+        sub = m.addMenu("🎓 新手教學")                         # 在畫面上一步一步標出來
+        for key, title in TITLES.items():
+            sub.addAction(title, lambda key=key: self.start_tour(key))
         m.addSeparator()
         m.addAction("開啟設定資料夾（LAB）", lambda: open_folder(lab_home()))
         m.addAction("編輯 settings.yaml", lambda: open_folder(lab_path("settings.yaml")))
@@ -814,6 +819,31 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         w.show()
         w.raise_()
         w.activateWindow()
+
+    def start_tour(self, which: str = "main") -> None:
+        """🎓 新手教學：畫面變暗、一步一步標出要看的地方。"""
+        from ..tour import SEEN, Tour
+
+        if self.monitor.busy:
+            self.statusBar().showMessage("量測進行中，量完再看教學", 8000)
+            return
+        old = getattr(self, "_tour", None)
+        if old is not None:
+            old.stop()
+        self.live.vna.ui.save(**{SEEN: True})
+        self.raise_()
+        self.activateWindow()
+        self._tour = Tour(self, which)
+        self._tour.finished.connect(lambda: setattr(self, "_tour", None))
+        self._tour.start()
+
+    def offer_tour(self) -> None:
+        """這台電腦第一次開：右下角問要不要看教學（只問一次）。"""
+        from ..tour import SEEN, Offer
+
+        if not self.isVisible() or self.isMinimized() or self.live.vna.ui.load().get(SEEN):
+            return
+        self._offer = Offer(self, self.start_tour, lambda: self.live.vna.ui.save(**{SEEN: True}))
 
     def about(self) -> None:
         QtWidgets.QMessageBox.about(self, APP_NAME, f"<b>{APP_NAME}</b> {__version__}<br>"
