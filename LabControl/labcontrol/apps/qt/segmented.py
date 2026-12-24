@@ -1,4 +1,4 @@
-"""分段開關：幾個選項選一個，看得出目前在哪一邊（工具列「頻域 | 時域」、即時圖「S21 | 時域」）。"""
+"""分段開關：幾個選項選一個，看得出目前在哪一邊（工具列「頻域 | 時域」、即時圖「S21 | 時域 | 頻譜」）。"""
 from __future__ import annotations
 
 from typing import Dict, Iterable, Tuple

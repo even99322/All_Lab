@@ -1,11 +1,12 @@
 """時域即時圖的「衰減擬合」：每讀一次就擬合脈衝結束後的衰減，顯示 τ、κ/2π、Q 與共振離載波多遠。
 
-擬合的範圍自動抓脈衝結束後那一段（畫成一塊淺色區域），也可以拖區域的邊自己選；擬合的曲線用虛線疊在
+「自動」依資料選一個模態、兩個模態（兩顆 YIG 耦合、腔＋YIG）或兩個極點重合的形狀；兩個模態多顯示分裂與能量
+來回一次的時間。擬合的範圍自動抓脈衝結束後那一段（畫成一塊淺色區域），也可以拖區域的邊自己選；擬合的曲線用虛線疊在
 振幅、I、Q、功率的圖上。計算在 core/ringdown.py。
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pyqtgraph as pg
@@ -40,13 +41,20 @@ class DecayFit(QtCore.QObject):
         self.label.setWordWrap(True)
         self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         h.addWidget(self.label, 1)
+        self.model = QtWidgets.QComboBox()
+        self.model.setObjectName("decayFitModel")
+        for k, name in ringdown.MODELS.items():
+            self.model.addItem(name, k)
+        self.model.setToolTip("自動：資料看得出兩個模態才用兩個模態\n一個模態：單一指數\n兩個模態：兩個頻率、兩個 τ，加上分裂")
+        self.model.currentIndexChanged.connect(lambda _i: self.refresh())
+        h.addWidget(self.model)
         self.b_auto = QtWidgets.QPushButton("範圍改回自動")
         self.b_auto.setToolTip("擬合範圍改回自動（脈衝結束後那一段）")
         self.b_auto.clicked.connect(self.set_auto)
         h.addWidget(self.b_auto)
         self.row.hide()
         self.range: Optional[Tuple[float, float]] = None      # 使用者拖過的範圍；None = 自動
-        self.result: Optional[ringdown.Ringdown] = None
+        self.result: Optional[Union[ringdown.Ringdown, ringdown.TwoModes]] = None
         self._items: List[Tuple[Any, Any]] = []                # (ViewBox, 圖上的東西)
         self._regions: List[Any] = []
         self._where: Any = None                                # 畫在哪幾張圖上（分組改了就重畫）
@@ -137,7 +145,7 @@ class DecayFit(QtCore.QObject):
         self._moving = False
         self.b_auto.setEnabled(self.range is not None)
         try:
-            self.result = ringdown.fit(x, z, t0, t1)
+            self.result = ringdown.best(x, z, t0, t1, self.model.currentData())
         except ringdown.FitFailed as e:
             self.result = None
             self.label.setText(f"⚠ {e}")

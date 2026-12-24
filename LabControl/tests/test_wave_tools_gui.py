@@ -84,9 +84,9 @@ def test_edited_waveform_goes_to_the_instrument_and_the_scheme(win):  # noqa: F8
 
     vna = _wave_live(win)
     f = vna.edits["waveform"]
-    assert isinstance(f, WaveField) and f.text() == "square(L)" and f.preview.wave.size == 4000
-    vna.edits["pulse_length"].setText("1")
-    assert f.preview.wave.size == 2000                                        # 縮圖跟著脈衝長度
+    assert isinstance(f, WaveField) and f.text() == "square(L)" and f.preview.wave.size == 2000
+    vna.edits["pulse_length"].setText("2")
+    assert f.preview.wave.size == 4000                                        # 縮圖跟著脈衝長度
     f.edit.choose("square(300); zero(300); square(300, amp=0.5)")             # = 編輯視窗按「套用」
     inst = win.station["SHFQC1"]
     assert pump(lambda: inst.parameters["waveform"].get().startswith("square(300)") and not vna.dirty)
@@ -105,7 +105,7 @@ def test_edited_waveform_goes_to_the_instrument_and_the_scheme(win):  # noqa: F8
     assert out.settings["waveform"] == "gauss(L)"
     win.doc.mutate(lambda s: setattr(s.graph.nodes[b.id], "settings", out.settings))
     row = next(x for k, x in win.flow.record.rows if k.endswith(".settings.waveform"))
-    assert isinstance(row, WaveEdit) and row.text() == "gauss(L)" and row.length() == pytest.approx(2e-6)
+    assert isinstance(row, WaveEdit) and row.text() == "gauss(L)" and row.length() == pytest.approx(1e-6)
     row.choose("gauss(3000)")
     assert win.doc.node(b.id).settings["waveform"] == "gauss(3000)"
     assert any("4096" in i.message for i in win.doc.result.issues)            # 流程圖馬上說太長

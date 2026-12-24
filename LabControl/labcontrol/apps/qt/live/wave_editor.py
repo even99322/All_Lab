@@ -404,17 +404,17 @@ class WaveEditor(QtWidgets.QDialog):
             self.table.setCellWidget(i, col, w)
         own = [(k, lab) for k, (lab, _d) in wf.KINDS[s.kind][1].items()]
         if own:
-            k, name = own[0]
             box = QtWidgets.QWidget()
             h = QtWidgets.QHBoxLayout(box)
             h.setContentsMargins(4, 0, 0, 0)
             h.setSpacing(4)
-            h.addWidget(QtWidgets.QLabel(name.split("（")[0]))
-            e = QtWidgets.QLineEdit(wf.num_text(s.extra.get(k)))
-            e.setObjectName(f"extra:{k}")
-            e.setToolTip(name)
-            e.textEdited.connect(lambda t, s=s, k=k: self._change_extra(s, k, t))
-            h.addWidget(e, 1)
+            for k, name in own:
+                h.addWidget(QtWidgets.QLabel(name.split("（")[0]))
+                e = QtWidgets.QLineEdit(wf.num_text(s.extra.get(k)))
+                e.setObjectName(f"extra:{k}")
+                e.setToolTip(name)
+                e.textEdited.connect(lambda t, s=s, k=k: self._change_extra(s, k, t))
+                h.addWidget(e, 1)
             self.table.setCellWidget(i, EXTRA, box)
 
     @staticmethod

@@ -18,6 +18,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
 
+from ....core.capabilities import POWER_UNIT
 from ....core.errors import ConfigError
 from ....core.station import Station
 from ....measure.experiment import Experiment, OutputPlan
@@ -805,13 +806,14 @@ class MonitorPanel(QtWidgets.QWidget):
         """量測開始：trace 的來源是這次的量測通道；上次的排法（同名通道）照用。"""
         names = list(self.vec_names)
         chans = {c.name: c for c in getattr(ds, "channels", [])}
-        self.traces.set_sources(names, [n for n in names if n in chans and chans[n].x_unit == "s"])
+        self.traces.set_sources(names, [n for n in names if n in chans and chans[n].x_unit == "s"],
+                                [n for n in names if n in chans and chans[n].unit == POWER_UNIT])
         saved = self._ui().load().get("monitor_tgroups") or []
         groups = [[k for k in g if isinstance(k, str) and key_src(k) in names] for g in saved if isinstance(g, list)]
         groups = normalize_groups([g for g in groups if g])
         if not groups and self.show_ch:
             cur = self.traces.views
-            fmts = ["amp"] if self.show_ch in self.traces.time_sources else [key_fmt(k) for k in cur] or ["db"]
+            fmts = ["amp"] if self.traces.kind_of(self.show_ch) == "time" else [key_fmt(k) for k in cur] or ["db"]
             groups = [[tkey(self.show_ch, fmts[0])]] + [[tkey(self.show_ch, f)] for f in fmts[1:]]
         if groups:
             self.traces.set_groups(groups)

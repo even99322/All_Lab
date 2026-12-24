@@ -104,12 +104,12 @@ def test_measure_dialog_shows_only_what_is_used(win):  # noqa: F811
     b = measure(win.doc)
     d = MeasureDialog(win, win.doc, b)
     items = {d.traces.item(i).data(Qt.ItemDataRole.UserRole): d.traces.item(i) for i in range(d.traces.count())}
-    assert list(items) == ["S21", "WAVE"] and items["WAVE"].text() == "WAVE（時域波形）"
+    assert list(items) == ["S21", "WAVE", "SPEC"] and items["WAVE"].text() == "WAVE（時域波形）"
     assert "points" in d._fields and "pulse_length" not in d._fields
     items["WAVE"].setCheckState(Qt.CheckState.Checked)
     assert {"points", "pulse_length", "shots"} <= set(d._fields)             # 兩種都量 → 兩種設定都要
     items["S21"].setCheckState(Qt.CheckState.Unchecked)
-    assert "points" not in d._fields and d._fields["pulse_length"][1].value() == pytest.approx(2.0)     # 預設 2 µs
+    assert "points" not in d._fields and d._fields["pulse_length"][1].value() == pytest.approx(1.0)     # 預設 1 µs
     d._fields["pulse_length"][1].setValue(3.0)
     out = d.result_block()
     assert out.traces == ["WAVE"] and out.settings["pulse_length"] == "3 us" and "points" not in out.settings
@@ -171,7 +171,8 @@ def test_measure_wave_and_save(win, tmp_path):  # noqa: F811
 
 
 @gui
-def test_debackground_of_wave_warns(win):  # noqa: F811
+def test_debackground_of_wave_compiles(win):  # noqa: F811
+    """時域波形的去背是相減（analysis/debackground.py）：跟 S21 一樣可以用，不用警告。"""
     from labcontrol.scheme import build_catalog, compile_scheme
 
     def scheme(trace):
@@ -181,5 +182,7 @@ def test_debackground_of_wave_warns(win):  # noqa: F811
                             Block("save"), Block("set", target="magnet_A", value=0.0, unit="mA"), Block("measure", **m),
                             Block("save"), Block("debg")])
     cat = build_catalog(win.station)
-    said = {t: [i.message for i in compile_scheme(scheme(t), cat).issues] for t in ("S21", "WAVE")}
-    assert any("時域波形的去背" in x for x in said["WAVE"]) and not any("時域波形" in x for x in said["S21"])
+    for t in ("S21", "WAVE", "SPEC"):
+        res = compile_scheme(scheme(t), cat)
+        assert not [i.message for i in res.issues if i.level == "error"] and res.debg is not None
+        assert not any("去背" in i.message for i in res.issues)
