@@ -46,6 +46,10 @@ class MeasureField:
     unit: str                       # 顯示單位（空白 = 無單位整數 / 數字）
     kind: str = "float"             # float | int | bool | str | enum
     choices: Optional[List[str]] = None
+    traces: Optional[List[str]] = None   # 只有量這幾種通道時才用得到；None = 都用
+
+    def used_by(self, traces: List[str]) -> bool:
+        return self.traces is None or not traces or bool(set(self.traces) & set(traces))
 
 
 @dataclass
@@ -60,6 +64,8 @@ class Measurer:
     short: str = ""
 
     head_label: str = ""
+    time_traces: List[str] = field(default_factory=list)        # 橫軸是時間的通道（SHFQC 的 WAVE）
+    trace_labels: Dict[str, str] = field(default_factory=dict)  # 通道的中文說明
 
     @property
     def head(self) -> str:
@@ -71,6 +77,18 @@ class Measurer:
     def field_label(self, key: str) -> str:
         f = self.field(key)
         return f.label if f else key
+
+    def uses(self, key: str, traces: List[str]) -> bool:
+        """量這些通道時用不用得到這個設定（不在清單的設定：不知道 → 算用得到）。"""
+        f = self.field(key)
+        return f is None or f.used_by([self.trace_key(t) for t in traces])
+
+    def trace_key(self, trace: str) -> str:
+        """舊方案的別名（QA0 = S21）不在清單裡：當成第一個通道。"""
+        return trace if trace in self.traces or not self.traces else self.traces[0]
+
+    def defaults_for(self, traces: List[str]) -> Dict[str, Any]:
+        return {k: v for k, v in self.defaults.items() if self.uses(k, traces)}
 
 
 @dataclass
@@ -122,12 +140,14 @@ def build_catalog(station: Station) -> Catalog:
                                           param_label=sp.label or k, instrument=name, common=bool(sp.sweepable)))
         if isinstance(inst, TraceAcquirer):
             specs = [(k, p.spec) for k, p in inst.parameters.items() if p.spec is not None]
-            fields = [MeasureField(k, s.label or k, s.shown_unit, s.kind, s.choices) for k, s in specs if s.measure_setting]
+            fields = [MeasureField(k, s.label or k, s.shown_unit, s.kind, s.choices, s.traces)
+                      for k, s in specs if s.measure_setting]
             defaults = {k: s.default for k, s in specs if s.measure_setting and s.default is not None}
             defaults.update(inst.options.get("measure_defaults") or {})
             cat.measurers.append(Measurer(name, label, getattr(inst, "MEASURE_KIND", "") or "", inst.trace_list(),
                                           fields, defaults, inst.options.get("labber_name", name), short,
-                                          inst.options.get("block_title", "")))
+                                          inst.options.get("block_title", ""), list(inst.TIME_TRACES),
+                                          dict(inst.TRACE_LABELS)))
     # 1.0.31：「重複 N 次」——不設定任何儀器的迴圈（資料多一個「重複」軸：第 1…N 次）
     cat.targets.append(Target(REPEAT, "重複 N 次", "重複", "repeat", "", "重複"))
     order = {"magnet": 0, "source": 1, "param": 2, "repeat": 3}

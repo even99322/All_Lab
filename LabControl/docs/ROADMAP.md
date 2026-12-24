@@ -85,8 +85,8 @@
 ## SHFQC+ 實機（1.0.43 起）
 - ✅ 1.0.43：S21 頻譜量測（Sweeper）、SG 通道連續波（sg1–sg6）、zhinst 25.4.0（待上機驗證刻度）
 - ✅ 主視窗「時域」介面：SHFQC+ 即時 S21、QA 參數設置、方案與範本（待上機驗證）
-- 下一步：時域 / 脈衝讀出（readout 模式、scope、積分結果）、遠端控制、
-  SG 通道 AWG 脈衝、多工讀出（積分權重、判別）、PSD
+- ✅ 時域波形 WAVE：QA 輸出送方波脈衝、示波器記錄收到的波形；即時圖右上角「S21 | 時域」（待上機驗證）
+- 下一步：SG 通道 AWG 脈衝（Rabi / T1 / Ramsey 的控制脈衝）、積分結果與多工讀出（readout 模式、積分權重、判別）、PSD
 
 ## 1.0.0 — Instrument Server 獨立程序（多程序架構；Hub 已提供遠端通道）
 - Station 成為獨立服務程序，獨佔所有 VISA 連線；Qt、網頁、Jupyter、logview 都是 client

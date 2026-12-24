@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -112,6 +112,11 @@ class XAxis:
 
 class TraceAcquirer:
     """一次取一條向量。name 用來選擇量哪一條（例如 VNA 的 "S21"）。"""
+
+    #: 橫軸是時間的通道（即時圖與流程圖靠它分開「S21」與「時域」）；沒有就是空的
+    TIME_TRACES: Sequence[str] = ()
+    #: 通道的中文說明 {名稱: 說明}；沒寫的只顯示名稱
+    TRACE_LABELS: Dict[str, str] = {}
 
     def trace_names(self) -> List[str]:
         return []

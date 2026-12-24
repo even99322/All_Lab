@@ -141,7 +141,7 @@ class LocalBackend:
         from ..core import vna_ports
 
         return [{"name": n, "label": i.options.get("label", n), "traces": list(i.trace_list()),
-                 "kind": getattr(i, "MEASURE_KIND", "") or "",
+                 "kind": getattr(i, "MEASURE_KIND", "") or "", "time_traces": list(i.TIME_TRACES),
                  "ports": vna_ports.merge(n, i.ports) if getattr(i, "ports", None) else None}
                 for n, i in self.station.instruments.items() if i.connected and isinstance(i, TraceAcquirer)]
 

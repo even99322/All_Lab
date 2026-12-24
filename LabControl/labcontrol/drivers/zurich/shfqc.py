@@ -1,7 +1,12 @@
 """Zurich Instruments SHFQC+（1.0.43；**未實機驗證**，依 SHFQC+ User Manual 26.10 與 zhinst-toolkit 撰寫）。
 
-用法跟 VNA 量 S21 一樣：QA 通道 Output → 樣品 → QA 通道 Input，用 SHFQA Sweeper（頻譜模式）掃頻。
-量測方塊的設定：中心頻率、span、點數、功率、輸入範圍、平均、積分時間（相當於 VNA 的 IF 頻寬）。
+QA 通道 Output → 樣品 → QA 通道 Input，兩種量測（量測方塊的「量測通道」）：
+
+* S21：跟 VNA 一樣掃頻，用 SHFQA Sweeper（頻譜模式）。設定：中心頻率、span、點數、功率、輸入範圍、平均、
+  積分時間（相當於 VNA 的 IF 頻寬）。
+* WAVE（時域波形）：在中心頻率送一個方波脈衝，用示波器記錄收到的波形，看得到上升、穩態與脈衝結束後的衰減。
+  設定：脈衝長度、記錄長度、記錄起點、時間解析度、平均次數、重複週期。做法見 _acquire_wave。
+
 SG 通道（sg1–sg6，連線時依實際台數）可以當連續波輸出：輸出開關、頻率、功率，都能在流程圖固定或掃描。
 
 儀器本身的限制（手冊 3.1、5.2.1、6.2）由 driver 處理，使用者照 VNA 的方式填就好：
@@ -38,7 +43,7 @@ import numpy as np
 
 from ...core.capabilities import TraceAcquirer, XAxis
 from ...core.driverkit import ParamSpec
-from ...core.errors import ConfigError, InstrumentError
+from ...core.errors import ConfigError, InstrumentBusy, InstrumentError
 from ...core.instrument import Channel, Instrument, is_live_reading
 from ...core.registry import register_driver
 
@@ -56,6 +61,66 @@ def _db_step(v: float, lo: float, hi: float, up: bool = True) -> float:
     """取 5 dB 一級（up：不小於 v 的最小一級）並限制在範圍內。"""
     s = math.ceil(v / 5 - 1e-9) * 5 if up else round(v / 5) * 5
     return float(min(hi, max(lo, s)))
+
+
+FS = 2e9                     # QA 取樣率（示波器與脈衝波形都是 2 GSa/s 的複數）
+SCOPE_GRAIN, SCOPE_MAX = 16, 1 << 16        # 示波器記錄長度：16 點的倍數，單通道最多 64 kSa（手冊 Scope Tab）
+PULSE_GRAIN, PULSE_MAX = 4, 1 << 15         # 脈衝波形：4 點的倍數，最多 32 kSa（有 16W 選配 64 kSa；手冊 QA Setup Tab）
+SEQ_GRAIN = 16               # playZero 的長度是 16 點的倍數
+SETTLE_SAMPLES = 160         # 振盪器相位歸零 → 觸發（80 ns，跟官方 Sweeper 的 settling time 一樣）
+WAVE_MARGIN = 1e-6           # 記錄與脈衝都結束後，至少再等這麼久才送下一發
+WAVE_KEYS = ("pulse_length", "record_length", "record_start", "time_step", "shots", "period")
+
+
+def plan_wave(s: Dict[str, Any], long_pulse: bool = False) -> Dict[str, Any]:
+    """時域波形的設定 → 儀器用的點數（也給預估時間用）。
+
+    n：記錄幾點；m：每幾點平均成一點；pulse：脈衝幾點；period：每一發的長度（點，含 SETTLE_SAMPLES）；
+    t：每一點的時間（s，從觸發 = 脈衝開始送出算起）；duration：全部平均完要多久（s）。"""
+    pulse = max(PULSE_GRAIN, int(round(float(s["pulse_length"]) * FS / PULSE_GRAIN)) * PULSE_GRAIN)
+    top = PULSE_MAX * (2 if long_pulse else 1)
+    if pulse > top:
+        raise ConfigError(f"脈衝長度 {float(s['pulse_length']) * 1e6:.6g} µs 超過這台 SHFQC 的上限 {top / FS * 1e6:.6g} µs")
+    n = max(SCOPE_GRAIN, int(math.ceil(float(s["record_length"]) * FS / SCOPE_GRAIN - 1e-6)) * SCOPE_GRAIN)
+    if n > SCOPE_MAX:
+        raise ConfigError(f"記錄長度 {float(s['record_length']) * 1e6:.6g} µs 超過 SHFQC 一次可記錄的 "
+                          f"{SCOPE_MAX / FS * 1e6:.6g} µs")
+    m = max(1, int(round(float(s["time_step"]) * FS)))
+    if m > n:
+        raise ConfigError(f"時間解析度 {float(s['time_step']) * 1e9:.6g} ns 比記錄長度還長")
+    start = round(float(s["record_start"]) * FS) / FS
+    need = max(start + n / FS, pulse / FS) + WAVE_MARGIN            # 重複週期不夠長時自動加長
+    period = int(math.ceil(max(float(s["period"]), need) * FS / SEQ_GRAIN - 1e-6)) * SEQ_GRAIN
+    shots = max(1, int(s["shots"]))
+    k = n // m
+    return {"n": n, "m": m, "pulse": pulse, "start": start, "period": period, "shots": shots,
+            "t": start + (np.arange(k) * m + (m - 1) / 2) / FS, "duration": shots * period / FS}
+
+
+def wave_program(shots: int, period: int) -> str:
+    """每一發：振盪器相位歸零（每次的相位才一樣，平均不會互相抵消）→ 80 ns 後觸發脈衝與示波器。
+
+    順序照官方 Sweeper 的序列程式（zhinst.utils.shf_sweeper）；已用 zhinst-core 25.4.0 的編譯器編過。"""
+    return (f"setTrigger(0);\n"
+            f"repeat ({int(shots)}) {{\n"
+            f"  playZero({SETTLE_SAMPLES});\n"
+            f"  resetOscPhase();\n"
+            f"  playZero({int(period) - SETTLE_SAMPLES});\n"
+            f"  setTrigger(1);\n"
+            f"  setTrigger(0);\n"
+            f"}}\n")
+
+
+def fold_wave(raw: np.ndarray, f_osc: float, plan: Dict[str, Any]) -> np.ndarray:
+    """示波器原始波形（2 GSa/s，還帶著振盪器的偏移頻率）→ 解調到載波、每 m 點平均成一點。"""
+    n, m = plan["n"], plan["m"]
+    raw = np.asarray(raw, dtype=complex).ravel()
+    if raw.size != n:
+        raise InstrumentError(f"示波器傳回 {raw.size} 點，應該是 {n} 點")
+    t = plan["start"] + np.arange(n) / FS
+    z = raw * np.exp(-2j * np.pi * f_osc * t)
+    k = n // m
+    return z[:k * m].reshape(k, m).mean(axis=1)
 
 
 def v_rms(power_dbm: float, ohm: float = 50.0) -> float:
@@ -132,28 +197,49 @@ class SGChannel(Channel):
 class SHFQC(Instrument, TraceAcquirer):
     sim_driver = "sim.shfqc"
     MEASURE_KIND = "shfqc"
-    TRACES = ["S21"]
+    TRACES = ["S21", "WAVE"]
+    TIME_TRACES = ("WAVE",)
+    TRACE_LABELS = {"S21": "掃頻", "WAVE": "時域波形"}
     TRACE_ALIASES = {"QA0": "S21", "QA1": "S21"}       # 1.0.42 以前的方案用 QA0
     ERROR_QUERY = None
     PARAMS = [
         ParamSpec("center_freq", label="中心頻率", unit="Hz", display_unit="GHz", default="5.0248 GHz",
                   limits=(0.5e9, 8.5e9), measure_setting=True, sweepable=True),
         ParamSpec("span", label="頻寬(span)", unit="Hz", display_unit="MHz", default="10 MHz",
-                  limits=(0, 1e9), measure_setting=True, sweepable=True, doc="一次最多 1 GHz"),
-        ParamSpec("points", label="點數", kind="int", limits=(1, 100000), default=501, measure_setting=True),
+                  limits=(0, 1e9), measure_setting=True, sweepable=True, doc="一次最多 1 GHz", traces=["S21"]),
+        ParamSpec("points", label="點數", kind="int", limits=(1, 100000), default=501, measure_setting=True,
+                  traces=["S21"]),
         ParamSpec("power", label="功率", unit="dBm", display_unit="dBm", default="-30 dBm", limits=(-100, 10),
                   measure_setting=True, sweepable=True,
                   doc="輸出範圍（5 dB 一級）＋ 振盪器振幅；功率 = 範圍 + 20·log10(振幅)"),
         ParamSpec("input_range", label="輸入範圍", unit="dBm", display_unit="dBm", default="-20 dBm",
                   limits=IN_RANGE, measure_setting=True,
                   doc="QA 輸入能收的最大功率（5 dB 一級）；收到的訊號要小於它，太大會飽和（面板 Over 燈亮紅）"),
-        ParamSpec("averages", label="平均次數", kind="int", limits=(1, 1 << 20), default=1, measure_setting=True),
+        ParamSpec("averages", label="平均次數", kind="int", limits=(1, 1 << 20), default=1, measure_setting=True,
+                  traces=["S21"]),
         ParamSpec("integration_time", label="積分時間", unit="s", display_unit="us", default="10 us",
-                  limits=(1e-6, 16.7e-3), measure_setting=True, sweepable=True,
+                  limits=(1e-6, 16.7e-3), measure_setting=True, sweepable=True, traces=["S21"],
                   doc="每一點積分多久（相當於 VNA 的 1/IF 頻寬）；頻譜模式最長 16.7 ms"),
         ParamSpec("average_mode", label="平均方式", kind="enum", choices=["sequential", "cyclic"],
-                  default="sequential", measure_setting=True,
+                  default="sequential", measure_setting=True, traces=["S21"],
                   doc="sequential：每一點平均完再換頻率；cyclic：整條掃完再重掃平均"),
+        ParamSpec("pulse_length", label="脈衝長度", unit="s", display_unit="us", default="2 us",
+                  limits=(2e-9, 2 * PULSE_MAX / FS), measure_setting=True, sweepable=True, traces=["WAVE"],
+                  doc="在中心頻率送出的方波脈衝有多長；最長 16.384 µs（有 16W 選配 32.768 µs）"),
+        ParamSpec("record_length", label="記錄長度", unit="s", display_unit="us", default="5 us",
+                  limits=(SCOPE_GRAIN / FS, SCOPE_MAX / FS), measure_setting=True, traces=["WAVE"],
+                  doc="示波器記錄多久，最長 32.768 µs；要看脈衝結束後的衰減就設得比脈衝長"),
+        ParamSpec("record_start", label="記錄起點", unit="s", display_unit="us", default="0 us",
+                  limits=(-4e-6, 131e-6), measure_setting=True, traces=["WAVE"],
+                  doc="從脈衝開始送出後多久開始記錄（0 = 同時）；訊號經過儀器內部與線路，大約晚 0.2 µs 才出現"),
+        ParamSpec("time_step", label="時間解析度", unit="s", display_unit="ns", default="10 ns",
+                  limits=(1 / FS, 1e-6), measure_setting=True, traces=["WAVE"],
+                  doc="幾 ns 平均成一點（最細 0.5 ns）；越長雜訊越小、檔案越小，太長會看不到快的變化"),
+        ParamSpec("shots", label="波形平均", kind="int", limits=(1, 1 << 16), default=1000, measure_setting=True,
+                  traces=["WAVE"], doc="同樣的脈衝重複幾次、在儀器裡平均"),
+        ParamSpec("period", label="重複週期", unit="s", display_unit="us", default="20 us",
+                  limits=(1e-6, 0.1), measure_setting=True, traces=["WAVE"],
+                  doc="兩個脈衝間隔多久，要讓樣品完全回復；比記錄長度短時自動加長"),
         ParamSpec("output", label="輸出", kind="bool", default=True,
                   doc="QA 通道 Input 與 Output 開關（量測開始時自動開）"),
     ]
@@ -161,7 +247,9 @@ class SHFQC(Instrument, TraceAcquirer):
     def __init__(self, name: str, **kw: Any) -> None:
         self._s: Dict[str, Any] = {"center_freq": 5.0248e9, "span": 10e6, "points": 501, "power": -30.0,
                                    "input_range": -20.0, "averages": 1, "integration_time": 10e-6,
-                                   "average_mode": "sequential", "output": False}
+                                   "average_mode": "sequential", "output": False,
+                                   "pulse_length": 2e-6, "record_length": 5e-6, "record_start": 0.0,
+                                   "time_step": 10e-9, "shots": 1000, "period": 20e-6}
         super().__init__(name, **kw)
         self._lock = threading.RLock()
         self._session: Any = None
@@ -169,6 +257,8 @@ class SHFQC(Instrument, TraceAcquirer):
         self._sweeper: Any = None
         self._applied: Dict[str, Any] = {}       # 最後寫到儀器的中心頻率 / 範圍（有變才等 settle_s）
         self._x: Optional[np.ndarray] = None
+        self._wave_set: Dict[str, Any] = {}      # 時域波形最後寫進儀器的設定（沒變就不重寫）
+        self._long_pulse = False                 # 有 16W 選配：脈衝最長 32.768 µs
         self._n_sg = int(self.options.get("sg_channels", MAX_SG))
         self._turned_on = False
         for i in range(1, min(MAX_SG, self._n_sg) + 1):
@@ -235,6 +325,11 @@ class SHFQC(Instrument, TraceAcquirer):
             except Exception:  # noqa: BLE001
                 n = MAX_SG
             self._n_sg = min(n, int(self.options.get("sg_channels", MAX_SG)), MAX_SG)
+            try:
+                self._long_pulse = "16W" in str(dev.features.options()).upper()
+            except Exception:  # noqa: BLE001
+                self._long_pulse = False
+            self._wave_set = {}
             qa = dev.qachannels[QA]
             self._s["output"] = bool(int(qa.output.on()))
             self._applied = {"center": float(qa.centerfreq()), "in": float(qa.input.range()),
@@ -283,6 +378,12 @@ class SHFQC(Instrument, TraceAcquirer):
     _get_averages, _set_averages = _mk("averages")
     _get_integration_time, _set_integration_time = _mk("integration_time")
     _get_average_mode, _set_average_mode = _mk("average_mode")
+    _get_pulse_length, _set_pulse_length = _mk("pulse_length")
+    _get_record_length, _set_record_length = _mk("record_length")
+    _get_record_start, _set_record_start = _mk("record_start")
+    _get_time_step, _set_time_step = _mk("time_step")
+    _get_shots, _set_shots = _mk("shots")
+    _get_period, _set_period = _mk("period")
     del _mk
 
     def _get_output(self) -> bool:
@@ -319,6 +420,8 @@ class SHFQC(Instrument, TraceAcquirer):
             if v is not None and k != "output":
                 self.parameters[k].set(v)
         self.plan()                                    # 範圍不合理的設定在量之前就報錯
+        if any(settings.get(k) is not None for k in WAVE_KEYS):
+            plan_wave(self._s, self._long_pulse)
         if settings.get("output") is not None:
             self.parameters["output"].set(settings["output"])
         elif self.options.get("output_on_configure", True):
@@ -336,6 +439,10 @@ class SHFQC(Instrument, TraceAcquirer):
                 "averages": int(s["averages"]), "integration_time": float(s["integration_time"]),
                 "average_mode": str(s["average_mode"])}
 
+    def trace_list(self) -> List[str]:
+        """instruments.yaml 有寫 traces（舊版的設定）時也一定有時域波形。"""
+        return list(dict.fromkeys([*super().trace_list(), *self.TIME_TRACES]))
+
     def trace_names(self) -> List[str]:
         return self.trace_list()
 
@@ -347,37 +454,22 @@ class SHFQC(Instrument, TraceAcquirer):
         return n
 
     def x_axis(self, name: Optional[str] = None) -> XAxis:
+        if self._trace(name) in self.TIME_TRACES:
+            return XAxis(plan_wave(self._s, self._long_pulse)["t"], "Time", "s")
         if self._x is None:
             p = self.plan()
             self._x = p["center"] + np.linspace(p["start"], p["stop"], p["points"])
         return XAxis(np.asarray(self._x, dtype=float), "Frequency", "Hz")
 
     def acquire(self, name: Optional[str] = None) -> np.ndarray:
-        self._trace(name)
+        trace = self._trace(name)
         with self._lock:
             dev = self._need()
+            if trace in self.TIME_TRACES:
+                return self._acquire_wave(dev)
             p = self.plan()
-            qa = dev.qachannels[QA]
-            # 中心頻率、範圍先寫到儀器，有變就等 settle_s（手冊 5.2.1：換完至少等 0.5 秒再量）
-            wait = False
-            if self._settle("center", p["center"]):
-                qa.centerfreq(p["center"])
-                wait = True
-            if self._settle("in", p["in"]):
-                qa.input.range(p["in"])
-                wait = True
-            if self._settle("out", p["out"]):
-                qa.output.range(p["out"])
-                wait = True
-            if is_live_reading():             # 即時曲線：輸出開或關都照讀、不替使用者開；只確定接收端是開的
-                if not int(qa.input.on()):
-                    qa.input.on(1)
-                    wait = True
-            elif not self._get_output():
-                self._set_output(True)
-                wait = True
-            if wait and self.settle_s > 0:
-                time.sleep(self.settle_s)
+            self._front_end(dev, p)
+            self._wave_set = {}                 # Sweeper 會換掉脈衝波形、觸發與序列程式：下次量時域要重寫
             sw = self._sweeper
             if sw is None:
                 sw = self._sweeper = self._session.modules.shfqa_sweeper
@@ -405,15 +497,126 @@ class SHFQC(Instrument, TraceAcquirer):
                 vec = vec / v_rms(p["out"] + 20 * math.log10(max(p["gain"], 1e-12)))
             return vec
 
+    def _front_end(self, dev: Any, p: Dict[str, Any]) -> None:
+        """中心頻率、範圍、輸入輸出開關先寫到儀器，有變就等 settle_s（手冊 5.2.1：換完至少等 0.5 秒再量）。"""
+        qa = dev.qachannels[QA]
+        wait = False
+        if self._settle("center", p["center"]):
+            qa.centerfreq(p["center"])
+            wait = True
+        if self._settle("in", p["in"]):
+            qa.input.range(p["in"])
+            wait = True
+        if self._settle("out", p["out"]):
+            qa.output.range(p["out"])
+            wait = True
+        if is_live_reading():             # 即時曲線：輸出開或關都照讀、不替使用者開；只確定接收端是開的
+            if not int(qa.input.on()):
+                qa.input.on(1)
+                wait = True
+        elif not self._get_output():
+            self._set_output(True)
+            wait = True
+        if wait and self.settle_s > 0:
+            time.sleep(self.settle_s)
+
+    # ---- 時域波形 ---------------------------------------------------------------
+    def _acquire_wave(self, dev: Any) -> np.ndarray:
+        """送脈衝、記錄收到的波形（★未實機驗證）。
+
+        頻譜模式的「脈衝」輸出：振盪器（中心頻率 − 合成器中心）× 方波 envelope。序列器每一發先把振盪器相位歸零，
+        再用同一個觸發（Sequencer Trigger 1）同時啟動 envelope 與示波器；示波器在儀器裡平均 shots 次。
+        示波器記錄的是降頻後的複數波形（以合成器中心為 0），所以還要乘 exp(−i2πf_osc·t) 解調。
+        振幅跟 S21 用同一個基準（收到 / 送出，loopback = 0 dB）：脈衝的平坦段等於那個頻率的 S21。"""
+        c = float(self._s["center_freq"])
+        w = plan_wave(self._s, self._long_pulse)
+        out_rng, gain = plan_power(float(self._s["power"]))
+        center = plan_center(c, c, QA_SYNTH, "脈衝頻率")
+        f_osc = c - center
+        self._front_end(dev, {"center": center, "out": out_rng, "in": _db_step(float(self._s["input_range"]), *IN_RANGE)})
+        qa, scope = dev.qachannels[QA], dev.scopes[0]
+        try:
+            self._write_wave(qa, scope, w, f_osc, gain)
+            scope.run(single=True)                       # 示波器先等觸發，再讓序列器開始送
+            qa.generator.enable_sequencer(single=True)
+            self._wait_scope(qa, scope, w["duration"])
+            data, _range, _time = scope.read(timeout=10)
+        except (InstrumentBusy, InstrumentError):
+            raise
+        except Exception as e:  # noqa: BLE001
+            self._wave_set = {}
+            raise InstrumentError(f"[{self.name}] SHFQC 時域量測失敗：{e}") from e
+        z = fold_wave(data[0], f_osc, w)
+        if self.options.get("normalize", True):
+            z = z / v_rms(out_rng + 20 * math.log10(max(gain, 1e-12)))
+        return z
+
+    def _write_wave(self, qa: Any, scope: Any, w: Dict[str, Any], f_osc: float, gain: float) -> None:
+        """把有變的設定寫進儀器（即時圖一直讀時大多沒變：只要重新觸發）。"""
+        old = self._wave_set
+        new = {"osc": (f_osc, gain), "pulse": w["pulse"], "prog": (w["shots"], w["period"]),
+               "scope": (w["n"], w["shots"], w["start"])}
+        self._wave_set = {}                             # 寫到一半失敗 → 下次全部重寫
+        if not old:
+            qa.generator.enable(0)
+            qa.mode("spectroscopy")
+            qa.spectroscopy.envelope.delay(0.0)
+            qa.spectroscopy.envelope.enable(1)
+            qa.spectroscopy.trigger.channel("chan0seqtrig0")
+            scope.time(0)                               # 2 GSa/s
+        if old.get("osc") != new["osc"]:
+            qa.oscs[0].freq(f_osc)
+            qa.oscs[0].gain(gain)
+        if old.get("pulse") != new["pulse"]:
+            qa.spectroscopy.envelope.wave(np.ones(w["pulse"], dtype=np.complex128))
+        if old.get("prog") != new["prog"]:
+            qa.generator.load_sequencer_program(wave_program(w["shots"], w["period"]))
+            qa.generator.ready.wait_for_state_change(1, timeout=10)
+        if old.get("scope") != new["scope"]:
+            scope.configure(input_select={0: "channel0_signal_input"}, num_samples=w["n"],
+                            trigger_input="channel0_sequencer_trigger0", num_averages=w["shots"],
+                            trigger_delay=w["start"])
+        if old != new:
+            self._session.sync()                        # 確定設定都到儀器了才開始觸發
+        self._wave_set = new
+
+    def _wait_scope(self, qa: Any, scope: Any, duration: float) -> None:
+        """等示波器收完（enable 變回 0）；即時曲線在等的時候，量測拿走儀器就停下來讓出。"""
+        end = time.monotonic() + duration * 1.5 + 5.0
+        while int(scope.enable()):
+            if self.taken_by_other():
+                self._stop_wave(qa, scope)
+                raise InstrumentBusy(f"[{self.name}] 量測開始，即時曲線先讓出儀器")
+            if time.monotonic() > end:
+                self._stop_wave(qa, scope)
+                raise InstrumentError(f"[{self.name}] SHFQC 示波器等不到觸發（等了 {duration * 1.5 + 5:.0f} s）："
+                                      "確認 LabOne 裡沒有別的程式在用這台的 Sequencer / Scope")
+            time.sleep(min(0.02, max(0.002, duration / 20)))
+
+    def _stop_wave(self, qa: Any, scope: Any) -> None:
+        self._wave_set = {}
+        for node in (qa.generator, scope):
+            try:
+                node.enable(0)
+            except Exception:  # noqa: BLE001
+                pass
+
     def acquire_many(self, names: List[str], temporary: bool = False) -> Dict[str, np.ndarray]:
-        z = self.acquire(names[0] if names else None)
-        return {n: z for n in dict.fromkeys(names)}
+        """同一種量測只量一次（QA0 / S21 是同一條）；S21 與時域波形各量一次。"""
+        got: Dict[str, np.ndarray] = {}
+        for n in dict.fromkeys(names or ["S21"]):
+            k = self._trace(n)
+            if k not in got:
+                got[k] = self.acquire(k)
+        return {n: got[self._trace(n)] for n in dict.fromkeys(names or ["S21"])}
 
     # ---- Labber 檔的設定欄 ----------------------------------------------------------
     LABBER_NAMES = {"enabled": "{trace} - Enabled", "output": "Output enabled", "power": "Output power",
                     "center": "Center frequency", "span": "Span", "points": "# of points",
                     "averages": "# of averages", "integration": "Integration time",
-                    "in_range": "Input range", "out_range": "Output range", "synth": "Synthesizer frequency"}
+                    "in_range": "Input range", "out_range": "Output range", "synth": "Synthesizer frequency",
+                    "pulse_length": "Pulse length", "record_length": "Record length", "record_start": "Record start",
+                    "time_step": "Time step", "shots": "# of waveform averages", "period": "Repetition period"}
 
     def labber_settings(self, name: Optional[str] = "S21") -> List[list]:
         return self.labber_settings_for(name, dict(self._s), self._x, self.options)
@@ -424,6 +627,19 @@ class SHFQC(Instrument, TraceAcquirer):
         names = {k: v.replace("{trace}", str(name or "S21")) for k, v in
                  {**cls.LABBER_NAMES, **(options.get("labber_setting_names") or {})}.items()}
         c = values.get
+        if name in cls.TIME_TRACES:                    # 時域波形：載波、功率、範圍 ＋ 脈衝與記錄的設定
+            try:
+                rng = plan_power(float(c("power")))[0]
+            except (ConfigError, TypeError):
+                rng = float("nan")
+            return [
+                [names["enabled"], 1.0, ""],
+                [names["output"], 1.0 if c("output") in (None, True) else 0.0, ""],
+                [names["power"], float(c("power") if c("power") is not None else float("nan")), "dBm"],
+                [names["center"], float(c("center_freq") or 0), "Hz"],
+                [names["in_range"], float(c("input_range") if c("input_range") is not None else float("nan")), "dBm"],
+                [names["out_range"], rng, "dBm"],
+            ] + [[names[k], float(c(k) if c(k) is not None else float("nan")), "" if k == "shots" else "s"] for k in WAVE_KEYS]
         span = float(c("span") or 0)
         center = float(c("center_freq") or 0)
         if x is not None and len(x) > 1:

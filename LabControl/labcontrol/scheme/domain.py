@@ -34,8 +34,8 @@ class Domain:
 
 DOMAINS: Dict[str, Domain] = {
     FREQ: Domain(FREQ, "頻域", "vna", "VNA", "連上就一直讀，RF 開或關都讀", "頻域量測介面：VNA 主導"),
-    TIME: Domain(TIME, "時域", SHFQC, "SHFQC+", "目前是 S21 掃頻，脈衝 / 波形讀出還沒做",
-                 "時域量測介面：SHFQC+ 主導（目前支援 S21 掃頻，脈衝 / 波形讀出還沒做）"),
+    TIME: Domain(TIME, "時域", SHFQC, "SHFQC+", "連上就一直讀，QA 輸出開或關都讀",
+                 "時域量測介面：SHFQC+ 主導（即時圖右上角切換 S21 掃頻 / 時域波形）"),
 }
 
 
@@ -77,7 +77,7 @@ def adapt_template(scheme: Scheme, cat: Catalog, domain: str) -> Optional[Scheme
     for b in _measures(scheme):
         if _is_time(b, cat):
             continue
-        old, new = dict(b.settings or {}), dict(m.defaults)
+        old, new = dict(b.settings or {}), m.defaults_for(m.traces[:1])
         try:
             lo, hi = (parse_quantity(old[k], "Hz") for k in ("start_freq", "stop_freq"))
             new["center_freq"] = f"{(lo + hi) / 2 / 1e9:.9g} GHz"

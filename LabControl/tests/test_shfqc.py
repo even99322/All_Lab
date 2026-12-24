@@ -192,7 +192,7 @@ def test_labber_settings_and_sim():
     got = {r[0]: r[1] for r in rows}
     assert got["Output range"] == -30 and got["Synthesizer frequency"] == 5e9 and got["S21 - Enabled"] == 1.0
     sim = DRIVERS.get("sim.shfqc")("S", real_driver="zi.shfqc", sim={})
-    assert sim.trace_list() == ["S21"] and sorted(sim.channels) == [f"sg{i}" for i in range(1, 7)]
+    assert sim.trace_list() == ["S21", "WAVE"] and sorted(sim.channels) == [f"sg{i}" for i in range(1, 7)]
     sim.configure(center_freq=5.0248e9, span=10e6, points=11, power=-30)
     assert sim.acquire("QA0").shape == (11,)
     sim.channels["sg2"].parameters["power"].set(-20)
@@ -207,7 +207,7 @@ def test_sg_parameters_in_catalog():
     cat = build_catalog(st)
     refs = {t.ref for t in cat.targets}
     assert {"SHFQC1.sg1.freq", "SHFQC1.sg6.power", "SHFQC1.sg3.output"} & refs >= {"SHFQC1.sg1.freq", "SHFQC1.sg6.power"}
-    assert cat.measurer("SHFQC1").traces == ["S21"]
+    assert cat.measurer("SHFQC1").traces == ["S21", "WAVE"]
 
 
 def test_add_dialog_takes_the_serial():

@@ -94,6 +94,8 @@ class SimVNA(Instrument, TraceAcquirer):
         real = _real(o, self.FALLBACK_REAL)
         self.MEASURE_KIND = real.MEASURE_KIND
         self.TRACES = list(real.TRACES)
+        self.TIME_TRACES = tuple(getattr(real, "TIME_TRACES", ()))
+        self.TRACE_LABELS = dict(getattr(real, "TRACE_LABELS", {}))
         self.coupled_to: List[str] = list(o.get("coupled_to", []))
         self.coupling: Dict[str, Dict[str, float]] = {k: dict(v) for k, v in (o.get("coupling") or {}).items()}
         self.I0 = float(o.get("I0", 158.83e-3))
@@ -166,7 +168,7 @@ class SimVNA(Instrument, TraceAcquirer):
 
     def trace_list(self) -> List[str]:
         if self.MEASURE_KIND != "vna":
-            return list(self.options.get("traces") or self.TRACES)
+            return list(dict.fromkeys([*(self.options.get("traces") or self.TRACES), *self.TIME_TRACES]))
         from ...core import vna_ports
 
         return vna_ports.trace_list(self, self.TRACES)
@@ -198,6 +200,13 @@ class SimVNA(Instrument, TraceAcquirer):
         vals = [self.station.source(r).get_level() for r in self.coupled_to]
         return float(np.mean(vals))
 
+    def _resonance(self, current: float) -> float:
+        """目前的共振頻率：跟著電磁鐵電流移動。"""
+        f0 = self.f0 + self.df_dI * (current - self.I0) if self.coupled_to else self.f0
+        for ref, c in self.coupling.items():
+            f0 += float(c.get("df_dI", 0.0)) * (self.station.source(ref).get_level() - float(c.get("I0", 0.0)))
+        return f0
+
     def acquire(self, name: Optional[str] = None) -> np.ndarray:
         t = self.sweep_time
         if self._s.get("sweep_time_auto") is False and self._s.get("sweep_time") is not None:
@@ -208,9 +217,7 @@ class SimVNA(Instrument, TraceAcquirer):
         f = self.x_axis().values
         I = self._current()
         amp = 10 ** (self.baseline_db / 20)
-        f0 = self.f0 + self.df_dI * (I - self.I0) if self.coupled_to else self.f0
-        for ref, c in self.coupling.items():
-            f0 += float(c.get("df_dI", 0.0)) * (self.station.source(ref).get_level() - float(c.get("I0", 0.0)))
+        f0 = self._resonance(I)
         power = float(self._s.get("power") if self._s.get("power") is not None else self.ref_power)
         kappa = self.kappa * (1 + 0.5 * 10 ** (power / 10))
         resp = 1 - self.eta / (1 + 2j * (f - f0) / kappa)
@@ -267,7 +274,7 @@ class SimSGChannel(Channel):
 
 @register_driver("sim.shfqc")
 class SimSHFQC(SimVNA):
-    """模擬 SHFQC 頻譜量測（參數表取自 zi.shfqc）＋ SG 通道（sg1–sg6）。"""
+    """模擬 SHFQC：S21 掃頻與時域波形（參數表取自 zi.shfqc）＋ SG 通道（sg1–sg6）。"""
 
     FALLBACK_REAL = "zi.shfqc"
 
@@ -278,7 +285,40 @@ class SimSHFQC(SimVNA):
         for i in range(1, min(MAX_SG, int(self.options.get("sg_channels", MAX_SG))) + 1):
             self.add_channel(SimSGChannel(self, f"sg{i}", SGChannel.PARAMS))
 
+    #: 訊號經過儀器內部與線路的延遲（模擬；手冊的 integration delay 約 224 ns）
+    LATENCY = 224e-9
+
+    def x_axis(self, name: Optional[str] = None) -> XAxis:
+        if name in self.TIME_TRACES:
+            from ..zurich.shfqc import plan_wave
+
+            return XAxis(plan_wave(self._s)["t"], "Time", "s")
+        return super().x_axis(name)
+
     def acquire(self, name: Optional[str] = None) -> np.ndarray:
         from ..zurich.shfqc import SHFQC
 
+        if name in self.TIME_TRACES:
+            return self._wave()
         return super().acquire(SHFQC.TRACE_ALIASES.get(str(name), name))
+
+    def _wave(self) -> np.ndarray:
+        """方波脈衝通過同一個共振腔的響應：穩態 = 那個頻率的 S21，上升與結束後以 exp(−πκt) 變化。"""
+        from ..zurich.shfqc import FS, plan_wave
+
+        w = plan_wave(self._s)
+        time.sleep(min(w["duration"], 1.0) * float(getattr(self.station, "sim_time_scale", 1.0) or 0.0))
+        power = float(self._s.get("power") if self._s.get("power") is not None else self.ref_power)
+        kappa = self.kappa * (1 + 0.5 * 10 ** (power / 10))
+        delta = float(self._s["center_freq"]) - self._resonance(self._current())
+        rate = np.pi * kappa + 2j * np.pi * delta               # 腔的振幅衰減 ＋ 失諧造成的拍頻
+
+        def step(t: np.ndarray) -> np.ndarray:                  # 從 t = 0 開始一直送的響應
+            on = t >= 0
+            return on * (1 - self.eta / (1 + 2j * delta / kappa) * (1 - np.exp(-rate * np.where(on, t, 0.0))))
+        t = w["t"] - self.LATENCY
+        resp = step(t) - step(t - w["pulse"] / FS)              # 方波 = 開 − 晚一點再開
+        n_avg = w["shots"] * w["m"]
+        noise = self.noise * 10 / np.sqrt(n_avg) / 10 ** ((power - self.ref_power) / 20)
+        rnd = self._rng.normal(size=t.size) + 1j * self._rng.normal(size=t.size)
+        return 10 ** (self.baseline_db / 20) * (resp + noise * rnd)

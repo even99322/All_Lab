@@ -85,7 +85,7 @@ editor:
       Hz: [GHz, MHz, kHz, Hz]
       dBm: [dBm]
       s: [us, ms, s]
-    decimals: {GHz: 6, MHz: 4, kHz: 3, Hz: 0, mA: 4, A: 7, uA: 1, V: 6, mV: 3, dBm: 2, s: 3, ms: 2, us: 1}
+    decimals: {GHz: 6, MHz: 4, kHz: 3, Hz: 0, mA: 4, A: 7, uA: 1, V: 6, mV: 3, dBm: 2, s: 3, ms: 2, us: 3, ns: 1}
 
 # ---- 即時監控 / 儀器參數列表 -----------------------------------------------------
 monitor:

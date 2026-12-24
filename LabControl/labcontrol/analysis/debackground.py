@@ -48,8 +48,9 @@ def background_traces(main: Dataset, background: Dataset) -> Dict[str, np.ndarra
             continue
         xm = _x(ch, n)
         xb = _x(_bgch(background, ch.name), bg.size)
+        top = float(np.abs(xm).max()) if xm is not None else 0.0      # 頻率（Hz）至少容許 1e-6；時間軸（s）只看相對誤差
         same = bg.size == n and (xm is None or xb is None or
-                                 np.allclose(xm, xb, rtol=0, atol=max(1e-9 * float(np.abs(xm).max()), 1e-6)))
+                                 np.allclose(xm, xb, rtol=0, atol=max(1e-9 * top, 1e-6 if top > 1 else 0.0)))
         if not same:
             if xm is None or xb is None:
                 raise DebackgroundError(f"{ch.name}：背景 {bg.size} 點、主數據 {n} 點，又沒有頻率可以對齊")

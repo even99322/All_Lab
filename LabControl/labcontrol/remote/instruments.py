@@ -162,6 +162,7 @@ def describe_instrument(station: Station, name: str) -> Dict[str, Any]:
                            "choices": list(sp.choices) if sp is not None and sp.choices else None,
                            "limits": list(sp.limits) if sp is not None and sp.limits else None,
                            "gettable": bool(p.gettable), "settable": bool(p.settable), "value": _plain(p.cache),
+                           "traces": list(sp.traces) if sp is not None and sp.traces else None,
                            "doc": sp.doc if sp is not None else (p.doc or "")})
         if params:
             groups.append({"channel": ck, "source": isinstance(node, Source), "params": params})
