@@ -1617,7 +1617,7 @@ class VNAPanel(QtWidgets.QWidget):
                 or not all(np.shape(data.get(n)) == np.shape(x) for n in need):
             return
         self.last = (", ".join(need), x, data, unit)
-        self.rate.setText("量測中：畫的是量測讀到的曲線")
+        self.rate.setText("量測中的曲線")
         self._redraw()
 
     def _setting(self, k: str) -> Optional[float]:
