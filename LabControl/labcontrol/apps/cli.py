@@ -261,13 +261,18 @@ def cmd_run(args) -> int:
         def keyboard():
             keys = {"p": runner.pause, "r": runner.resume, "b": runner.rollback, "s": runner.stop}
             for line in sys.stdin:
+                try:                             # 人工步驟：直接輸入實際調到的值
+                    runner.step_done(float(line))
+                    continue
+                except ValueError:
+                    pass
                 fn = keys.get(line.strip().lower()[:1])
                 if fn:
                     fn()
                 if not runner.is_active:
                     break
         threading.Thread(target=keyboard, daemon=True).start()
-        print("指令：p=暫停 r=繼續 b=退回上一點 s=中斷（Enter 送出）")
+        print("指令：p=暫停 r=繼續 b=退回上一點 s=中斷（Enter 送出）；人工步驟停下來時，輸入實際的值或直接按 r")
 
     try:
         runner.start()

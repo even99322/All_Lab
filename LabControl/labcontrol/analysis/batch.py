@@ -3,7 +3,8 @@
     方法         用在哪種資料      每一點得到
     decay        時域波形          尾巴的 τ、κ/2π、Δ；兩個模態時的分裂（core/ringdown.py）
     pulse        時域波形          從脈衝形狀算出的兩個零點與相距（core/pulse_response.py）
-    zeros        S21               複數擬合的兩個零點、兩個極點與相距（analysis/ep/fit.py）
+    zeros        S21               複數擬合的兩個零點、兩個極點與相距（analysis/zeros.py）；可以先扣循環器漏訊（analysis/leak.py）
+    four         四個 S 參數        同調輸入最多吸收多少、要用什麼輸入、det S 的兩個零點（analysis/four_s.py）
     comb         頻譜              頻率梳的間隔、根數、總功率（core/spectrum.py）
 
 另外兩件事：
@@ -26,8 +27,10 @@ from ..core import pulse_response, ringdown, spectrum
 from ..core import waveform as wf
 from ..core.errors import LabControlError
 from ..data.dataset import AxisSpec, ChannelSpec, Dataset, PointRecord
+from . import four_s, zeros
+from .leak import LeakCal, LeakError
 
-METHODS = {"decay": "衰減（τ、分裂）", "pulse": "脈衝判讀（零點）", "zeros": "零點／極點", "comb": "頻率梳"}
+METHODS = {"decay": "衰減（τ、分裂）", "pulse": "脈衝判讀（零點）", "zeros": "零點／極點", "comb": "頻率梳", "four": "四個 S 參數（吸收、輸入）"}
 NAN = float("nan")
 
 
@@ -96,18 +99,30 @@ _COLS: Dict[str, Tuple[Tuple[str, str, Tuple[str, float]], ...]] = {
               ("dip_f", "谷底頻率", _GHZ), ("dip_db", "谷底 |S21|", ("dB", 1.0)), ("resid", "擬合殘差 ÷ |S|", ("%", 100.0))),
     "comb": (("spacing", "梳齒間隔", _MHZ), ("teeth", "梳齒根數", ("", 1.0)), ("top_f", "最強譜線", _GHZ), ("top_dbm", "最強譜線功率", ("dBm", 1.0)),
              ("total_dbm", "總功率", ("dBm", 1.0)), ("floor_dbm", "雜訊底", ("dBm", 1.0))),
+    "four": (("absorb", "同調輸入最多吸收", ("%", 100.0)), ("best_f", "吸收最多的頻率", _GHZ), ("left_db", "出來的剩", ("dB", 1.0)),
+             ("ratio", "輸入功率比（port 編號大 ÷ 小）", ("dB", 1.0)), ("phase", "輸入相位差（port 編號大 − 小）", ("°", 1.0)),
+             ("one_a", "只從編號小的 port 吸收", ("%", 100.0)), ("one_b", "只從編號大的 port 吸收", ("%", 100.0)),
+             ("gap", "det S 零點相距", _MHZ), ("gap_max", "det S 零點相距上限", _MHZ),
+             ("center", "det S 零點中心", _GHZ), ("center_im", "det S 零點中心虛部", _MHZ)),
 }
 
 
-def methods_for(ch: ChannelSpec) -> List[str]:
-    """這個通道能用哪些方法。"""
+def methods_for(ch: ChannelSpec, names: Sequence[str] = ()) -> List[str]:
+    """這個通道能用哪些方法。names：檔裡全部的通道（湊得齊四個 S 參數時多一種）。"""
     if not ch.vector or ch.x_values is None:
         return []
     if ch.x_unit == "s":
         return ["decay", "pulse"]
     if ch.unit == "sqrt(mW)":
         return ["comb"]
-    return ["zeros"] if ch.x_unit == "Hz" and ch.complex else []
+    if ch.x_unit != "Hz" or not ch.complex:
+        return []
+    return ["zeros"] + (["four"] if _pair(ch.name, names) else [])
+
+
+def _pair(channel: str, names: Sequence[str]) -> Optional[Tuple[int, int]]:
+    """這個通道屬於哪一組湊得齊四個 S 參數的 port。"""
+    return next((p for p in four_s.pairs(names) if channel.upper() in four_s.names_of(p)), None)
 
 
 def setting(ds: Dataset, rec: PointRecord, source: str, key: str) -> Any:
@@ -152,61 +167,36 @@ def _pulse(t: np.ndarray, z: np.ndarray, env: np.ndarray, ref: Optional[np.ndarr
 
 
 def _zeros(f: np.ndarray, s: np.ndarray):
-    from .ep import fit as epfit
-    from .ep.metrics import model_metrics
+    r = zeros.fit_zeros(f, s)
+    v: Dict[str, Tuple[float, float]] = {"center": (r.center.real, r.center_err[0]), "center_im": (r.center.imag, r.center_err[1]),
+                                         "resid": (r.residual, NAN), "dip_f": (r.dip[0], NAN), "dip_db": (r.dip[1], NAN)}
+    for name, roots in (("z", r.zeros), ("p", r.poles)):
+        for i, z in enumerate(roots, 1):
+            e = r.zero_err if name == "z" else NAN
+            v[f"{name}{i}_re"], v[f"{name}{i}_im"] = (z.real, e), (z.imag, e)
+    if not r.single:
+        v["gap"], v["gap_max"] = (r.gap, r.gap_err), (r.gap_max, NAN)
+        v["pole_gap"] = (abs(r.poles[0] - r.poles[1]), NAN)
+    return v, r.verdict() + (f"；{r.bad}" if r.bad else ""), (f, s, r.fit)
 
-    if f.size < 20:
-        raise BatchFailed(f"範圍內只有 {f.size} 點，至少要 20 點")
-    if not np.abs(s).max() > 0:
-        raise BatchFailed("這一條全是 0")
-    f0, half = (f[0] + f[-1]) / 2, (f[-1] - f[0]) / 2
-    scale = float(np.median(np.abs(s))) or float(np.abs(s).max())
-    x, y = (f - f0) / half, s / scale
-    two = epfit.fit_free(x, y, n_starts=3)
-    if two is None or not two.converged:
-        raise BatchFailed("擬合沒有收斂：把頻率範圍縮到谷底附近")
-    one = epfit.fit_one_one(x, y)
-    n = 2 * f.size                                                   # 兩個模態的式子要明顯比較好才用它的零點
 
-    def bic(m) -> float:
-        return n * math.log(max(m.cost, 1e-300) / n) + m.n_params * math.log(n)
-    single = one is not None and one.converged and bic(one) < bic(two) + 10
-    mf = one if single else two
-    m = model_metrics(mf, f0, half)
-    v: Dict[str, Tuple[float, float]] = {}
-    sd = np.sqrt(np.clip(np.diag(mf.cov), 0, None)) if mf.cov is not None else None
-    e1 = NAN
-    if single and sd is not None:                                    # z = −a0/a1
-        a1, a0 = complex(mf.params[1], mf.params[2]), complex(mf.params[3], mf.params[4])
-        e1 = half * math.hypot(math.hypot(sd[3], sd[4]) / abs(a1), abs(a0) / abs(a1) ** 2 * math.hypot(sd[1], sd[2])) / math.sqrt(2)
-    zs, ps = (sorted(m[k], key=lambda c: complex(c).real) for k in ("zeros_Hz", "poles_Hz"))
-    for name, roots in (("z", zs), ("p", ps)):
-        for i, r in enumerate(roots, 1):
-            v[f"{name}{i}_re"], v[f"{name}{i}_im"] = (complex(r).real, e1 if name == "z" else NAN), (complex(r).imag, e1 if name == "z" else NAN)
-    note = "一個零點"
-    if not single:
-        u = m.get("uncertainty") or {}
-        gap, top, low = m["zero_gap_Hz"], u.get("zero_gap_upper_Hz", NAN), u.get("zero_gap_lower_Hz", NAN)
-        apart = math.isfinite(low) and low > 0
-        v["gap_max"] = (top, NAN)
-        if apart:
-            v["gap"] = (gap, (top - low) / 4)                        # 上下限各是 2σ
-        note = "兩個零點分開" if apart else "兩個零點分不開"
-        v["center"] = (complex(m["zero_centroid_Hz"]).real, u.get("centroid_real_sd_Hz", NAN))
-        v["center_im"] = (m["centroid_imag_Hz"], u.get("centroid_imag_sd_Hz", NAN))
-        v["pole_gap"] = (m["pole_gap_Hz"], NAN)
-    elif zs:
-        v["center"], v["center_im"] = v["z1_re"], v["z1_im"]
-    i = int(np.argmin(np.abs(s)))
-    fit = mf.predict() * scale
-    v["dip_f"], v["dip_db"] = (float(f[i]), NAN), (20 * math.log10(max(abs(s[i]), 1e-15)), NAN)
-    rel = float(np.sqrt(np.mean(np.abs(fit - s) ** 2)) / np.sqrt(np.mean(np.abs(s) ** 2)))
-    v["resid"] = (rel, NAN)
-    if rel > 0.1:
-        note += "；擬合跟資料差很多（多於兩個模態或背景不平），不要採用"
-    elif any(not f[0] <= complex(z).real <= f[-1] for z in zs):
-        note += "；有零點落在範圍外"
-    return v, note, (f, s, fit)
+def _four(f: np.ndarray, data: Dict[str, np.ndarray], pair: Tuple[int, int], half: Optional[float]):
+    r = four_s.analyze(f, data, pair, half, names=(four_s.DET,))
+    i = r.best
+    v: Dict[str, Tuple[float, float]] = {
+        "absorb": (r.absorbed, NAN), "best_f": (float(f[i]), NAN), "left_db": (10 * math.log10(max(float(r.out_min[i]), 1e-15)), NAN),
+        "ratio": (float(r.ratio_db[i]), NAN), "phase": (float(r.phase_deg[i]), NAN),
+        "one_a": (float(r.single[0][i]), NAN), "one_b": (float(r.single[1][i]), NAN)}
+    z = r.fits.get(four_s.DET)
+    note = f"det S：{r.failed.get(four_s.DET, '')}"
+    if z is not None:
+        v["center"], v["center_im"] = (z.center.real, z.center_err[0]), (z.center.imag, z.center_err[1])
+        if not z.single:
+            v["gap"], v["gap_max"] = (z.gap, z.gap_err), (z.gap_max, NAN)
+        note = f"det S {z.verdict()}" + (f"；{z.bad}" if z.bad else "")
+    if r.gain:
+        note += "；出來的功率比進去的多，VNA 沒有做雙埠校正"
+    return v, note, (f, r.det, z.fit if z is not None and z.fit.size == f.size else np.full(f.size, np.nan))
 
 
 def _comb(f: np.ndarray, z: np.ndarray, rbw: float, averages: int):
@@ -244,19 +234,27 @@ def _match(ref: Dataset, channel: str, rec: PointRecord, k: int, x: np.ndarray) 
 
 
 def analyze(ds: Dataset, channel: str, method: str, model: str = "auto", band: Optional[Tuple[float, float]] = None,
-            follow: Optional[float] = None, ref: Optional[Dataset] = None,
+            follow: Optional[float] = None, ref: Optional[Dataset] = None, leak: Optional[LeakCal] = None,
             progress: Optional[Callable[[int, int], bool]] = None) -> Table:
     """每一點各算一次。
 
     band：只用這段頻率（Hz）；follow：只用谷底左右各這麼寬（Hz，共振隨磁場移動時用）。ref：沒有 YIG 的檔（時域：相減／當參考）。
+    leak：循環器漏訊校正（只對它校正的那個 S 參數，擬合前先扣）。
     progress(做完幾點, 共幾點) 回傳 False → 停下來，傳回已經算好的部分。
     """
     ch = ds.channel(channel)
-    if method not in methods_for(ch):
-        raise BatchFailed(f"{channel} 不能用「{METHODS.get(method, method)}」")
+    names = [c.name for c in ds.channels]
+    if method not in methods_for(ch, names):
+        raise BatchFailed(f"{channel} 不能用「{METHODS.get(method, method)}」" + ("：檔裡沒有同一組 port 的四個 S 參數" if method == "four" else ""))
+    if leak is not None and method == "zeros" and leak.parameter.upper() != channel.upper():
+        raise BatchFailed(f"這份漏訊校正是量 {leak.parameter} 的，不能用在 {channel}")
     out = Table(method, channel, list(ds.axes))
     out.columns = [Column(k, label, u, s) for k, label, (u, s) in _COLS[method]]
     x = np.asarray(ch.x_values, float)
+    try:
+        terms = leak.terms(x) if leak is not None and method == "zeros" else None
+    except LeakError as e:
+        raise BatchFailed(str(e)) from e
     for k, rec in enumerate(ds.records):
         if progress is not None and progress(k, len(ds.records)) is False:
             break
@@ -282,7 +280,11 @@ def analyze(ds: Dataset, channel: str, method: str, model: str = "auto", band: O
             elif method == "comb":
                 rbw = float(get("rbw") or 1.5 * (x[1] - x[0]))
                 got, note, fit = _comb(x, z, rbw, int(get("spec_averages") or 1))
+            elif method == "four":
+                pair = _pair(channel, names)
+                got, note, fit = _four(x, {n: np.asarray(rec.data[n]) for n in names if n.upper() in four_s.names_of(pair)}, pair, follow)
             else:
+                z = terms.apply(z) if terms is not None else z
                 on = np.ones(x.size, bool) if band is None else (x >= min(band)) & (x <= max(band))
                 if follow and on.any():
                     f0 = x[on][int(np.argmin(np.abs(z[on])))]

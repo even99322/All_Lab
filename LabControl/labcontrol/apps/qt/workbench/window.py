@@ -266,6 +266,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self._toolbar()
         self._show_domain()
         self.live.vna.mode_changed.connect(self._show_live_note)      # SHFQC+ 的「S21 | 時域 | 頻譜」
+        self.monitor.drawn.connect(self._show_shot)                   # 量測中：右上即時圖畫量測讀到的曲線
         self.live.set_docked(True)
         self.live.vna.set_auto(bool(setting("live.auto_read", True)))
         self.status = QtWidgets.QLabel()
@@ -864,6 +865,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
 
     def start_measurement(self) -> None:
         self.files.commit_edits()                    # 檔名等欄位打完沒按 Enter 也算數
+        self.flow.record.commit_edits()
         self.monitor.set_trigger_config(self.files._trig_config(), self.files.trigger_channels())
         r = self.doc.result
         if not r.ok:
@@ -920,6 +922,12 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
                 self.flow.record.refresh()              # 量測改過儀器設定：重新讀目前的值
             if busy:
                 self.show_measure_window()
+
+    def _show_shot(self, shot: dict, channels: list) -> None:
+        vna = self.live.vna
+        mine = [c for c in channels if c.vector and c.x_unit == "Hz" and str(c.source).split(".")[0] == vna.name and c.name in shot]
+        if mine:
+            vna.show_shot(mine[0].x_values, {c.name.split(" ")[-1]: shot[c.name] for c in mine}, "Hz")
 
     def popout_live(self) -> None:
         """「📡 即時數據」：右邊三格一起拿到獨立視窗（已經開著就叫到最前面）；關閉視窗會放回主視窗。"""

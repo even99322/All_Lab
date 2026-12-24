@@ -3,6 +3,7 @@
 依方案用到的儀器分組：
 
 * 方案裡設定的值（量測方塊的頻率、點數、功率…；掃描 / 固定值方塊的範圍）可以直接改，跟雙擊節點改是同一個值。
+* 手動參數（YIG 高度、相位、哪顆樣品…；1.0.45）：儀器讀不到的，自己填，跟著每個檔存。
 * 其他會一起存的設定（輸出開關、量程、掃描時間、同一台沒有在方案裡設定的參數…）只顯示儀器目前的值，
   清單和量測時寫進檔案的 snapshot 相同（Station.snapshot）。
 """
@@ -15,10 +16,11 @@ from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtCore import Qt
 
 from ....core.units import parse_quantity, split_unit
-from ....scheme.catalog import REPEAT
+from ....scheme.catalog import MANUAL, REPEAT
+from ....scheme.compile import step_name
 from .. import theme
 from ..worker import run_bg
-from .dialogs import decimals, dspin, ispin
+from .dialogs import MANUAL_NAMES, MANUAL_UNITS, decimals, dspin, ispin
 from .doc import WorkbenchDoc
 
 FIELD_LABEL = {"value": "值", "start": "起點", "stop": "終點", "step": "步進", "points": "點數", "settle": "等待"}
@@ -77,6 +79,8 @@ class RecordPanel(QtWidgets.QFrame):
         v.addWidget(self.scroll, 1)
         #: 可以改的欄位 [(key, 輸入元件)]
         self.rows: List[Tuple[str, QtWidgets.QWidget]] = []
+        #: 手動參數的每一列（名稱、值、單位的輸入欄）
+        self.manual: List[Tuple[QtWidgets.QLineEdit, QtWidgets.QLineEdit, QtWidgets.QLineEdit]] = []
         #: 只顯示的值 {ref: 標籤}
         self.values: Dict[str, QtWidgets.QLabel] = {}
         self._extra: Dict[str, Row] = {}
@@ -122,6 +126,14 @@ class RecordPanel(QtWidgets.QFrame):
                     g.rows.append(Row(m.field_label(k) if m else k, f.unit if f else "", f"{b.id}.settings.{k}",
                                       f.kind if f else "str", f.choices if f else None))
                     covered.add(f"{b.instrument}.{k}")
+            elif b.kind == "set" and b.target == MANUAL:
+                if not b.is_loop and (b.value is None or not b.axis_name):
+                    continue                           # 只停下來等人，或停下來才填：沒有可以先改的值
+                g = group(MANUAL, "人工步驟")
+                name = step_name(b)
+                for f in (("start", "stop", "points" if b.points else "step") if b.is_loop else ("value",)):
+                    g.rows.append(Row(f"{name} {FIELD_LABEL[f]}" if b.is_loop else name, "" if f == "points" else b.unit,
+                                      f"{b.id}.{f}", "int" if f == "points" else "float"))
             elif b.kind == "set" and b.target and b.target != REPEAT:
                 t = cat.target(b.target)
                 name = t.instrument if t else b.target.split(".")[0]
@@ -180,7 +192,7 @@ class RecordPanel(QtWidgets.QFrame):
     def _changed(self, origin: object) -> None:
         if origin is self:
             return
-        if self._signature(self.groups()) != self._shape:
+        if self._signature(self.groups()) != self._shape or len(self.doc.scheme.manual) != len(self.manual):
             self.rebuild()
             self.refresh()
         else:
@@ -200,6 +212,7 @@ class RecordPanel(QtWidgets.QFrame):
         lay = QtWidgets.QVBoxLayout(body)
         lay.setContentsMargins(0, 0, 6, 0)
         lay.setSpacing(3)
+        self._add_manual(lay)
         for g in groups:
             self._add_group(lay, g)
         if not groups:
@@ -216,6 +229,80 @@ class RecordPanel(QtWidgets.QFrame):
 
     def _keep_scroll(self) -> None:
         self.scroll.verticalScrollBar().setValue(self._scroll_pos)
+
+    # ---- 手動參數（1.0.45）--------------------------------------------------------------------
+    def _add_manual(self, lay: QtWidgets.QVBoxLayout) -> None:
+        self.manual = []
+        items = self.doc.scheme.manual
+        top = QtWidgets.QHBoxLayout()
+        head = QtWidgets.QLabel("手動參數")
+        head.setToolTip("儀器讀不到的：YIG 高度、相移器相位、哪一顆樣品…\n自己填，跟著每個檔存（.nc 的 manual 屬性）。\n"
+                        "要一邊量一邊換高度，用流程圖的「✋ 手動掃描」")
+        theme.on_change(head, lambda w: w.setStyleSheet(
+            f"font-weight:600; color:{theme.c('title')}; padding-top:3px;"))
+        add = QtWidgets.QToolButton()
+        add.setObjectName("manualAdd")
+        add.setAutoRaise(True)
+        add.setText("＋ 新增")
+        add.setToolTip("加一個跟著檔案存的參數（YIG 高度、相位、樣品…）")
+        add.clicked.connect(self.add_manual)
+        top.addWidget(head, 1)
+        top.addWidget(add)
+        lay.addLayout(top)
+        if not items:
+            return
+        grid = QtWidgets.QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(3)
+        grid.setVerticalSpacing(3)
+        for i, m in enumerate(items):
+            cells = []
+            for col, (key, hint) in enumerate((("name", "名稱"), ("value", "值"), ("unit", "單位"))):
+                w = QtWidgets.QLineEdit(str(m.get(key) or ""))
+                w.setObjectName(f"manual:{i}.{key}")
+                w.setPlaceholderText(hint)
+                w.setMinimumWidth(48)
+                if key != "value":
+                    comp = QtWidgets.QCompleter([*MANUAL_NAMES, "樣品"] if key == "name" else [u for u in MANUAL_UNITS if u], w)
+                    comp.setCompletionMode(QtWidgets.QCompleter.CompletionMode.UnfilteredPopupCompletion)
+                    w.setCompleter(comp)
+                w.editingFinished.connect(lambda i=i, key=key, w=w: self._set_manual(i, key, w.text().strip()))
+                grid.addWidget(w, i, col)
+                cells.append(w)
+            rm = QtWidgets.QToolButton()
+            rm.setObjectName(f"manualRemove:{i}")
+            rm.setAutoRaise(True)
+            rm.setText("✕")
+            rm.setToolTip("拿掉這個參數")
+            rm.clicked.connect(lambda _c=False, i=i: self.remove_manual(i))
+            grid.addWidget(rm, i, 3)
+            self.manual.append(tuple(cells))
+        for col, k in enumerate((5, 4, 3)):
+            grid.setColumnStretch(col, k)
+        lay.addLayout(grid)
+
+    def commit_edits(self) -> None:
+        """開始量測前：打完沒按 Enter 的也算數。"""
+        for i, cells in enumerate(self.manual):
+            for key, w in zip(("name", "value", "unit"), cells):
+                self._set_manual(i, key, w.text().strip())
+
+    def add_manual(self) -> None:
+        used = {m.get("name") for m in self.doc.scheme.manual}
+        name = next((n for n in (*MANUAL_NAMES[:2], "樣品") if n not in used), "")
+        unit = {"YIG 高度": "mm", "相位": "deg"}.get(name, "")
+        self.doc.mutate(lambda s: s.manual.append({"name": name, "value": "", "unit": unit}), origin=self)
+        self.rebuild()
+        self.manual[-1][1 if name else 0].setFocus()
+
+    def remove_manual(self, i: int) -> None:
+        self.doc.mutate(lambda s: s.manual.pop(i), origin=self)
+        QtCore.QTimer.singleShot(0, self.rebuild)      # 按鈕自己也會被換掉：等這次點擊處理完
+
+    def _set_manual(self, i: int, key: str, text: str) -> None:
+        items = self.doc.scheme.manual
+        if i < len(items) and str(items[i].get(key) or "") != text:
+            self.doc.mutate(lambda s: s.manual[i].update({key: text}), origin=self)
 
     def _add_group(self, lay: QtWidgets.QVBoxLayout, g: Group) -> None:
         head = QtWidgets.QLabel(g.title)
@@ -309,6 +396,10 @@ class RecordPanel(QtWidgets.QFrame):
         return w
 
     def _load_values(self) -> None:
+        for m, cells in zip(self.doc.scheme.manual, self.manual):
+            for key, w in zip(("name", "value", "unit"), cells):
+                if not w.hasFocus() and w.text() != str(m.get(key) or ""):
+                    w.setText(str(m.get(key) or ""))
         for key, w in self.rows:
             r = self._resolve(key)
             if r is None:

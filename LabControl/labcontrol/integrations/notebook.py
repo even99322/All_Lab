@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
+from ..data.manual import manual_items
 from ..settings import setting
 
 log = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ def record(exp, dataset, paths: Sequence[Path], status: str = "") -> Dict[str, A
         if isinstance(setup.get(ref), dict):
             m["settings"] = {str(k): _val(v) for k, v in setup[ref].items()}
     fixed = {str(k): _val(v) for k, v in setup.items() if not isinstance(v, dict)}
+    for m in manual_items(meta):                           # 1.0.45：YIG 高度、樣品…（跟固定設定列在一起）
+        fixed[m["name"]] = f"{_val(m['value'])} {m.get('unit') or ''}".strip()
     n, planned = len(dataset), int(getattr(dataset, "planned_points", 0) or 0)
     if not status:
         status = "finished" if planned and n >= planned else "stopped"

@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ....scheme import Block, Catalog, CompileResult, Measurer, Scheme, compile_scheme
-from ....scheme.catalog import REPEAT
+from ....scheme.catalog import MANUAL, REPEAT
 from ....scheme.domain import FREQ, measurers
 from ....scheme.graph import BODY, NEXT, START, SchemeGraph
 from ....settings import setting
@@ -166,6 +166,11 @@ class WorkbenchDoc(QObject):
         if kind == "set" and spec.get("target") == REPEAT:      # 1.0.31：重複 N 次
             n = int((nb.get("repeat") or {}).get("count", 3))
             return Block("set", target=REPEAT, mode="sweep", start=1.0, stop=float(n), points=n, unit="")
+        if kind == "set" and spec.get("target") == MANUAL:      # 1.0.45：人工步驟 / 手動掃描
+            if spec.get("mode") == "sweep":
+                return Block("set", target=MANUAL, mode="sweep", axis_name="YIG 高度", unit="mm",
+                             start=1.0, stop=3.0, points=5)
+            return Block("set", target=MANUAL, mode="fixed")
         if kind == "set":
             t = self.catalog.target(spec["target"])
             unit = t.unit if t else ""

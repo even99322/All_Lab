@@ -71,7 +71,7 @@ class TraceSweep(Procedure):
         """這一筆量的時候輸入 / 輸出過載（SHFQC）：記進資料檔的 metadata（第幾筆、哪一邊），第一次發生時也寫進記錄。"""
         over = getattr(acq, "last_overload", "")
         ds = getattr(ctx, "dataset", None)
-        if not over or ds is None:
+        if not over or ds is None or getattr(ctx, "preview", False):
             return
         seen = ds.metadata.setdefault("overload", [])
         if not seen:

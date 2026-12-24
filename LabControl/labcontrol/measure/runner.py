@@ -4,6 +4,7 @@
     暫停 / 繼續 / 中斷          pause() resume() stop()
     退回上一點                  rollback()
     手動步進模式                set_manual(True) → measure_once() / loop_start() / loop_stop() / accept(retain)
+    人工步驟（1.0.45）          RunOptions.steps：走到那裡停下來等人調好 → step_done(實際值)
     條件觸發（1.0.36）          RunOptions.triggers：自動掃描中符合條件 → 手動步進（可自動結束）/ 暫停 / 停止
                                 set_triggers(dict | None) 量測中更換條件
     斜坡到起點、結束後停靠      RunOptions.approach_rate / park / park_rate
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import logging
+import math
 import queue
 import threading
 import time
@@ -34,7 +36,7 @@ from ..core.instrument import Parameter, acting_as
 from ..core.station import Station
 from ..core.units import parse_quantity
 from ..core import timing
-from ..data.dataset import Dataset, PointRecord
+from ..data.dataset import ChannelSpec, Dataset, PointRecord
 from .conditions import GroupResult, TriggerSpec, channel_x, format_result
 from .hooks import Hook
 from .procedure import Procedure, RunContext
@@ -65,9 +67,14 @@ class Cmd(str, Enum):
     LOOP_STOP = "loop_stop"
     ACCEPT = "accept"
     TRIGGERS = "triggers"
+    STEP_DONE = "step_done"
 
 
 _MANUAL_CMDS = {Cmd.MEASURE_ONCE, Cmd.LOOP_START, Cmd.LOOP_STOP, Cmd.ACCEPT}
+
+#: 人工步驟邊等邊量：兩筆之間的間隔、一筆超過多久就不再量（s）
+PREVIEW_EVERY_S = 0.2
+PREVIEW_LIMIT_S = 15.0
 
 
 @dataclass
@@ -84,6 +91,7 @@ class RunOptions:
     loop_interval: float = 0.01
     manual_loop: bool = True                # 1.0.10：手動步進時每一點一進來就循環量測（按「循環量測」可以停）
     triggers: Optional[Dict[str, Any]] = None   # 1.0.36：條件觸發（寫法見 measure/conditions.py）
+    steps: Optional[List[Dict[str, Any]]] = None   # 1.0.45：人工步驟（scheme/compile.py 產生；外層在前）
 
     @classmethod
     def from_config(cls, d: Optional[Dict[str, Any]]) -> "RunOptions":
@@ -150,6 +158,11 @@ class Runner:
         self._xmap: Dict[str, Any] = {}
         self._after: Optional[str] = None       # 觸發動作 pause / stop：這一點存檔後執行
         self._cool: Optional[Dict[str, Any]] = None   # 1.0.38 觸發冷卻：{"until": count|leave, "left": 剩幾點}
+        #: 1.0.45 人工步驟：{步驟 id: 上次調好時外圈走到哪}、{通道: 這一段的實際值}、{步驟 id: 上次填的值}
+        self.steps: List[Dict[str, Any]] = [dict(s) for s in self.options.steps or []]
+        self._step_at: Dict[str, Tuple[int, ...]] = {}
+        self._step_values: Dict[str, float] = {s["channel"]: float("nan") for s in self.steps if s.get("channel")}
+        self._step_last: Dict[str, float] = {}
 
         self._cmds: "queue.Queue[Tuple[Cmd, Any]]" = queue.Queue()
         self._stop = threading.Event()
@@ -173,6 +186,11 @@ class Runner:
     def accept(self, retain: Optional[bool] = None) -> None:
         """retain=None：用預設（條件觸發設定的「保留此點所有暫存」，沒有就不保留）。"""
         self._send(Cmd.ACCEPT, retain)
+
+    def step_done(self, value: Optional[float] = None, step: str = "") -> None:
+        """人工步驟調好了，繼續量。value：實際調到多少（步驟的顯示單位）；None = 就是畫面上建議的值。
+        step：哪一個步驟（manual.step 事件的 id）；不是正在等的那個就不算（按了兩下、遠端慢半拍）。"""
+        self._send(Cmd.STEP_DONE, (None if value is None else float(value), str(step or "")))
 
     def set_manual(self, enabled: bool) -> None:
         self._send(Cmd.MANUAL_ON if enabled else Cmd.MANUAL_OFF)
@@ -243,7 +261,9 @@ class Runner:
         return self.dataset
 
     def _run_leased(self, ctx: RunContext, refs: List[str]) -> State:
-        channels = self.procedure.setup(ctx)
+        channels = list(self.procedure.setup(ctx))
+        channels += [ChannelSpec(name=s["channel"], unit=s.get("unit") or "", source="manual")
+                     for s in self.steps if s.get("channel")]
         meta = {
             "run_id": self.run_id,
             "created": _dt.datetime.now().isoformat(timespec="seconds"),
@@ -303,6 +323,13 @@ class Runner:
                 if ts:
                     tp.append(time.perf_counter())
                 self._progress(i, n_total, t0)
+                if self.steps:
+                    ok, asked, extra = self._manual_steps(i, ctx)
+                    if not ok:                   # 等人的時候按了停止或退回
+                        continue
+                    if asked:
+                        settle = max(settle, extra)
+                        self._progress(i, n_total, t0)      # 顯示實際調到的值
                 if not self._sleep(settle):
                     continue
                 if ts:
@@ -443,6 +470,110 @@ class Runner:
         return new_i
 
     # ======================================================================
+    # 人工步驟（1.0.45）
+    # ======================================================================
+    def _manual_steps(self, i: int, ctx: RunContext) -> Tuple[bool, bool, float]:
+        """這一點之前要人調的都問過一次（同一段外圈只問一次）。
+        → (可以量了, 有問過, 調完要再等幾秒)；等的時候被停止 / 退回 → 不能量。"""
+        mi = self.plan.multi_index(i)
+        settle, asked = 0.0, False
+        for s in self.steps:
+            at = mi[:int(s.get("depth") or 0)]
+            if self._step_at.get(s["id"]) == at:
+                continue
+            self._step_at.pop(s["id"], None)     # 開始問就算動過：退回上一段會再問一次
+            if not self._ask(s, i, mi, ctx):
+                return False, True, 0.0
+            self._step_at[s["id"]] = at
+            asked, settle = True, max(settle, float(s.get("settle") or 0.0))
+        return True, asked, settle
+
+    def _ask(self, s: Dict[str, Any], i: int, mi: Tuple[int, ...], ctx: RunContext) -> bool:
+        """停下來等人調好；等的時候一直量（不存檔），調的人看得到曲線怎麼動。"""
+        name, unit = str(s.get("name") or ""), str(s.get("unit") or "")
+        k = s.get("axis")
+        axis = self.plan.axes[k] if k is not None else None
+        want = float(axis.values[mi[k]]) * axis.display_scale if axis is not None else s.get("value")
+        if want is None:
+            want = self._step_last.get(s["id"])
+        goal = f"{name}調到 {want:.6g} {unit}".rstrip() if name and want is not None else f"調整{name}" if name else ""
+        text = "，".join(x for x in (goal, str(s.get("prompt") or "")) if x) or "停在這裡等你處理"
+        info = {"run_id": self.run_id, "index": i, "id": s["id"], "name": name, "unit": unit, "text": text}
+        t0 = time.monotonic()
+        self._set_state(State.PAUSED)
+        self.bus.log(f"✋ 第 {i + 1} 點，人工步驟：{text}。好了按「調好了，繼續」", "warning")
+        self.bus.publish("manual.step", active=True, value=want, prompt=str(s.get("prompt") or ""), **info)
+        preview, due, got = bool(s.get("preview", True)), 0.0, None
+        try:
+            while self.state == State.PAUSED and not self._stop.is_set() and not self._rollback:
+                wait = max(0.0, min(0.1, due - time.monotonic())) if preview else 0.1
+                try:
+                    cmd, arg = self._cmds.get(timeout=wait) if wait else self._cmds.get_nowait()
+                except queue.Empty:
+                    if preview and time.monotonic() >= due:
+                        preview = self._preview(i, ctx)
+                        due = time.monotonic() + PREVIEW_EVERY_S
+                    continue
+                if cmd == Cmd.STEP_DONE:
+                    value, step = arg
+                    if step in ("", s["id"]):
+                        got = value if value is not None and math.isfinite(value) else None
+                        self._set_state(State.RUNNING)
+                else:
+                    self._handle_global(cmd, arg)          # 「繼續」= 就是建議的值
+        finally:
+            took = time.monotonic() - t0
+            md = self.dataset.metadata
+            md["paused_seconds"] = round(float(md.get("paused_seconds", 0.0)) + took, 3)
+        done = not self._stop.is_set() and not self._rollback
+        if self._rollback and self.state == State.PAUSED:
+            self._set_state(State.RUNNING)       # 停下來是因為這個步驟，不是使用者按暫停：退回後接著做
+        value = got if got is not None else want
+        if done and name and value is None:
+            self.bus.log(f"⚠️ {name}沒有填實際的值，資料裡會是空的", "warning")
+        elif done and name:
+            self._record_step(s, i, mi, ctx, axis, float(value), want, took)
+        self.bus.publish("manual.step", active=False, done=done, value=value if done else None,
+                         axis=k if done and k == 0 else None, step=mi[0] if done and k == 0 else None, **info)
+        return done
+
+    def _record_step(self, s, i: int, mi, ctx: RunContext, axis, value: float, want, took: float) -> None:
+        """把實際調到的值寫進資料：最外圈的掃描軸直接改軸上那一格；其他用同名的純量通道；開始前調的跟手動參數一起存。"""
+        name, unit = s["name"], str(s.get("unit") or "")
+        self._step_last[s["id"]] = value
+        md = self.dataset.metadata
+        if s.get("channel"):
+            self._step_values[s["channel"]] = value
+        elif axis is not None:
+            axis.values[mi[s["axis"]]] = value / axis.display_scale      # Dataset 的軸是同一個陣列
+            ctx.setpoints = self.plan.setpoints(i)
+            self._last_applied[axis.name] = ctx.setpoints[axis.name]
+            md["sweep"][s["axis"]].update(first=float(axis.values[0]), last=float(axis.values[-1]))
+        else:
+            rows = md.setdefault("manual", [])
+            rows[:] = [r for r in rows if r.get("name") != name] + [{"name": name, "value": value, "unit": unit}]
+        md.setdefault("manual_steps", []).append(
+            {"point": i, "name": name, "value": value, "unit": unit, "planned": want, "waited_s": round(took, 1),
+             "time": _dt.datetime.now().isoformat(timespec="seconds")})
+        self.bus.log(f"✋ {name} = {value:.6g} {unit}".rstrip() + "，繼續量測")
+
+    def _preview(self, i: int, ctx: RunContext) -> bool:
+        """量一筆只給人看的。→ 要不要繼續邊等邊量。"""
+        t0 = time.monotonic()
+        ctx.preview = True
+        try:
+            data = self.procedure.measure(ctx)
+        except Exception as e:  # noqa: BLE001 — 只是給人看的：停掉，不影響接下來的量測
+            self.bus.log(f"⚠️ 等待調整時量不到曲線（{e}），先不更新", "warning")
+            self.procedure.on_error(ctx, e)
+            return False
+        finally:
+            ctx.preview = False
+        self.bus.publish("point.shot", run_id=self.run_id, index=i, setpoints=dict(ctx.setpoints), shot=data,
+                         preview=True)
+        return time.monotonic() - t0 <= PREVIEW_LIMIT_S
+
+    # ======================================================================
     # 量測
     # ======================================================================
     def _shot(self, i: int, ctx: RunContext) -> Optional[Dict[str, Any]]:
@@ -450,6 +581,7 @@ class Runner:
         while True:
             try:
                 data = self.procedure.measure(ctx)
+                data.update(self._step_values)
                 self.bus.publish("point.shot", run_id=self.run_id, index=i, setpoints=dict(ctx.setpoints), shot=data)
                 return data
             except Exception as e:  # noqa: BLE001

@@ -14,10 +14,12 @@ from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtCore import Qt
 
 from ....analysis import batch
+from ....analysis.leak import LeakCal
 from ....core.errors import LabControlError
 from ....core.units import parse_quantity
 from ....data.dataset import Dataset
 from ....data.readers.readers import open_dataset
+from ....paths import lab_path
 from .. import theme
 from ..worker import run_bg
 
@@ -27,6 +29,8 @@ VIEWS: Dict[str, Tuple[Tuple[str, Tuple[str, ...]], ...]] = {
     "pulse": (("零點相距", ("gap",)), ("零點位置（相對載波）", ("z1_re", "z2_re")), ("零點虛部", ("z1_im", "z2_im")), ("載波上的 |S|", ("s0",))),
     "zeros": (("零點相距", ("gap",)), ("零點位置", ("z1_re", "z2_re")), ("零點虛部", ("z1_im", "z2_im")), ("極點相距", ("pole_gap",)),
               ("極點位置", ("p1_re", "p2_re")), ("極點虛部", ("p1_im", "p2_im")), ("谷底頻率", ("dip_f",)), ("谷底 |S21|", ("dip_db",))),
+    "four": (("同調輸入最多吸收", ("absorb",)), ("吸收最多的頻率", ("best_f",)), ("只從一邊輸入的吸收", ("one_a", "one_b")),
+             ("輸入功率比", ("ratio",)), ("輸入相位差", ("phase",)), ("det S 零點相距", ("gap",)), ("det S 零點中心虛部", ("center_im",))),
     "comb": (("梳齒間隔", ("spacing",)), ("梳齒根數", ("teeth",)), ("最強譜線功率", ("top_dbm",)), ("總功率", ("total_dbm",))),
 }
 _FILES = "Lab Control 量測檔 (*.nc *.h5 *.hdf5);;所有檔案 (*)"
@@ -41,6 +45,7 @@ class BatchWindow(QtWidgets.QDialog):
         self.resize(1180, 760)
         self.ds: Optional[Dataset] = None
         self.ref: Optional[Dataset] = None
+        self.leak: Optional[LeakCal] = None
         self.table: Optional[batch.Table] = None
         self.law: Optional[batch.PowerLaw] = None
         self._row: Optional[int] = None
@@ -84,6 +89,9 @@ class BatchWindow(QtWidgets.QDialog):
         form.addRow("跟著谷底 ±", self.follow)
         self.ref_file = self._file_row(form, "沒有 YIG 的檔", self.load_ref, "選檔…")
         self.ref_file.setPlaceholderText("可不填；磁場移開、其他設定相同量的")
+        self.leak_file = self._file_row(form, "漏訊校正", self.load_leak, "選檔…", "漏訊校正 (*.npz)", lab_path("ep", "leak"))
+        self.leak_file.setPlaceholderText("可不填；即時圖「漏訊校正」存的檔")
+        self.leak_file.setToolTip("擬合前先扣掉循環器漏訊；沒扣時零點的位置不可信")
         self.form = form
 
         row = QtWidgets.QHBoxLayout()
@@ -145,7 +153,8 @@ class BatchWindow(QtWidgets.QDialog):
         if path:
             self.load(path)
 
-    def _file_row(self, form: QtWidgets.QFormLayout, label: str, fn, button: str) -> QtWidgets.QLineEdit:
+    def _file_row(self, form: QtWidgets.QFormLayout, label: str, fn, button: str, kinds: str = _FILES,
+                  folder: Optional[Path] = None) -> QtWidgets.QLineEdit:
         row = QtWidgets.QHBoxLayout()
         e = QtWidgets.QLineEdit()
         e.editingFinished.connect(lambda: fn(e.text()))
@@ -153,8 +162,8 @@ class BatchWindow(QtWidgets.QDialog):
         b.setAutoDefault(False)
 
         def pick() -> None:
-            start = str(Path(e.text() or self.file.text() or ".").parent)
-            p, _ = QtWidgets.QFileDialog.getOpenFileName(self, f"選{label}", start, _FILES)
+            start = str(folder if folder is not None and not e.text() else Path(e.text() or self.file.text() or ".").parent)
+            p, _ = QtWidgets.QFileDialog.getOpenFileName(self, f"選{label}", start, kinds)
             if p:
                 fn(p)
         b.clicked.connect(pick)
@@ -174,7 +183,8 @@ class BatchWindow(QtWidgets.QDialog):
         except Exception as e:  # noqa: BLE001 — 任何讀不懂的檔都只是說明原因
             self._say(f"⚠ 讀不了這個檔：{e}", True)
             return
-        use = [c for c in ds.channels if batch.methods_for(c)]
+        names = [c.name for c in ds.channels]
+        use = [c for c in ds.channels if batch.methods_for(c, names)]
         if not use or not ds.axes or not ds.records:
             self._say("⚠ 這個檔沒有掃描的 S21、時域波形或頻譜，不能整批分析", True)
             return
@@ -206,17 +216,31 @@ class BatchWindow(QtWidgets.QDialog):
                 return
         self.ref_file.setText(path)
 
+    def load_leak(self, path: str) -> None:
+        path = str(path).strip()
+        self.leak = None
+        if path:
+            try:
+                self.leak = LeakCal.load(path)
+            except LabControlError as e:
+                self._say(f"⚠ {e}", True)
+                return
+            self._say(f"漏訊校正：{self.leak.summary()}")
+        self.leak_file.setText(path)
+
     def _channel_changed(self) -> None:
         if self.ds is None or not self.channel.currentData():
             return
-        self._fill(self.method, [(batch.METHODS[m], m) for m in batch.methods_for(self.ds.channel(self.channel.currentData()))])
+        self._fill(self.method, [(batch.METHODS[m], m) for m in batch.methods_for(self.ds.channel(self.channel.currentData()),
+                                                                                      [c.name for c in self.ds.channels])])
         self._method_changed()
 
     def _method_changed(self) -> None:
         m = self.method.currentData()
-        for w, on in ((self.model, m == "decay"), (self.band, m == "zeros"), (self.follow, m == "zeros")):
+        for w, on in ((self.model, m == "decay"), (self.band, m == "zeros"), (self.follow, m in ("zeros", "four"))):
             self.form.setRowVisible(w, on)
         self.form.setRowVisible(self._rows[self.ref_file], m in ("decay", "pulse"))
+        self.form.setRowVisible(self._rows[self.leak_file], m == "zeros")
         self._fill(self.view, [(n, keys) for n, keys in VIEWS.get(m, ())])
         self.table = None
         self._axis_changed()
@@ -257,6 +281,8 @@ class BatchWindow(QtWidgets.QDialog):
                     raise batch.BatchFailed("頻率範圍要寫成「起點 終點 單位」，例如 5.018 5.024 GHz")
                 lo, hi = sorted(parse_quantity(f"{w} {unit}", "Hz") for w in words)
                 out["band"] = (lo, hi)
+            out["leak"] = self.leak
+        if m in ("zeros", "four"):
             if self.follow.text().strip():
                 out["follow"] = parse_quantity(self.follow.text(), "MHz")
         elif m in ("decay", "pulse"):
@@ -386,7 +412,7 @@ class BatchWindow(QtWidgets.QDialog):
         if ok.any():
             self.row_plot.plot(x[ok] * k, shown(fit[ok]), name="擬合", pen=pg.mkPen(theme.c("orange"), width=2))
         self.row_plot.setLabel("bottom", label)
-        self.row_plot.setLabel("left", "振幅" if time_like else "功率 (dBm)" if t.method == "comb" else "|S| (dB)")
+        self.row_plot.setLabel("left", "振幅" if time_like else "功率 (dBm)" if t.method == "comb" else "|det S| (dB)" if t.method == "four" else "|S| (dB)")
 
     # ---- 其他檢查、匯出 ----------------------------------------------------------------------------
     def fit_law(self) -> None:

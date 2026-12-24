@@ -153,8 +153,27 @@ def _residual_fn(model: str, x: np.ndarray, y: np.ndarray, w: Optional[np.ndarra
     return fn
 
 
+def _jac_fn(model: str, x: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
+    """自由模型的微分（算式）：比數值微分快約 10 倍，也比較容易收斂到底。"""
+    order = {"free_2_2": 2, "free_1_1": 1}[model]
+    powers = np.stack([x ** k for k in range(order, -1, -1)], axis=1)
+
+    def fn(p: np.ndarray) -> np.ndarray:
+        t, num, den = unpack(model, p)
+        base = np.exp(1j * t * x) / np.polyval(den, x)
+        s = base * np.polyval(num, x)
+        da = base[:, None] * powers                                     # 對分子係數
+        db = -(s * base * np.exp(-1j * t * x))[:, None] * powers[:, 1:]    # 對分母係數（首項固定 1）
+        d = np.empty((x.size, p.size), complex)
+        d[:, 0] = 1j * x * s
+        both = np.concatenate([da, db], axis=1)
+        d[:, 1::2], d[:, 2::2] = both, 1j * both                        # 實部、虛部
+        return np.concatenate([d.real, d.imag])
+    return fn
+
+
 def _lsq(model: str, p0: np.ndarray, x: np.ndarray, y: np.ndarray, max_nfev: int,
-         w: Optional[np.ndarray] = None):
+         w: Optional[np.ndarray] = None, exact: bool = False):
     from scipy.optimize import least_squares
 
     fn = _residual_fn(model, x, y, w)
@@ -165,7 +184,7 @@ def _lsq(model: str, p0: np.ndarray, x: np.ndarray, y: np.ndarray, max_nfev: int
     try:
         with np.errstate(all="ignore"):
             res = least_squares(fn, p0, method="lm", x_scale="jac", max_nfev=max_nfev, xtol=1e-12, ftol=1e-12,
-                                gtol=1e-12)
+                                gtol=1e-12, jac=_jac_fn(model, x) if exact else "2-point")
     except Exception:  # noqa: BLE001 - 一個起點失敗不影響其他起點
         return None
     if not np.all(np.isfinite(res.x)):
@@ -186,8 +205,8 @@ def _cov(res, m: int) -> Optional[np.ndarray]:
 
 
 def fit_free(x: np.ndarray, y: np.ndarray, n_starts: int = 4, max_nfev: int = 4000,
-             seed: int = 0) -> Optional[ModelFit]:
-    """自由 2/2 模型，多起點。"""
+             seed: int = 0, exact: bool = False) -> Optional[ModelFit]:
+    """自由 2/2 模型，多起點。exact：微分用算式（max_nfev 只算疊代次數）。"""
     t_edge = edge_phase_slope(x, y)
     cands: List[Tuple[float, np.ndarray, np.ndarray, str]] = []
     # t 掃描（每個 t 都是線性問題）
@@ -211,7 +230,7 @@ def fit_free(x: np.ndarray, y: np.ndarray, n_starts: int = 4, max_nfev: int = 40
         results.append((f"perturbed{len(results)}", base * (1 + 0.05 * rng.standard_normal(base.size))))
     fits = []
     for tag, p0 in results[:max(n_starts, 1)]:
-        res = _lsq("free_2_2", p0, x, y, max_nfev)
+        res = _lsq("free_2_2", p0, x, y, max_nfev, exact=exact)
         if res is not None:
             fits.append((tag, res))
     if not fits:
@@ -253,11 +272,11 @@ def fit_restricted(model: str, free: ModelFit, max_nfev: int = 4000) -> Optional
                     float(best.cost), _cov(best, 2 * len(x)))
 
 
-def fit_one_one(x: np.ndarray, y: np.ndarray, max_nfev: int = 4000) -> Optional[ModelFit]:
+def fit_one_one(x: np.ndarray, y: np.ndarray, max_nfev: int = 4000, exact: bool = False) -> Optional[ModelFit]:
     t = edge_phase_slope(x, y)
     num, den, _ = levy(x, y, t, order=1)
     p0 = np.array([t] + _cplx(num[0]) + _cplx(num[1]) + _cplx(den[1]))
-    res = _lsq("free_1_1", p0, x, y, max_nfev)
+    res = _lsq("free_1_1", p0, x, y, max_nfev, exact=exact)
     if res is None:
         return None
     return ModelFit("free_1_1", res.x, x, y, bool(res.status > 0), int(res.nfev), str(res.message),

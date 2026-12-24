@@ -140,6 +140,8 @@ class Experiment:
             output = None                      # 模擬模式：不逐點備份、不分段存檔
         writers = [HDF5Writer(output.raw_path)] if (output and output.raw_path) else []
         meta = {"experiment": {k: v for k, v in self.config.items() if not k.startswith("_")}}
+        if self.config.get("manual"):
+            meta["manual"] = copy.deepcopy(self.config["manual"])      # 1.0.45：手動參數（人工步驟的實際值也加進來）
         if output:
             meta["output"] = {"folder": str(output.folder), "file_name": output.file_name}
         hooks = [build_hook(h) for h in self.hook_configs]

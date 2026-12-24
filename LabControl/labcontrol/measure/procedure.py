@@ -30,6 +30,7 @@ class RunContext:
     setpoints: Dict[str, float] = field(default_factory=dict)
     dataset: Optional["Dataset"] = None
     shared: Dict[str, Any] = field(default_factory=dict)   # 程序與 hooks 之間共享的暫存
+    preview: bool = False                                  # 1.0.45：人工步驟邊等邊量的曲線，不會存檔
 
     def log(self, msg: str, level: str = "info") -> None:
         self.station.bus.log(msg, level)

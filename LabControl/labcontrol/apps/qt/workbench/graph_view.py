@@ -20,7 +20,8 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import QPointF, QRectF, Qt
 
 from ....scheme import Block
-from ....scheme.compile import format_duration
+from ....scheme.catalog import MANUAL, REPEAT
+from ....scheme.compile import format_duration, loop_name, repeat_count, step_name
 from ....scheme.graph import BODY, NEXT, START, GraphError
 from ....settings import setting
 from .. import theme
@@ -434,9 +435,17 @@ def measure_details(st: Dict[str, Any], kind: str, traces: Any = (), time_traces
 
 
 def t_is_repeat(b: Block) -> bool:
-    from ....scheme.catalog import REPEAT
-
     return b.target == REPEAT
+
+
+def _describe_manual(b: Block) -> Tuple[str, str, str, str]:
+    name = step_name(b)
+    if b.is_loop:
+        n = b.sweep_values_count()
+        sub = f"{name}\n{_fmt(b.start)} → {_fmt(b.stop)} {b.unit} · {n} 個值，每個停下來等人調"
+        return "手動掃描", sub + (f"\n{b.prompt}" if b.prompt else ""), "✋ 迴圈 ⟲", "param"
+    goal = f"{name}{f' = {_fmt(b.value)} {b.unit}' if b.value is not None else '：調好後填值'}" if name else ""
+    return "人工步驟", "\n".join(x for x in (goal, b.prompt) if x) or "停下來等人，按「繼續」再量", "✋ 停一下", "param"
 
 
 def describe(doc: WorkbenchDoc, nid: str, b: Optional[Block]) -> Tuple[str, str, str, str]:
@@ -447,10 +456,10 @@ def describe(doc: WorkbenchDoc, nid: str, b: Optional[Block]) -> Tuple[str, str,
     if b is None:
         return "?", "", "", "wait"
     if b.kind == "set" and t_is_repeat(b):
-        from ....scheme.compile import repeat_count
-
         sub = f"{repeat_count(b)} 次" + (f" · 每次之間等 {_fmt(b.settle)} s" if b.settle else "")
         return "重複", sub + "\n括號裡的方塊再做 N 次", "迴圈 ⟲", "param"
+    if b.kind == "set" and b.target == MANUAL:
+        return _describe_manual(b)
     if b.kind == "set":
         t = cat.target(b.target)
         name = t.short if t else (b.target or "（未選目標）")
@@ -484,12 +493,12 @@ def describe(doc: WorkbenchDoc, nid: str, b: Optional[Block]) -> Tuple[str, str,
             return "Data（背景）", f"主量測完成後量一次背景\n{name}", "存檔", "save"
         extra = next((e for e in getattr(r, "extras", []) or [] if e["block"] == b.id), None)
         if extra is not None:
-            names = "、".join(lp.target.short for lp in r.loops[:extra["depth"]])
+            names = "、".join(loop_name(lp) for lp in r.loops[:extra["depth"]])
             fmts = "+".join(extra["formats"]) or "未選格式"
             sub = (f"每個{names}值存一個檔" if extra["depth"] else "整個量測一個檔") + f"\n{extra['file_name']}（{fmts}）"
             return "Data（額外）", sub, "存檔", "save"
         if r.save is not None and r.save.id == b.id and r.split_depth:
-            names = "、".join(lp.target.short for lp in r.loops[:r.split_depth])
+            names = "、".join(loop_name(lp) for lp in r.loops[:r.split_depth])
             sub = f"每次{names}走一步存一個檔\n共 {getattr(r, 'n_files_main', 0) or r.n_files} 個檔（點一下設定命名）"
         else:
             sub = "整個量測存成一個檔\n檔名與格式見下面「檔案設置」"
@@ -927,9 +936,11 @@ class FlowView(QtWidgets.QGraphicsView):
             sub = m.addMenu(f"{title_prefix}：量測")
             for mm in have:
                 sub.addAction(f"{mm.head} · {mm.label}", lambda mm=mm: add({"kind": "measure", "instrument": mm.ref}))
-        from ....scheme.catalog import REPEAT
-
         m.addAction(f"{title_prefix}：🔁 重複 N 次", lambda: add({"kind": "set", "target": REPEAT, "mode": "sweep"}))
+        m.addAction(f"{title_prefix}：✋ 人工步驟（停下來等人調）",
+                    lambda: add({"kind": "set", "target": MANUAL, "mode": "fixed"}))
+        m.addAction(f"{title_prefix}：✋ 手動掃描（YIG 高度…）",
+                    lambda: add({"kind": "set", "target": MANUAL, "mode": "sweep"}))
         m.addAction(f"{title_prefix}：Data（分檔點）", lambda: add({"kind": "save"}))
         m.addAction(f"{title_prefix}：等待", lambda: add({"kind": "wait"}))
         m.addAction(f"{title_prefix}：去背（主數據 ÷ 背景 → _debg）", lambda: add({"kind": "debg"}))

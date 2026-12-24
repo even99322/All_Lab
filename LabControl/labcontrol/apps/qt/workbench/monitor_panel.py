@@ -30,6 +30,7 @@ from ..live.traces import (FORMATS, TIME_FORMATS, FormatBar, TracePlots, is_pola
                            view_data, x_kind)
 from ....measure.conditions import TriggerSpec
 from ..worker import start_thread
+from .dialogs import read_number
 from .heat_cuts import HeatView
 
 STATE_TEXT = {"idle": ("待機", "#868e96"), "preparing": ("準備中", "#1971c2"), "running": ("量測中", "#2b8a3e"),
@@ -50,6 +51,8 @@ class MonitorPanel(QtWidgets.QWidget):
     open_reader = pyqtSignal(object, bool, object)     # paths, split, 寵物經驗值資訊
     #: 1.0.36：在監控視窗改了條件觸發（開關 / 條件…）→ 主視窗寫回方案
     triggers_edited = pyqtSignal(object)
+    #: 畫了新的一條曲線：(這一筆的數據, 通道)。主視窗的即時圖跟著更新（量測中它自己不能讀儀器）
+    drawn = pyqtSignal(object, object)
 
     def __init__(self, station: Station, parent=None, bus=None) -> None:
         super().__init__(parent)
@@ -137,10 +140,39 @@ class MonitorPanel(QtWidgets.QWidget):
         row.addWidget(self.state)
         lay.addLayout(row)
         self.b_start.clicked.connect(self.start_requested.emit)
-        self.b_pause.clicked.connect(lambda: self.runner and self.runner.toggle_pause())
+        self.b_pause.clicked.connect(self._pause_clicked)
         self.b_back.clicked.connect(lambda: self.runner and self.runner.rollback())
         self.b_stop.clicked.connect(self._stop)
         self.chk_manual.toggled.connect(self._on_manual)
+
+        # 1.0.45：人工步驟——量到這裡停下來等人調好（YIG 高度…），填實際調到的值再繼續
+        self.step_bar = QtWidgets.QFrame()
+        self.step_bar.setObjectName("monitorStep")
+        theme.on_change(self.step_bar, lambda w: w.setStyleSheet(
+            f"#monitorStep{{{theme.tint('warn', padding='6px 8px')}}} #monitorStep QLabel{{background:transparent;}}"))
+        sb = QtWidgets.QHBoxLayout(self.step_bar)
+        sb.setContentsMargins(0, 0, 0, 0)
+        self.step_text = QtWidgets.QLabel()
+        self.step_text.setWordWrap(True)
+        self.step_text.setTextFormat(Qt.TextFormat.RichText)
+        self.step_value = QtWidgets.QLineEdit()
+        self.step_value.setObjectName("monitorStepValue")
+        self.step_value.setMaximumWidth(110)
+        self.step_value.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.step_value.setPlaceholderText("實際值")
+        self.step_value.setToolTip("實際調到多少，跟數據一起存（Enter = 調好了，繼續）")
+        self.step_unit = QtWidgets.QLabel()
+        self.b_step = QtWidgets.QPushButton("✅ 調好了，繼續")
+        self.b_step.setObjectName("monitorStepDone")
+        sb.addWidget(self.step_text, 1)
+        for w in (self.step_value, self.step_unit, self.b_step):
+            sb.addWidget(w)
+        self.b_step.clicked.connect(self._step_done)
+        self.step_value.returnPressed.connect(self._step_done)
+        self.step_bar.setVisible(False)
+        self._step: Optional[Dict[str, Any]] = None
+        self.bridge.on("manual.step", self._on_step)
+        lay.addWidget(self.step_bar)
 
         self.manual_row = QtWidgets.QWidget()
         mr = QtWidgets.QHBoxLayout(self.manual_row)
@@ -300,6 +332,52 @@ class MonitorPanel(QtWidgets.QWidget):
         self.runner = exp.create_runner(output, manual=self.chk_manual.isChecked())
         self._own_run_id = self.runner.run_id
         self.runner.start()
+
+    def _pause_clicked(self) -> None:
+        if self._step is not None:             # 停在人工步驟：「繼續」就是調好了
+            self._step_done()
+        elif self.runner is not None:
+            self.runner.toggle_pause()
+
+    # ---- 1.0.45 人工步驟 ----------------------------------------------------------------------
+    def _on_step(self, p: Dict[str, Any]) -> None:
+        if not p.get("active"):
+            self._hide_step()
+            return
+        self._step = p
+        name, unit, v = str(p.get("name") or ""), str(p.get("unit") or ""), p.get("value")
+        self.step_text.setText(f"✋ <b>第 {int(p.get('index', 0)) + 1} 點，{_esc(str(p.get('text') or '等你處理'))}</b>")
+        self.step_value.setText("" if v is None else f"{float(v):.9g}")
+        self.step_value.setVisible(bool(name))
+        self.step_unit.setText(unit)
+        self.step_unit.setVisible(bool(name and unit))
+        self.b_step.setEnabled(True)
+        self.step_bar.setVisible(True)
+        if name:
+            self.step_value.setFocus()
+            self.step_value.selectAll()
+        from ..sound import play
+
+        play("chime", 2)
+        QtWidgets.QApplication.alert(self.window())
+
+    def _step_done(self) -> None:
+        if self._step is None or self.runner is None or not self.b_step.isEnabled():
+            return
+        text, value = self.step_value.text().strip(), None
+        if self._step.get("name") and text:
+            value = read_number(text)
+            if value is None:
+                self._log(f"⚠️ {self._step['name']}要填數字（現在是「{text}」）")
+                self.step_value.setFocus()
+                self.step_value.selectAll()
+                return
+        self.b_step.setEnabled(False)          # 等量測端回應；同一個步驟不會送兩次
+        self.runner.step_done(value, str(self._step.get("id") or ""))
+
+    def _hide_step(self) -> None:
+        self._step = None
+        self.step_bar.setVisible(False)
 
     def _stop(self) -> None:
         if self.runner is not None and self.runner.is_active:
@@ -559,6 +637,8 @@ class MonitorPanel(QtWidgets.QWidget):
     def _on_state(self, p: Dict[str, Any]) -> None:
         if self.runner is not None and hasattr(self.runner, "state_value"):
             self.runner.state_value = p["state"]
+        if p["state"] != "paused":
+            self._hide_step()
         self._set_state(p["state"])
 
     def _on_started(self, p: Dict[str, Any]) -> None:
@@ -662,7 +742,7 @@ class MonitorPanel(QtWidgets.QWidget):
         if not queue:
             return
         t0 = time.perf_counter()
-        for p in queue[:-1]:                 # 沒畫到的幾筆：熱圖那一欄照樣填，不重畫
+        for p in [q for q in queue[:-1] if not q.get("preview")]:     # 沒畫到的幾筆：熱圖那一欄照樣填，不重畫
             try:
                 self._draw(p["shot"], p["index"], p.get("setpoints", {}), render=False)
             except Exception:  # noqa: BLE001
@@ -694,9 +774,12 @@ class MonitorPanel(QtWidgets.QWidget):
                 it.setText(1, f"最低 {db[k]:.2f} dB{xs}")
             else:
                 it.setText(1, f"{complex(arr).real:.6g}" if np.iscomplexobj(arr) else f"{float(arr):.6g}")
-        self._draw(shot, p["index"], p.get("setpoints", {}))
+        self._draw(shot, p["index"], p.get("setpoints", {}), heat=not p.get("preview"))
+        self.drawn.emit(shot, getattr(getattr(self, "for_ds", None), "channels", []))
 
-    def _draw(self, shot: Dict[str, Any], index: int, setpoints: Dict[str, float], render: bool = True) -> None:
+    def _draw(self, shot: Dict[str, Any], index: int, setpoints: Dict[str, float], render: bool = True,
+              heat: bool = True) -> None:
+        """heat=False：等人調的時候邊等邊量的曲線（不是數據），不填進影像。"""
         if self.show_ch is None or self.show_ch not in shot or self.x is None:
             return
         ds = getattr(self, "for_ds", None)
@@ -716,9 +799,9 @@ class MonitorPanel(QtWidgets.QWidget):
             self.traces.update_data(title, self.x, data, getattr(self, "x_unit", "Hz"), axes)
             if self._trig_spec is not None and not self._ovl:
                 self._draw_overlays()
-        y = self._heat_fn()(np.asarray(shot[self.show_ch]))
-        if self.heat is None or self.runner is None:
+        if self.heat is None or self.runner is None or not heat:
             return
+        y = self._heat_fn()(np.asarray(shot[self.show_ch]))
         mi = self.runner.plan.multi_index(index)
         j, outer = mi[-1], tuple(mi[:-1])
         if outer != self.outer_key:
