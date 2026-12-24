@@ -14,6 +14,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -101,10 +102,22 @@ def run_lmstat(server: str, exe: Optional[str] = None, timeout: float = 30.0) ->
     return {"text": last, "server": server}
 
 
+def device_key() -> str:
+    """v3.9.6：這台電腦的回報憑證（Hub 1.0.82 起，站長在控制台核准）；第一次用時產生，存在 update.json。"""
+    k = str(updater.load_conf().get("device_key") or "")
+    if not k.startswith("r_"):
+        updater.save_conf(device_key="r_" + secrets.token_urlsafe(24))
+        k = str(updater.load_conf().get("device_key") or "")            # 存不進去就不用憑證（不要每次換一組）
+    return k
+
+
 def _open(hub: str, path: str, payload: Dict, timeout: float) -> Dict:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     req = urllib.request.Request(f"{hub}{path}", data=json.dumps(payload).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "HFSSTool"})
+    key = device_key()
+    if key:
+        req.add_header("X-QEL-Device-Key", key)
     with opener.open(req, timeout=timeout) as r:
         body = r.read()
     try:

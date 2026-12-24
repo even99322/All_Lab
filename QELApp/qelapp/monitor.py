@@ -23,9 +23,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__
 from .config import home
@@ -319,9 +320,22 @@ def run_lmstat(server: str, exe: Optional[str] = None, timeout: float = 30.0) ->
     return {"text": last, "server": server}
 
 
-def _post(url: str, body: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+def device_key() -> str:
+    """這台電腦的回報憑證（0.3.12）：跟內嵌的流量監看用同一個檔案。"""
+    _netmeter_path()
+    from netmeter import config as nm_config
+
+    return nm_config.device_key(home() / "netmeter")
+
+
+def _post(url: str, body: Dict[str, Any], timeout: float, token: str = "") -> Dict[str, Any]:
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": f"QELApp/{__version__}"})
+    key = device_key()
+    if key:
+        req.add_header("X-QEL-Device-Key", key)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
     with _NO_PROXY.open(req, timeout=timeout) as r:
         raw = r.read()
     try:
@@ -337,6 +351,55 @@ def identity() -> Dict[str, str]:
     except Exception:  # noqa: BLE001
         user = os.environ.get("USERNAME", "")
     return {"host": socket.gethostname(), "user": user, "version": version_tag()}
+
+
+class DeviceEnroll:
+    """0.3.12：登入後用帳號告訴 Hub「這台的回報是我們的」（Hub 1.0.82 起；舊 Hub 沒有這個網址，之後再試）。
+
+    who() → (Hub 位址清單, 登入 token)。每次登入送成功一次就好；失敗的話隔 every 秒再試。"""
+
+    def __init__(self, who: Callable[[], Tuple[List[str], str]], every: float = 600.0) -> None:
+        self.who, self.every = who, every
+        self.done_for = ""
+        self._next = 0.0
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._main, name="qel-enroll", daemon=True)
+            self._thread.start()
+
+    def stop(self, wait: float = 1.0) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(wait)
+
+    def once(self) -> bool:
+        hubs, token = self.who()
+        key = device_key()
+        if not token or not key or token == self.done_for or time.time() < self._next:
+            return False
+        self._next = time.time() + self.every
+        for h in hubs:
+            try:
+                _post(h.rstrip("/") + "/api/platform/device-key", {"key": key, "host": socket.gethostname()}, 8.0, token)
+            except urllib.error.HTTPError:                # 舊 Hub（404）、登入過期、被站長停用：換下一輪再試
+                return False
+            except (OSError, ValueError):
+                continue
+            self.done_for, self._next = token, 0.0
+            return True
+        return False
+
+    def _main(self) -> None:
+        self._stop.wait(3)
+        while not self._stop.is_set():
+            try:
+                self.once()
+            except Exception:  # noqa: BLE001
+                log.exception("登記回報憑證")
+            self._stop.wait(20)
 
 
 class HfssMonitor:

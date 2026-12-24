@@ -142,8 +142,10 @@ def _main_nets(st: Any) -> List[str]:
         return ["192.168.50.0/24"]
 
 
-def on_report(st: Any, did: str, b: Dict[str, Any], ip: str) -> Dict[str, Any]:
-    """流量監看回報：判斷在哪一間實驗室；代讀電腦 → 收路由器的數字、給它路由器帳密。回傳要加進回應的東西。"""
+def on_report(st: Any, did: str, b: Dict[str, Any], ip: str, trusted: bool = False) -> Dict[str, Any]:
+    """流量監看回報：判斷在哪一間實驗室；代讀電腦 → 收路由器的數字、給它路由器帳密。回傳要加進回應的東西。
+
+    trusted（1.0.82）：這台的回報憑證是站長核准可以代讀的，代讀的部分只處理這種。"""
     gw = b.get("gw") if isinstance(b.get("gw"), dict) else {}
     gmac, gip = norm_mac(gw.get("mac")), _s(gw.get("ip"), 60)
     main_nets = _nets(_main_nets(st))
@@ -195,7 +197,7 @@ def on_report(st: Any, did: str, b: Dict[str, Any], ip: str) -> Dict[str, Any]:
                         st.extra["gateways"][gmac] = sid
                 pw = st.secret_get(f"site:{sid}:password")
                 r = c.get("router") or {}
-                if r.get("host") and pw and site == sid:
+                if trusted and r.get("host") and pw and site == sid:
                     out["collect"] = {"site": sid, "kind": r.get("kind", "asus"), "host": r["host"],
                                       "user": r.get("user") or "admin", "password": pw, "port": r.get("port") or 0,
                                       "ssl": bool(r.get("ssl"))}
@@ -203,9 +205,9 @@ def on_report(st: Any, did: str, b: Dict[str, Any], ip: str) -> Dict[str, Any]:
             pc["site"] = site if site in ("main",) or site in sites(st) else ""
             pc["site_why"] = why if pc["site"] else f"判斷不出在哪一間（經 {ip} 回報）"
         sr = b.get("site_router") if isinstance(b.get("site_router"), dict) else None
-        if sr and sr.get("site") in sites(st) and sites(st)[sr["site"]].get("collector") == did:
+        if trusted and sr and sr.get("site") in sites(st) and sites(st)[sr["site"]].get("collector") == did:
             _site_router(st, sr["site"], sr)
-        coll = next((sid for sid, c in sites(st).items() if c.get("collector") == did and sid == site), "")
+        coll = next((sid for sid, c in sites(st).items() if trusted and c.get("collector") == did and sid == site), "")
         subnets: List[str] = []
         for n in _main_nets(st) + [n for c in sites(st).values() for n in c.get("subnets") or []]:
             if n not in subnets:

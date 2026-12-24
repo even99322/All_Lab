@@ -115,6 +115,23 @@ def write_extra(name: str, obj: Dict[str, Any]) -> None:
         pass
 
 
+def device_key(folder: Optional[Path] = None) -> str:
+    """這台電腦的回報憑證（Hub 1.0.82 起；device_key.json）：第一次用時產生，存不進去就不用憑證。"""
+    import secrets
+
+    p = (folder or data_dir()) / "device_key.json"
+    k = str(_read(p).get("key") or "")
+    if k.startswith("r_") and len(k) >= 26:
+        return k
+    k = "r_" + secrets.token_urlsafe(24)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        write_json(p, {"key": k})
+    except OSError:
+        return ""
+    return k
+
+
 def load() -> Dict[str, Any]:
     cfg = dict(DEFAULTS)
     cfg.update({k: v for k, v in _read(data_dir() / "config.json").items() if k in DEFAULTS})

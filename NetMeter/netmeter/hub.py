@@ -8,15 +8,17 @@ import socket
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import __version__
+from . import __version__, config
 
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 區網的 Hub：不走系統 proxy
 
 
-def _req(url: str, body: Optional[Dict[str, Any]] = None, timeout: float = 8.0) -> Any:
+def _req(url: str, body: Optional[Dict[str, Any]] = None, timeout: float = 8.0, key: str = "") -> Any:
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET",
                                  headers={"Content-Type": "application/json", "User-Agent": f"QELNetMeter/{__version__}"})
+    if key:
+        req.add_header("X-QEL-Device-Key", key)
     with _NO_PROXY.open(req, timeout=timeout) as r:
         raw = r.read()
     return json.loads(raw.decode("utf-8") or "{}")
@@ -48,9 +50,10 @@ def device_info() -> Dict[str, str]:
 def report(hubs: List[str], payload: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     """依序送到第一個連得到的 Hub → (Hub 位址, 回應)；都失敗丟最後一個錯誤。"""
     err: Optional[Exception] = None
+    key = config.device_key()
     for h in hubs:
         try:
-            return h, _req(h + "/api/netusage/report", payload)
+            return h, _req(h + "/api/netusage/report", payload, key=key)
         except Exception as e:  # noqa: BLE001
             err = e
     raise ConnectionError(f"連不到 Hub（{'、'.join(hubs)}）：{err}")

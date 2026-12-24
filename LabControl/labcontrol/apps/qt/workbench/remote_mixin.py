@@ -393,18 +393,15 @@ class RemoteMixin:
         self._monitor_win.raise_()
 
     def _open_hub_web(self) -> None:
-        import urllib.parse
-
         from PyQt6 import QtGui
 
-        from ....remote.hub import hub_token, hub_urls
+        from ....remote.hub import hub_urls
 
         url = self.remote.hub.url if self.remote.hub is not None else (hub_urls() or [""])[0]
         if not url:
             self._open_hub_settings()
             return
-        tok = hub_token()
-        QtGui.QDesktopServices.openUrl(QtCore.QUrl(url + "/" + (f"?token={urllib.parse.quote(tok)}" if tok else "")))
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(url + "/"))          # token 不放在網址；進去用帳號登入
 
     def _shutdown_remote(self) -> None:
         self._stop_feed()

@@ -141,6 +141,10 @@ def test_member_menu_has_no_owner_items(hub, tmp_path, qapp):
     try:
         keys = [w.nav.item(i).data(256) for i in range(w.nav.count())]
         assert "console" not in keys and "admin" not in keys and "data" in keys
+        w.open_section("data")
+        assert w.b_ext.isHidden()                       # 0.3.12：Hub 的頁面不用電腦瀏覽器開（站長除外）
+        w.open_section("papers")
+        assert not w.b_ext.isHidden()
     finally:
         close(w)
 

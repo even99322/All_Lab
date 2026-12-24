@@ -113,13 +113,14 @@ class MainWindow(QMainWindow):
         self._tray_told = False
         self._checking = False
         # 0.3.0：背景監控（取代單獨的流量監看）；QELAPP_NO_MONITOR=1 不開（測試用）
-        self.netmon = self.hfssmon = self.lmlog = self.printer = None
+        self.netmon = self.hfssmon = self.lmlog = self.printer = self.enroll = None
         if not os.environ.get("QELAPP_NO_MONITOR"):
-            from ..monitor import HfssMonitor, LmLogWatcher, NetMonitor
+            from ..monitor import DeviceEnroll, HfssMonitor, LmLogWatcher, NetMonitor
             from ..printer import PrinterBridge
 
             self.netmon = NetMonitor(self._monitor_hubs)
             self.hfssmon = HfssMonitor(self._monitor_hubs)
+            self.enroll = DeviceEnroll(lambda: (self._monitor_hubs(), self.client.token or ""))    # 0.3.12：回報憑證
             self.lmlog = LmLogWatcher(self._monitor_hubs)          # 0.3.5：這台是授權伺服器才會做事
             # 0.3.8：這台是 Hub 設定的 3D 列印機代連電腦才會做事（用登入的帳號）
             self.printer = PrinterBridge(lambda: (self._monitor_hubs(), self.client.token or ""))
@@ -299,7 +300,7 @@ class MainWindow(QMainWindow):
     def start(self) -> None:
         """偵測通道 → 有記住的登入就確認還有效 → 不然跳登入。"""
         self._render_status("偵測連線中…")
-        for m in (self.netmon, self.hfssmon, self.lmlog, self.printer):
+        for m in (self.netmon, self.hfssmon, self.lmlog, self.printer, self.enroll):
             if m is not None:
                 m.start()
 
@@ -613,6 +614,8 @@ class MainWindow(QMainWindow):
         h = v.history() if v is not None else None
         self.b_back.setEnabled(bool(h and h.canGoBack()))
         self.b_fwd.setEnabled(bool(h and h.canGoForward()))
+        # 0.3.12：Hub 的頁面在電腦瀏覽器只留給站長（Hub 1.0.82 起）；論文庫照舊
+        self.b_ext.setVisible(key == "papers" or bool((self.login.get("user") or {}).get("owner")))
 
     def _url_changed(self, key: str, url: QUrl) -> None:
         self._title_changed(key)
@@ -1028,7 +1031,7 @@ class MainWindow(QMainWindow):
         self._quitting = True
         for t in (self.t_check, self.t_measure, self.t_update):
             t.stop()
-        for m in (self.hfssmon, self.netmon, self.lmlog, self.printer):
+        for m in (self.enroll, self.hfssmon, self.netmon, self.lmlog, self.printer):
             if m is not None:
                 m.stop()
         if self.tray is not None:

@@ -115,19 +115,19 @@ def test_collector_registration_and_site_analysis(tmp_path):
                       {"mac": "00:11:22:33:44:55", "ip": "192.168.10.11", "name": "C", "type": "wired", "dtype": "1"}],
           "ta": {"t": clk.t, "hourly": [[10, 100], [20, 200]], "clients": [["a6:00:00:00:00:01", 5, 50]],
                  "apps_all": [["YouTube", 5, 50]], "apps": {"A6:00:00:00:00:01": [["YouTube", 5, 50]]}}}
-    r = st.report_device(dict(base, site_router=sr), "100.64.0.10")
+    r = st.report_device(dict(base, site_router=sr), "100.64.0.10", trusted=True)
     assert r["site_block"] == [] and r["reg_status"]["A6:00:00:00:00:01"]["state"] == "pending"
     assert r["reg_status"]["00:11:22:33:44:55"]["state"] == "ok"                       # 代讀電腦自己（流量監看）
     clk.t += 11 * 60
-    r = st.report_device(dict(base, site_router=dict(sr, t=clk.t)), "100.64.0.10")
+    r = st.report_device(dict(base, site_router=dict(sr, t=clk.t)), "100.64.0.10", trusted=True)
     assert r["site_block"] == ["A6:00:00:00:00:01"]
-    r = st.report_device(dict(base, block_state={"ok": True, "macs": ["A6:00:00:00:00:01"]}), "100.64.0.10")
+    r = st.report_device(dict(base, block_state={"ok": True, "macs": ["A6:00:00:00:00:01"]}), "100.64.0.10", trusted=True)
     assert st.extra["regblock"]["A6:00:00:00:00:01"]["site"] == "lab328"
     # 登記頁送來 → 登記、解除
     r = st.report_device(dict(base, regs=[{"id": "r1", "mac": "a6:00:00:00:00:01", "ip": "192.168.10.50",
                                            "name": "小華 iPhone", "role": "student"},
                                           {"id": "r2", "mac": "de:ad:00:00:00:00", "name": "x", "role": "student"}]),
-                          "100.64.0.10")
+                          "100.64.0.10", trusted=True)
     assert r["regs_ack"][0] == {"id": "r1", "ok": True} and r["regs_ack"][1]["ok"] is False
     assert r["site_block"] == [] and st.extra["reg"]["A6:00:00:00:00:01"]["site"] == "lab328"
     # 不是代讀電腦送的 → 不收
@@ -231,7 +231,7 @@ def test_dhcp_reservation_via_collector(tmp_path):
     sr = {"site": "lab328", "ok": True, "rx": 1, "tx": 1, "t": clk.t,
           "clients": [{"mac": "00:11:22:33:44:55", "ip": "192.168.10.11", "name": "C", "type": "wired"},
                       {"mac": "a6:00:00:00:00:01", "ip": "192.168.10.50", "name": "iPhone", "type": "5GHz"}]}
-    st.report_device(dict(base, site_router=sr), "100.64.0.10")
+    st.report_device(dict(base, site_router=sr), "100.64.0.10", trusted=True)
     with pytest.raises(HubHTTPError):
         nr.dhcp_set(st, "main", "00:11:22:33:44:55", "192.168.50.9", "", "o")             # Netgear 不支援
     with pytest.raises(HubHTTPError):
@@ -242,13 +242,13 @@ def test_dhcp_reservation_via_collector(tmp_path):
     with pytest.raises(HubHTTPError):
         nr.dhcp_set(st, "lab328", "00:11:22:33:44:55", "192.168.10.1", "", "o")           # 路由器自己
     nr.dhcp_set(st, "lab328", "00-11-22-33-44-55", "192.168.10.11", "DESKTOP-EVEN", "o")
-    r = st.report_device(dict(base), "100.64.0.10")
+    r = st.report_device(dict(base), "100.64.0.10", trusted=True)
     assert r["site_dhcp"] == {"set": {"00:11:22:33:44:55": {"ip": "192.168.10.11", "name": "DESKTOP-EVEN"}}, "remove": []}
     v = st.recent_view(600, site="lab328")
     d = next(x for x in v["devices"] if x.get("mac") == "00:11:22:33:44:55")
     assert d["fixed"] == {"ip": "192.168.10.11", "managed": True, "pending": True}
     st.report_device(dict(base, dhcp_state={"ok": True, "list": [["00:11:22:33:44:55", "192.168.10.11"],
-                                                                 ["aa:aa:aa:aa:aa:aa", "192.168.10.20"]]}), "100.64.0.10")
+                                                                 ["aa:aa:aa:aa:aa:aa", "192.168.10.20"]]}), "100.64.0.10", trusted=True)
     v = st.recent_view(600, site="lab328")
     assert next(x for x in v["devices"] if x.get("mac") == "00:11:22:33:44:55")["fixed"]["pending"] is False
     with pytest.raises(HubHTTPError):
@@ -256,10 +256,10 @@ def test_dhcp_reservation_via_collector(tmp_path):
     # 取消（連路由器上原本就有、不是 Hub 設的也能取消）
     nr.dhcp_set(st, "lab328", "AA:AA:AA:AA:AA:AA", "", "", "o")
     nr.dhcp_set(st, "lab328", "00:11:22:33:44:55", "", "", "o")
-    r = st.report_device(dict(base), "100.64.0.10")
+    r = st.report_device(dict(base), "100.64.0.10", trusted=True)
     assert r["site_dhcp"] == {"set": {}, "remove": ["AA:AA:AA:AA:AA:AA", "00:11:22:33:44:55"]}
-    st.report_device(dict(base, dhcp_state={"ok": True, "list": []}), "100.64.0.10")
-    assert st.report_device(dict(base), "100.64.0.10")["site_dhcp"]["remove"] == []
+    st.report_device(dict(base, dhcp_state={"ok": True, "list": []}), "100.64.0.10", trusted=True)
+    assert st.report_device(dict(base), "100.64.0.10", trusted=True)["site_dhcp"]["remove"] == []
 
 
 def test_renew_for(tmp_path):
@@ -274,10 +274,10 @@ def test_renew_for(tmp_path):
           "gw": {"ip": "192.168.10.1", "mac": "7c:10:c9:00:00:01"}}
     sr = {"site": "lab328", "ok": True, "rx": 1, "tx": 1, "t": clk.t,
           "clients": [{"mac": "10:7c:61:b7:60:08", "ip": "192.168.10.165", "name": "W", "type": "wired"}]}
-    st.report_device(dict(col, site_router=sr), "100.64.0.10")
+    st.report_device(dict(col, site_router=sr), "100.64.0.10", trusted=True)
     st.report_device(dict(pc), "100.64.0.20")
     nr.dhcp_set(st, "lab328", "10:7c:61:b7:60:08", "192.168.10.14", "W", "o")
-    st.report_device(dict(col, dhcp_state={"ok": True, "list": [["10:7c:61:b7:60:08", "192.168.10.14"]]}), "100.64.0.10")
+    st.report_device(dict(col, dhcp_state={"ok": True, "list": [["10:7c:61:b7:60:08", "192.168.10.14"]]}), "100.64.0.10", trusted=True)
     assert nr.renew_for(st, "nm-pc0000001", [], pc) == {}                                # 沒要求立刻換
     d = next(x for x in st.recent_view(600, site="lab328")["devices"] if x.get("mac") == "10:7C:61:B7:60:08")
     assert d["fixed"]["moved"] is False and d["version"] == "" and d["kind"] == "pc"
@@ -291,7 +291,7 @@ def test_renew_for(tmp_path):
     assert nr.renew_state(st, "10:7C:61:B7:60:08")["result"]["ok"] is False
     # 換好了（IP 對了）→ 清掉
     st.report_device(dict(pc, ip="192.168.10.14"), "100.64.0.20")
-    st.report_device(dict(col, site_router=dict(sr, clients=[dict(sr["clients"][0], ip="192.168.10.14")])), "100.64.0.10")
+    st.report_device(dict(col, site_router=dict(sr, clients=[dict(sr["clients"][0], ip="192.168.10.14")])), "100.64.0.10", trusted=True)
     assert nr.renew_for(st, "nm-pc0000001", [], dict(pc, ip="192.168.10.14")) == {}
     assert nr.renew_state(st, "10:7C:61:B7:60:08") is None
 

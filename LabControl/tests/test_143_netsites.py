@@ -155,7 +155,7 @@ def test_other_lab_site(tmp_path):
     # 代讀電腦經 VPN 回報 → 拿到帳密、記下二館路由器
     base = {"id": "nm-site0001", "host": "L2", "ip": "192.168.50.30", "on_net": True,
             "gw": {"ip": "192.168.50.1", "mac": SITE_GW}, "days": {day: {"up": 0, "down": 0}}}
-    r = st.report_device(dict(base), "100.64.0.10")
+    r = st.report_device(dict(base), "100.64.0.10", trusted=True)
     assert r["collect"]["password"] == "s3cret" and r["collect"]["host"] == "10.20.0.1"
     assert set(r["gateways"]) == {MAIN_GW, SITE_GW} and "10.20.0.0/16" in r["subnets"]
     assert st.pcs["nm-site0001"]["site"] == "lab2"
@@ -168,9 +168,9 @@ def test_other_lab_site(tmp_path):
     sr = {"site": "lab2", "ok": True, "rx": 1000, "tx": 100, "t": t0, "model": "RT-AX88U",
           "clients": [{"mac": "cc:cc:cc:cc:cc:01", "ip": "192.168.50.30", "name": "L2", "type": "wired"},
                       {"mac": "cc:cc:cc:cc:cc:02", "ip": "192.168.50.40", "name": "phone", "type": "5GHz"}]}
-    st.report_device(dict(base, site_router=sr), "100.64.0.10")
+    st.report_device(dict(base, site_router=sr), "100.64.0.10", trusted=True)
     clk.t += 60
-    st.report_device(dict(base, site_router=dict(sr, rx=6000, tx=600, t=clk.t)), "100.64.0.10")
+    st.report_device(dict(base, site_router=dict(sr, rx=6000, tx=600, t=clk.t)), "100.64.0.10", trusted=True)
     c = st.extra["sites"]["lab2"]
     assert c["days"][st.today()] == {"up": 500, "down": 5000} and c["status"]["model"] == "RT-AX88U"
     # 冒名：別台送 site_router 不收
