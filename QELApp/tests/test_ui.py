@@ -303,3 +303,29 @@ def test_manual_update_check_in_user_menu(hub, tmp_path, qapp, monkeypatch):
         monkeypatch.undo()
     finally:
         close(w)
+
+
+def test_background_results_after_close_are_dropped(hub, tmp_path, qapp, monkeypatch):
+    """視窗關掉後才回來的背景結果（檢查更新、通道檢查）與延後重畫，不能再碰已經刪掉的畫面（PyQt 會直接中止程式）。"""
+    import sys
+
+    from qelapp import update as upd
+
+    errs = []
+    monkeypatch.setattr(sys, "excepthook", lambda t, e, tb: errs.append(e))
+    w, _ = make_window(hub, tmp_path)
+    w.open_section("publish")
+    assert loaded(w.views["publish"], "/")
+
+    def slow(*a):
+        time.sleep(0.6)
+        return None, "已經是最新版"
+    monkeypatch.setattr(upd, "check_detail", slow)
+    real = w.cm.check
+    monkeypatch.setattr(w.cm, "check", lambda: (time.sleep(0.6), real())[1])
+    w.check_update()
+    w._check_channels()
+    w.open_section("versions")                          # 0 與 30 毫秒後的重畫
+    close(w)
+    wait(900)
+    assert not errs, errs
