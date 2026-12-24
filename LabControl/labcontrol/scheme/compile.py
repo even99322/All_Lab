@@ -212,6 +212,16 @@ def _wave_time(s: Dict[str, Any], coef: Dict[str, Any]) -> float:
         return 0.1
 
 
+def _spec_time(s: Dict[str, Any], coef: Dict[str, Any]) -> float:
+    """頻譜：每半個 RBW 一點，每點積分 1 ÷ RBW，再乘平均次數。"""
+    try:
+        span, rbw = parse_quantity(s["spec_span"], "Hz"), parse_quantity(s["rbw"], "Hz")
+        return (2 * span / rbw + 1) * float(s["spec_averages"]) / rbw * float(coef.get("overhead", 1.0)) + \
+            float(coef.get("fixed_s", 0.0))
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
 def _measure_time(b: Block, cat: Catalog) -> float:
     """每點量測時間估計；係數在 settings.yaml estimate.<MEASURE_KIND>。
     有 integration_time → 點數 × 平均 × 積分時間；有 if_bw → 點數 / IF BW × 平均。"""
@@ -219,10 +229,10 @@ def _measure_time(b: Block, cat: Catalog) -> float:
     est = setting("estimate", {}) or {}
     coef = est.get(m.kind if m else "", {}) or {}
     s = {**(m.defaults if m else {}), **(b.settings or {})}
-    waves = [t for t in b.traces if m is not None and t in m.time_traces]
-    if waves:                                    # 時域波形：平均次數 × 重複週期；同一個方塊也量 S21 就再加上掃頻
-        rest = [t for t in b.traces if t not in waves]
-        return _wave_time(s, coef) + (_measure_time(replace(b, traces=rest), cat) if rest else 0.0)
+    for special, fn in ((m.time_traces if m else (), _wave_time), (m.power_traces if m else (), _spec_time)):
+        if any(t in special for t in b.traces):  # 時域波形、頻譜的算法不同；同一個方塊也量 S21 就再加上掃頻
+            rest = [t for t in b.traces if t not in special]
+            return fn(s, coef) + (_measure_time(replace(b, traces=rest), cat) if rest else 0.0)
     try:
         pts = float(s.get("points", 1))
         avg = max(1.0, float(s.get("averages", 1) or 1))
@@ -327,9 +337,6 @@ def compile_scheme(scheme: Scheme, cat: Catalog) -> CompileResult:
             bg_tr = {(m.instrument, t) for p in res.post[:1] for m in p.measures for t in m.traces}
             if main_tr and bg_tr and {t for _, t in main_tr} - {t for _, t in bg_tr}:
                 res.issues.append(Issue("error", "背景量測的通道要包含主量測的通道（例如都量 S21）", debg.id))
-            if any(t in (cat.measurer(i).time_traces if cat.measurer(i) else ()) for i, t in main_tr):
-                res.issues.append(Issue("warning", "時域波形的去背是逐點相除：脈衝以外的時間兩邊都只有雜訊，"
-                                                   "去背後那幾段沒有意義（原始檔不受影響）", debg.id))
             if res.config is not None:
                 res.n_files += res.n_files_main
     if auto:

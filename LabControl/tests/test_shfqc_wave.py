@@ -157,11 +157,11 @@ def test_sim_wave_shows_ring_up_and_down():
 def test_catalog_and_estimate():
     cat = build_catalog(Station.from_lab(simulate=True))
     m = cat.measurer("SHFQC1")
-    assert m.traces == ["S21", "WAVE"] and m.time_traces == ["WAVE"] and m.trace_labels["WAVE"] == "時域波形"
+    assert m.traces == ["S21", "WAVE", "SPEC"] and m.time_traces == ["WAVE"] and m.trace_labels["WAVE"] == "時域波形"
     s21, wave = m.defaults_for(["S21"]), m.defaults_for(["WAVE"])
     assert "points" in s21 and "pulse_length" not in s21 and "pulse_length" in wave and "points" not in wave
     assert {"center_freq", "power", "input_range"} <= set(s21) & set(wave)
-    assert m.defaults_for(["QA0"]) == s21 and m.defaults_for(["S21", "WAVE"]) == m.defaults
+    assert m.defaults_for(["QA0"]) == s21 and m.defaults_for(["S21", "WAVE", "SPEC"]) == m.defaults
     vna = cat.measurer("VNA1")
     assert vna.time_traces == [] and vna.defaults_for(["S21"]) == vna.defaults
     st = {"shots": 50000, "period": "20 us", "pulse_length": "2 us", "record_length": "5 us", "record_start": "0 us",

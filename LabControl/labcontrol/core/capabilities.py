@@ -110,11 +110,17 @@ class XAxis:
     unit: str = ""
 
 
+#: 頻譜通道在資料檔裡的單位（平方 = mW，20·log10 = dBm）
+POWER_UNIT = "sqrt(mW)"
+
+
 class TraceAcquirer:
     """一次取一條向量。name 用來選擇量哪一條（例如 VNA 的 "S21"）。"""
 
     #: 橫軸是時間的通道（即時圖與流程圖靠它分開「S21」與「時域」）；沒有就是空的
     TIME_TRACES: Sequence[str] = ()
+    #: 量功率（√mW，20·log10 = dBm）、只收不送的通道，例如 SHFQC 的頻譜；沒有就是空的
+    POWER_TRACES: Sequence[str] = ()
     #: 通道的中文說明 {名稱: 說明}；沒寫的只顯示名稱
     TRACE_LABELS: Dict[str, str] = {}
 

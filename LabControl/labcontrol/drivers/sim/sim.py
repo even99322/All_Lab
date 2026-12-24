@@ -95,6 +95,7 @@ class SimVNA(Instrument, TraceAcquirer):
         self.MEASURE_KIND = real.MEASURE_KIND
         self.TRACES = list(real.TRACES)
         self.TIME_TRACES = tuple(getattr(real, "TIME_TRACES", ()))
+        self.POWER_TRACES = tuple(getattr(real, "POWER_TRACES", ()))
         self.TRACE_LABELS = dict(getattr(real, "TRACE_LABELS", {}))
         self.coupled_to: List[str] = list(o.get("coupled_to", []))
         self.coupling: Dict[str, Dict[str, float]] = {k: dict(v) for k, v in (o.get("coupling") or {}).items()}
@@ -168,7 +169,8 @@ class SimVNA(Instrument, TraceAcquirer):
 
     def trace_list(self) -> List[str]:
         if self.MEASURE_KIND != "vna":
-            return list(dict.fromkeys([*(self.options.get("traces") or self.TRACES), *self.TIME_TRACES]))
+            return list(dict.fromkeys([*(self.options.get("traces") or self.TRACES), *self.TIME_TRACES,
+                                       *self.POWER_TRACES]))
         from ...core import vna_ports
 
         return vna_ports.trace_list(self, self.TRACES)
@@ -284,6 +286,8 @@ class SimSHFQC(SimVNA):
 
         for i in range(1, min(MAX_SG, int(self.options.get("sg_channels", MAX_SG))) + 1):
             self.add_channel(SimSGChannel(self, f"sg{i}", SGChannel.PARAMS))
+        self._s["ref_status"] = "內部時鐘 10 MHz，已鎖定"
+        self.last_overload = ""
 
     #: 訊號經過儀器內部與線路的延遲（模擬；手冊的 integration delay 約 224 ns）
     LATENCY = 224e-9
@@ -293,6 +297,8 @@ class SimSHFQC(SimVNA):
             from ..zurich.shfqc import plan_wave
 
             return XAxis(plan_wave(self._s)["t"], "Time", "s")
+        if name in self.POWER_TRACES:
+            return XAxis(self._spec_axis()[0], "Frequency", "Hz")
         return super().x_axis(name)
 
     def acquire(self, name: Optional[str] = None) -> np.ndarray:
@@ -300,6 +306,8 @@ class SimSHFQC(SimVNA):
 
         if name in self.TIME_TRACES:
             return self._wave()
+        if name in self.POWER_TRACES:
+            return self._spectrum()
         return super().acquire(SHFQC.TRACE_ALIASES.get(str(name), name))
 
     def _wave(self) -> np.ndarray:
@@ -323,5 +331,54 @@ class SimSHFQC(SimVNA):
         resp = np.where(k >= 0, out[np.maximum(k, 0)], 0)[:n // m * m].reshape(-1, m).mean(axis=1)
         n_avg = w["shots"] * m
         noise = self.noise * 10 / np.sqrt(n_avg) / 10 ** ((power - self.ref_power) / 20)
+        for ch in self._sg_on("pulse"):                          # 第二路輸入（SG 的同步脈衝）：從另一邊進來，經過同一個共振腔
+            from ..zurich.shfqc import pulse_env
+
+            env = pulse_env(ch["waveform"], ch["pulse_length"])
+            k = np.arange(n) + int(round((w["start"] - self.LATENCY - ch["delay"]) * FS))
+            sent = np.zeros(max(int(k[-1]) + 1, 1), complex)
+            sent[:env.size] = env[:sent.size]
+            off = ch["freq"] - float(self._s["center_freq"])
+            amp = 10 ** ((ch["power"] - power) / 20) * np.exp(1j * np.radians(ch["phase"]))
+            sent = sent * amp * np.exp(2j * np.pi * off * np.arange(sent.size) / FS)
+            got = self.eta / (1 + 2j * delta / kappa) * lfilter([1 - a], [1, -a], sent)
+            resp = resp + np.where(k >= 0, got[np.maximum(k, 0)], 0)[:n // m * m].reshape(-1, m).mean(axis=1)
         rnd = self._rng.normal(size=resp.size) + 1j * self._rng.normal(size=resp.size)
         return 10 ** (self.baseline_db / 20) * (resp + noise * rnd)
+
+    def _sg_on(self, mode: str) -> List[Dict[str, Any]]:
+        """開著的、這種輸出方式的 SG 通道。"""
+        got = []
+        for ch in self.channels.values():
+            if isinstance(ch, SimSGChannel):
+                v = {k: p.get() for k, p in ch.parameters.items()}
+                if v.get("output") and v.get("mode") == mode:
+                    got.append(v)
+        return got
+
+    def _spec_axis(self):
+        from ..zurich.shfqc import plan_spec
+
+        p = plan_spec(self._s)
+        return float(self._s["center_freq"]) + np.linspace(-p["span"] / 2, p["span"] / 2, p["points"]), p
+
+    #: 模擬的頻率梳：SG 的連續波功率總和超過這麼多（dBm）就出現梳齒
+    COMB_DBM = -10.0
+
+    def _spectrum(self) -> np.ndarray:
+        """雜訊底 ＋ 每一路 SG 連續波的譜線；總功率夠大時在最強的那條兩邊長出梳齒（間隔跟著功率變大）。"""
+        f, p = self._spec_axis()
+        time.sleep(min(p["duration"], 1.0) * float(getattr(self.station, "sim_time_scale", 1.0) or 0.0))
+        rbw = p["rbw"]
+        lines = [(ch["freq"], ch["power"] - 20.0) for ch in self._sg_on("cw")]
+        if lines:
+            top = max(lines, key=lambda v: v[1])
+            total = 10 * np.log10(sum(10 ** ((v[1] + 20.0) / 10) for v in lines))
+            if total > self.COMB_DBM:
+                gap = 1.0e6 * 10 ** ((total - self.COMB_DBM) / 40)
+                lines += [(top[0] + s * k * gap, top[1] - 12.0 * k) for k in range(1, 5) for s in (-1, 1)]
+        mw = np.full(f.size, 10 ** ((-150.0 + 10 * np.log10(rbw)) / 10))
+        for f0, dbm in lines:
+            mw = mw + 10 ** (dbm / 10) * np.sinc((f - f0) / rbw) ** 2
+        n = p["averages"]
+        return np.sqrt(mw * self._rng.gamma(n, 1.0 / n, size=f.size)).astype(complex)

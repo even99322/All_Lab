@@ -3,7 +3,8 @@
 節點名稱照 SHFQC+ User Manual 26.10 的節點樹（qachannels / sgchannels / synthesizers）與
 zhinst-toolkit 的 shfqa_sweeper（rf / sweep / average）。寫入都記在 Device.writes。
 時域波形：qachannels[0] 的 oscs / spectroscopy / generator ＋ scopes[0]；示波器依「真的寫進去的節點」算出波形，
-漏設、設錯（觸發、輸入、振盪器頻率…）就量不到對的結果。
+漏設、設錯（觸發、輸入、振盪器頻率…）就量不到對的結果。SG 的同步脈衝也一樣：AWG 的程式、觸發來源、波形、調變、
+振幅都對，而且 AWG 正在等觸發，才會出現在收到的波形裡（當作直接接到 QA 輸入）。
 """
 from __future__ import annotations
 
@@ -55,7 +56,44 @@ def _sine(log: List, base: str) -> N:
     def iq(x: str) -> N:
         return N(enable=V(log, f"{base}/{x}/enable", 0), cos=N(amplitude=V(log, f"{base}/{x}/cos/amplitude", 0.0)),
                  sin=N(amplitude=V(log, f"{base}/{x}/sin/amplitude", 0.0)))
-    return N(oscselect=V(log, base + "/oscselect", 0), harmonic=V(log, base + "/harmonic", 1), i=iq("i"), q=iq("q"))
+    return N(oscselect=V(log, base + "/oscselect", 0), harmonic=V(log, base + "/harmonic", 1), i=iq("i"), q=iq("q"),
+             phaseshift=V(log, base + "/phaseshift", 0.0))
+
+
+class Waveforms(dict):
+    """zhinst.toolkit.Waveforms：{slot: (I, Q)}。"""
+
+    def assign_waveform(self, slot: int, wave1: np.ndarray, wave2: np.ndarray = None) -> None:
+        self[slot] = (np.asarray(wave1), np.asarray(wave2))
+
+
+class Awg:
+    """SG 通道的序列器。"""
+
+    def __init__(self, log: List, base: str) -> None:
+        self.log, self.base, self.program, self.waves = log, base, "", {}
+        self.enable = V(log, base + "/enable", 0)
+        self.modulation = N(enable=V(log, base + "/modulation/enable", 0))
+        self.outputamplitude = V(log, base + "/outputamplitude", 1.0)
+        self.outputs = [N(gains=[V(log, f"{base}/outputs/{i}/gains/{j}", 0.0) for j in range(2)]) for i in range(2)]
+        self.auxtriggers = [N(channel=V(log, base + "/auxtriggers/0/channel", ""), slope=V(log, base + "/auxtriggers/0/slope", ""))]
+        self.ready = N(wait_for_state_change=lambda value, timeout=2.0: None)
+
+    def load_sequencer_program(self, text: str) -> None:
+        if self.enable():
+            raise RuntimeError("AWG running")
+        self.program, self.waves = text, {}
+        self.log.append((self.base + "/program", text))
+
+    def write_to_waveform_memory(self, ws: Waveforms) -> None:
+        want = int(re.search(r"placeholder\((\d+)\)", self.program).group(1))
+        if any(np.size(w) != want for w in ws[0]):
+            raise RuntimeError("waveform length does not match the placeholder")
+        self.waves = dict(ws)
+        self.log.append((self.base + "/waves", want))
+
+    def enable_sequencer(self, *, single: bool) -> None:
+        self.enable(1)
 
 
 class Generator:
@@ -111,7 +149,10 @@ class Scope:
         qa, w = dev.qachannels[0], dev.world
         if self.stuck or not self._on or c.get("trig") != "channel0_sequencer_trigger0":
             return
-        m = re.search(r"repeat \((\d+)\)", qa.generator.program)
+        prog = qa.generator.program
+        if "waitDigTrigger(1)" in prog and not (qa.generator.auxtriggers[0].channel() == "chan0trigin0" and w.ext_trigger):
+            return                          # 等外部觸發，但沒有訊號或沒設定來源
+        m = re.search(r"repeat \((\d+)\)", prog)
         if m is None or int(m.group(1)) != c["avg"] or "resetOscPhase" not in qa.generator.program:
             return                          # 觸發次數不等於平均次數：示波器收不完
         t = c["delay"] + np.arange(c["n"]) / 2e9 - self.LATENCY
@@ -125,10 +166,31 @@ class Scope:
         amp = qa.oscs[0].gain() * np.sqrt(50 * 10 ** ((qa.output.range() - 30) / 10))
         s21 = 1 - w.eta / (1 + 2j * (f - w.f0) / w.kappa)
         self.data = on * amp * s21 * np.exp(2j * np.pi * f_osc * (t + self.LATENCY))
+        self.data = self.data + sum((self._sg(sg, prog, t) for sg in dev.sgchannels), np.zeros(t.size, complex))
         if not qa.input.on() or c["input"] != {0: "channel0_signal_input"}:
             self.data = np.zeros(t.size, complex)
         self.runs += 1
         self._on = 0
+
+    def _sg(self, sg: Any, prog: str, t: np.ndarray) -> np.ndarray:
+        """SG 的脈衝（V rms，QA 的降頻座標）。t：從 QA 觸發算起，已扣延遲。"""
+        awg, qa = sg.awg, self.dev.qachannels[0]
+        if not (sg.output.on() and awg.enable() and awg.modulation.enable() and awg.waves):
+            return np.zeros(t.size, complex)
+        assert awg.auxtriggers[0].channel() == "chan0seqtrig1" and not sg.sines[0].i.enable()
+        assert [[g() for g in o.gains] for o in awg.outputs] == [[1.0, -1.0], [1.0, 1.0]]
+        both, early = "setTrigger(3)" in prog, re.search(r"playZero\((\d+)\);\s*setTrigger\(2\)", prog)
+        if not both and not early:
+            return np.zeros(t.size, complex)
+        lead = int(early.group(1)) if early else 0
+        gap = re.search(r"playZero\((\d+)\)", awg.program)
+        since = t + lead / 2e9                                                # 從 SG 觸發（振盪器歸零）算起
+        k = np.floor(since * 2e9 + 1e-6).astype(int) - (int(gap.group(1)) if gap else 0)
+        env = awg.waves[0][0] + 1j * awg.waves[0][1]
+        env = np.where((k >= 0) & (k < env.size), env[np.clip(k, 0, env.size - 1)], 0)
+        f = self.dev.synthesizers[int(sg.synthesizer())].centerfreq() + sg.oscs[0].freq() - qa.centerfreq()
+        amp = awg.outputamplitude() * np.sqrt(50 * 10 ** ((sg.output.range() - 30) / 10))
+        return env * amp * np.exp(2j * np.pi * f * since + 1j * np.radians(sg.sines[0].phaseshift()))
 
     def read(self, *, timeout: float = 10) -> tuple:
         if self.data is None:
@@ -150,7 +212,8 @@ class Device:
         self.qachannels = [N(centerfreq=Center(w, "qa/centerfreq", 5e9), input=_io(w, "qa/input"), output=_io(w, "qa/output"),
                              mode=V(w, "qa/mode", 0))]
         self.sgchannels = [N(output=_io(w, f"sg{i}/output"), synthesizer=V(w, f"sg{i}/synthesizer", 1 + i // 2, True),
-                             oscs=[N(freq=V(w, f"sg{i}/oscs/0/freq", 0.0))], sines=[_sine(w, f"sg{i}/sines/0")])
+                             oscs=[N(freq=V(w, f"sg{i}/oscs/0/freq", 0.0))], sines=[_sine(w, f"sg{i}/sines/0")],
+                             awg=Awg(w, f"sg{i}/awg"))
                            for i in range(n_sg)]
         self.synthesizers = [N(centerfreq=Center(w, f"synth{k}/centerfreq", 5e9)) for k in range(4)]
         qa, sp = self.qachannels[0], "qa/spectroscopy"
@@ -159,6 +222,15 @@ class Device:
                                        delay=V(w, sp + "/envelope/delay", 0.0)),
                             trigger=N(channel=V(w, sp + "/trigger/channel", "")))
         qa.generator = Generator(self)
+        qa.generator.auxtriggers = [N(channel=V(w, "qa/generator/auxtriggers/0/channel", ""))]
+        qa.triggers = [N(level=V(w, "qa/triggers/0/level", 0.0), imp50=V(w, "qa/triggers/0/imp50", 0))]
+        qa.markers = [N(source=V(w, "qa/markers/0/source", ""))]
+        clk = "system/clocks/referenceclock"
+        src = V(w, clk + "/in/source", 0)
+        self.system = N(clocks=N(referenceclock=N(
+            in_=N(source=src, sourceactual=lambda: src() if world is None or world.ref_ok else 0,
+                  status=lambda: 0 if src() == 0 or world.ref_ok else 1, freq=lambda: 10e6),
+            out=N(enable=V(w, clk + "/out/enable", 0), freq=V(w, clk + "/out/freq", 10e6)))))
         self.scopes = [Scope(self)]
 
     def check_compatibility(self) -> None:
@@ -176,7 +248,8 @@ class Sweeper:
         self.rf = N(channel=V(log, "rf/channel"), center_freq=V(log, "rf/center_freq"),
                     input_range=V(log, "rf/input_range"), output_range=V(log, "rf/output_range"))
         self.sweep = N(start_freq=V(log, "sweep/start_freq"), stop_freq=V(log, "sweep/stop_freq"),
-                       num_points=V(log, "sweep/num_points"), oscillator_gain=V(log, "sweep/oscillator_gain"))
+                       num_points=V(log, "sweep/num_points"), oscillator_gain=V(log, "sweep/oscillator_gain"),
+                       psd=V(log, "sweep/psd", False))
         self.average = N(integration_time=V(log, "average/integration_time"),
                          num_averages=V(log, "average/num_averages"), mode=V(log, "average/mode"))
         self.runs: List[Dict[str, Any]] = []
@@ -188,6 +261,14 @@ class Sweeper:
             raise RuntimeError("input off")
         f = self.rf.center_freq() + np.linspace(self.sweep.start_freq(), self.sweep.stop_freq(), self.sweep.num_points())
         w = self.world
+        if self.sweep.psd():                          # 功率頻譜密度（V rms² / Hz）：雜訊底 ＋ 外面進來的單頻訊號
+            t = self.average.integration_time()
+            psd = np.full(f.size, 10 ** ((w.floor_dbm_hz - 30) / 10) * 50)
+            for f0, dbm in w.tones:
+                psd = psd + 10 ** ((dbm - 30) / 10) * 50 * t * np.sinc((f - f0) * t) ** 2
+            if self.sweep.oscillator_gain():
+                psd = psd + 1.0                       # 忘了關輸出：整條都不對
+            return {"vector": psd}
         s21 = 1 - w.eta / (1 + 2j * (f - w.f0) / w.kappa)
         p_out = self.rf.output_range() + 20 * np.log10(self.sweep.oscillator_gain())     # 送出的功率 dBm
         raw = s21 * np.sqrt(50 * 10 ** ((p_out - 30) / 10))
@@ -210,6 +291,10 @@ class World:
         self.sleeps: List[float] = []
         self.sessions: List[Any] = []
         self.syncs = 0
+        self.ref_ok = True                            # 背板 Ref In 有乾淨的 10 MHz
+        self.ext_trigger = False                      # Trig In A 有訊號
+        self.floor_dbm_hz = -150.0
+        self.tones: List[Any] = []                    # 外面進來的單頻訊號 [(Hz, dBm)]
 
     def module(self) -> types.ModuleType:
         world = self
@@ -232,4 +317,5 @@ class World:
 
         mod = types.ModuleType("zhinst.toolkit")
         mod.Session = Session
+        mod.Waveforms = Waveforms
         return mod

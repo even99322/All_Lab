@@ -66,6 +66,7 @@ class Measurer:
     head_label: str = ""
     time_traces: List[str] = field(default_factory=list)        # 橫軸是時間的通道（SHFQC 的 WAVE）
     trace_labels: Dict[str, str] = field(default_factory=dict)  # 通道的中文說明
+    power_traces: List[str] = field(default_factory=list)       # 量功率、只收不送的通道（SHFQC 的 SPEC）
 
     @property
     def head(self) -> str:
@@ -147,7 +148,7 @@ def build_catalog(station: Station) -> Catalog:
             cat.measurers.append(Measurer(name, label, getattr(inst, "MEASURE_KIND", "") or "", inst.trace_list(),
                                           fields, defaults, inst.options.get("labber_name", name), short,
                                           inst.options.get("block_title", ""), list(inst.TIME_TRACES),
-                                          dict(inst.TRACE_LABELS)))
+                                          dict(inst.TRACE_LABELS), list(inst.POWER_TRACES)))
     # 1.0.31：「重複 N 次」——不設定任何儀器的迴圈（資料多一個「重複」軸：第 1…N 次）
     cat.targets.append(Target(REPEAT, "重複 N 次", "重複", "repeat", "", "重複"))
     order = {"magnet": 0, "source": 1, "param": 2, "repeat": 3}
