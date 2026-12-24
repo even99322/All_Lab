@@ -31,8 +31,8 @@ STATE_ZH = {"idle": "閒置", "running": "量測中", "paused": "暫停", "updat
 
 class RemoteMixin:
     # ---- 建立 ------------------------------------------------------------
-    def _remote_toolbar(self, tb: QtWidgets.QToolBar) -> None:
-        self.act_node = tb.addAction("🛰 量測節點")
+    def _node_action(self, menu: QtWidgets.QMenu) -> None:
+        self.act_node = menu.addAction("🛰 量測節點：讓其他電腦用這台量測")
         self.act_node.setCheckable(True)
         self.act_node.setToolTip("把這台電腦當作量測節點：其他電腦可以透過 Hub 在這台電腦上量測\n"
                                  "（自己這台的「執行於」不會列出自己，要從其他電腦選）")
@@ -41,7 +41,8 @@ class RemoteMixin:
     def _remote_target_widget(self, tb: QtWidgets.QToolBar) -> None:
         tb.addWidget(QtWidgets.QLabel(" 執行於 "))
         self.target = QtWidgets.QComboBox()
-        self.target.setMinimumWidth(180)
+        self.target.setMinimumWidth(130)
+        self.target.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.target.addItem("💻 本機", None)
         self.target.currentIndexChanged.connect(self._on_target_changed)
         tb.addWidget(self.target)
@@ -68,7 +69,7 @@ class RemoteMixin:
     def _on_hub(self, state: str, msg: str) -> None:
         if state == "ok":
             self.remote_status.setText(f"Hub：✔ {msg.split('://')[-1]}")
-            self.remote_status.setToolTip(f"{msg}\n網頁：{msg}/（設定 ▾ → 開啟 Hub 監控網頁）")
+            self.remote_status.setToolTip(f"{msg}\n網頁：{msg}/（工具 ▾ → 開啟 Hub 監控網頁）")
         elif state == "searching":
             self.remote_status.setText("Hub：尋找中…")
         elif state == "unstable":
@@ -148,7 +149,8 @@ class RemoteMixin:
             self.act_node.blockSignals(True)
             self.act_node.setChecked(want)
             self.act_node.blockSignals(False)
-        self.act_node.setText(f"🛰 量測節點：{self.remote.node.name}" if on else "🛰 量測節點")
+        self.act_node.setText(f"🛰 量測節點：{self.remote.node.name}（其他電腦可以用這台量測）" if on else
+                              "🛰 量測節點：讓其他電腦用這台量測")
 
     def _remote_restart(self) -> None:
         """節點更新：Lab APP 會安裝並開啟新版，這裡存好方案後結束。"""

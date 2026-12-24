@@ -104,7 +104,7 @@ server:
   scan_include_serial: false   # 掃描 VISA 資源時是否對序列埠（ASRL）送 *IDN?
   scan_timeout_ms: 1500
   traffic_log_lines: 2000      # 儀器控制視窗保留的收發紀錄行數
-  auto_connect: []             # 開啟 Lab Control 時自動（唯讀）連線的儀器名稱
+  auto_connect: []             # 開啟 Lab Control 時自動（唯讀）連線的儀器名稱；["*"] = 全部
   new_source:                  # 新增電源時預填的安全設定（SI）
     limits: [-0.2, 0.2]
     ramp_rate: 1.0e-2

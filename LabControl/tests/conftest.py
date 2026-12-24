@@ -91,6 +91,15 @@ def _qapp():
 
 
 @pytest.fixture(autouse=True)
+def _no_modal_choice(monkeypatch):
+    """1.0.46：RF / 電源輸出關著時開始量測會先問（自己寫按鈕的對話框，沒人按會卡住）：測試一律「照樣開始」。"""
+    mod = sys.modules.get("labcontrol.apps.qt.workbench.window")
+    if mod is not None:
+        monkeypatch.setattr(mod, "choose", lambda *a, **k: "go")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _qt_cleanup():
     """每個測試後刪掉所有 Qt 視窗並立即回收，讓每個測試的 Qt 狀態互不影響。"""
     yield

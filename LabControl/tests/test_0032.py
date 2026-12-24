@@ -132,7 +132,7 @@ def test_window_node_map_action(qapp, tmp_path, monkeypatch):
 
     st = Station(SIM_LAB)
     w = LabControlWindow(st, None, root=str(tmp_path / "data"))
-    assert any("量測電腦對應" in t for tb in w.findChildren(QtWidgets.QToolBar) for t in [a.text() for a in tb.actions()])
+    assert any("量測電腦對應" in a.text() for m in w.findChildren(QtWidgets.QMenu) for a in m.actions())
     monkeypatch.setattr(node_map_dialog, "edit_node_map",
                         lambda parent, path: {"lab_nodes": [{"node": "LAB-9", "magnet": ["mX"], "vna": []}],
                                               "changed": [], "node_yaml": {}})

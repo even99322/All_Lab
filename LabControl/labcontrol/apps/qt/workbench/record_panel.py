@@ -37,6 +37,7 @@ class Row:
     kind: str = "float"
     choices: Optional[List[str]] = None
     ref: str = ""
+    now: str = ""                      # 這一格可以填儀器目前的值（掃描的起點、終點、固定值）：參數的 ref
     param: Any = None                  # 本機 / 鏡像 Station 的 Parameter（ref 的那個）
 
 
@@ -49,6 +50,8 @@ class Group:
 
 
 class RecordPanel(QtWidgets.QFrame):
+    message = QtCore.pyqtSignal(str)
+
     def __init__(self, doc: WorkbenchDoc, parent=None) -> None:
         super().__init__(parent)
         self.doc = doc
@@ -147,7 +150,8 @@ class RecordPanel(QtWidgets.QFrame):
                     unit = "s" if f == "settle" else "" if f == "points" else b.unit
                     label = FIELD_LABEL[f] if not what else f"{what} {FIELD_LABEL[f]}" if b.is_loop or f == "settle" \
                         else what
-                    g.rows.append(Row(label, unit, f"{b.id}.{f}", "int" if f == "points" else "float"))
+                    g.rows.append(Row(label, unit, f"{b.id}.{f}", "int" if f == "points" else "float",
+                                      now=b.target if f in ("start", "stop", "value") else ""))
                 covered.add(b.target)
         for name in self._recorded(list(out)):
             inst = self._instrument(name)
@@ -343,8 +347,7 @@ class RecordPanel(QtWidgets.QFrame):
         lay.addWidget(more)
         lay.addWidget(box)
 
-    @staticmethod
-    def _form(items: List[Tuple[Row, QtWidgets.QWidget]], small: bool = False) -> QtWidgets.QGridLayout:
+    def _form(self, items: List[Tuple[Row, QtWidgets.QWidget]], small: bool = False) -> QtWidgets.QGridLayout:
         form = QtWidgets.QGridLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setHorizontalSpacing(6)
@@ -356,8 +359,39 @@ class RecordPanel(QtWidgets.QFrame):
                 lab.setStyleSheet("color:palette(placeholder-text); font-size:11px;")
             form.addWidget(lab, i, 0)
             form.addWidget(w, i, 1)
+            if r.now:
+                form.addWidget(self._now_button(r), i, 2)
         form.setColumnStretch(1, 1)
         return form
+
+    def _now_button(self, r: Row) -> QtWidgets.QToolButton:
+        b = QtWidgets.QToolButton()
+        b.setObjectName(f"recordNow:{r.key}")
+        b.setText("⤓")
+        b.setAutoRaise(True)
+        b.setFixedWidth(24)
+        b.setToolTip(f"{r.label}填目前的值（先在右邊調到想要的位置，再按這裡）")
+        b.clicked.connect(lambda: self.fill_now(r))
+        return b
+
+    def fill_now(self, r: Row) -> None:
+        """讀一次儀器目前的值，填進這一格。"""
+        be = self.backend
+        if be is None:
+            return
+
+        def ok(vals) -> None:
+            v, err = vals.get(r.now, (None, "讀不到"))
+            if err or v is None:
+                self.message.emit(f"⚠ 讀不到目前的值：{err or '儀器還沒連線'}")
+                return
+            v = float(v) / (split_unit(r.unit)[1] or 1.0 if r.unit else 1.0)
+            v = round(v, decimals(r.unit) if r.unit else 9)
+            self._set(r.key, v)
+            self._load_values()
+            self.message.emit(f"✔ {r.label}改成目前的值 {v:g} {r.unit}".rstrip())
+        run_bg(lambda: be.get([r.now]) if be.connected(r.now.split(".")[0]) else {r.now: (None, "儀器還沒連線")}, ok,
+               lambda m: self.message.emit(f"⚠ 讀不到目前的值：{m}"))
 
     # ---- 方案裡的值（可以改）-----------------------------------------------------------------
     def _resolve(self, key: str) -> Optional[Tuple[Any, str, Optional[str]]]:

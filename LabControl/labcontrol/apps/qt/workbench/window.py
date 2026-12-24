@@ -26,16 +26,23 @@ from .... import APP_NAME, __version__
 from ....core.station import Station
 from ....paths import lab_home, lab_path, open_folder
 from ....scheme import TEMPLATES, Scheme, build_catalog
+from ....scheme import live as compare
+from ....scheme.compile import format_duration
 from ....scheme.domain import DOMAINS, FREQ, adapt_template, base_template, domain_of
 from ....scheme.templates import default_template, load_template
 from .channels import ChannelPanel
 from .doc import WorkbenchDoc
+from .dialogs import choose
 from .domain_switch import DomainSwitch
 from .files_panel import FilePanel
 from .. import theme
 from .graph_view import FlowPanel
 from .monitor_panel import MonitorPanel
 from .remote_mixin import RemoteMixin
+
+RUN_TEXT = "▶ 開始量測"
+RECENT = 8                     # 「最近的方案」記幾個
+LAYOUT = 1                     # 版面改到舊的分隔位置不適用時加一
 
 
 def _panel(title: str, body: QtWidgets.QWidget, extra: Optional[QtWidgets.QWidget] = None,
@@ -198,6 +205,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.monitor.start_requested.connect(self.start_measurement)
         self.monitor.finished.connect(lambda _s: self._refresh(preview=False))   # 保留結果畫面
         self.monitor.triggers_edited.connect(self._triggers_edited)               # 1.0.36
+        self.monitor.result_action.connect(self._result_action)                   # 量完那一列：讀檔、整批分析、資料夾
+        self.flow.issues_requested.connect(self.show_issues)
         self.chan_stack = QtWidgets.QStackedWidget()      # 本機 / 遠端節點的儀器參數列表
         self.chan_stack.addWidget(self.local_channels)
         self.mon_stack = QtWidgets.QStackedWidget()       # 本機 / 遠端節點的即時監控
@@ -218,6 +227,12 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.live.set_compact(False)
         self.live.b_pop.setVisible(False)
         self.live.message.connect(lambda m: self.statusBar().showMessage(m, 8000))
+        from .live_sync import LiveSyncBar
+
+        self.sync_bar = LiveSyncBar(self.doc, self.live.vna)          # 右邊調好的設定跟方案不同 → 提示、帶進方案
+        self.flow.layout().insertWidget(1, self.sync_bar)
+        for w in (self.sync_bar, self.flow.record):
+            w.message.connect(lambda m: self.statusBar().showMessage(m, 8000))
         self.live_window = ToolWindow(self.live, f"即時數據（本機）— {APP_NAME}", self, (1200, 760))
         self.live_window.closed.connect(lambda: self.live.set_docked(True))
         self.measure_window = ToolWindow(self.mon_stack, f"量測監控 — {APP_NAME}", self, (1100, 800))
@@ -256,6 +271,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         main.setSizes([750, 920])
         main.setChildrenCollapsible(False)
         main.setHandleWidth(6)
+        self._splitters = {"main": main, "left": left, "right": right, "right_bottom": right_bottom, "flow": self.flow.split}
+        self._keep_layout = False                         # restore_layout() 之後才記（測試、自我檢查不記）
         wrap = QtWidgets.QWidget()
         wl = QtWidgets.QVBoxLayout(wrap)
         wl.setContentsMargins(6, 4, 6, 4)
@@ -270,6 +287,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.live.set_docked(True)
         self.live.vna.set_auto(bool(setting("live.auto_read", True)))
         self.status = QtWidgets.QLabel()
+        self.status.linkActivated.connect(lambda _u: self.show_issues())
         self.statusBar().addPermanentWidget(self.status, 1)
         self.doc.changed.connect(lambda _o: self._refresh())
         self.server = None
@@ -320,11 +338,16 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         return tb
 
     def _reflow_toolbars(self) -> None:
-        """1.0.6：工具列分成幾段；視窗不夠寬時把放不下的段落移到下一列，右邊的按鈕不會被藏起來。"""
+        """1.0.6：工具列分成幾段；視窗不夠寬時把放不下的段落移到下一列，右邊的按鈕不會被藏起來。
+        1.0.46：先把最左邊四個視窗按鈕收成「視窗 ▾」（筆電就能維持一列），還不夠才換列。"""
         bars = [tb for tb in getattr(self, "_toolbars", []) if not tb.isHidden()]
         if not bars:
             return
         avail = max(self.width() - 8, 200)
+        folded = self._fold_act.isVisible()
+        full = sum(tb.sizeHint().width() for tb in bars) + (self._fold_saves if folded else 0)
+        if (full > avail) != folded:
+            self._fold_windows(full > avail)
         used = 0
         changed = False
         for i, tb in enumerate(bars):
@@ -339,6 +362,16 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
             used = need if wrap or i == 0 else used + need
         if changed:
             self.updateGeometry()
+
+    def _fold_windows(self, on: bool) -> None:
+        tb = self._toolbars[0]
+        before = tb.sizeHint().width()
+        for a in self._window_acts:
+            a.setVisible(not on)
+        self._fold_act.setVisible(on)
+        tb.layout().invalidate()
+        if on:
+            self._fold_saves = before - tb.sizeHint().width()
 
     def resizeEvent(self, ev) -> None:  # noqa: N802
         super().resizeEvent(ev)
@@ -359,37 +392,39 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         a.setToolTip("所有儀器的參數列表：取值、設定值、拖到流程圖建立節點")
         a = tb.addAction("📈 量測監控", self.show_measure_window)
         a.setToolTip("量測進度、曲線、2D 影像、暫停 / 停止（開始量測時會自動彈出）")
-        self._remote_toolbar(tb)
+        self._window_acts = list(tb.actions())
+        fold = self._menu_button(tb, "視窗 ▾", "儀器伺服器、即時數據、儀器參數、量測監控")       # 視窗不夠寬時代替上面四個
+        for a in self._window_acts:                        # 同一個動作藏起來時選單裡也看不到：選單用自己的
+            fold.addAction(a.text(), a.trigger).setToolTip(a.toolTip())
+        self._fold_act = tb.actions()[-1]
+        self._fold_act.setVisible(False)
+        self._fold_saves = 0
+
         tb = self._new_toolbar("scheme")
-        tb.addAction("新方案", self.new_scheme).setShortcut("Ctrl+N")
-        tmpl = QtWidgets.QToolButton()
-        tmpl.setText("範本 ▾")
-        tmpl.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QtWidgets.QMenu(tmpl)
-        menu.aboutToShow.connect(lambda: self._fill_templates(menu))
-        tmpl.setMenu(menu)
-        tb.addWidget(tmpl)
-        tb.addAction("開啟…", self.open_scheme).setShortcut("Ctrl+O")
+        menu = self._menu_button(tb, "方案 ▾", "新方案、開啟、最近的方案、另存")
+        self._shortcut(menu.addAction("新方案", self.new_scheme), "Ctrl+N")
+        self._shortcut(menu.addAction("開啟…", self.open_scheme), "Ctrl+O")
+        self.recent_menu = menu.addMenu("最近的方案")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        menu.addSeparator()
+        menu.addAction("另存…", lambda: self.save_scheme(ask=True))
+        menu.addAction("存成範本…", self.save_as_template)
+        menu = self._menu_button(tb, "範本 ▾", "現成的量測流程：選一個就載入成目前的方案")
+        menu.aboutToShow.connect(lambda menu=menu: self._fill_templates(menu))
         tb.addAction("儲存", self.save_scheme).setShortcut("Ctrl+S")
-        tb.addAction("另存…", lambda: self.save_scheme(ask=True))
-        a = tb.addAction("🔁 量測電腦對應", self.edit_node_map)
-        a.setToolTip("設定每台量測電腦的電磁鐵組 / VNA（方案換到另一台執行時依序對應），以及儀器接在哪台（instruments.yaml node:）")
-        a = tb.addAction("📦 專題歸檔", self.open_archive)
-        a.setToolTip("選數據檔或整個資料夾，複製到 NAS 數據集散地／專案（保留日期資料夾）")
-        tb.addSeparator()
         tb.addAction("復原", self.doc.undo).setShortcut("Ctrl+Z")
         tb.addAction("重做", self.doc.redo).setShortcut("Ctrl+Y")
+
         tb = self._new_toolbar("run")
         tb.addWidget(QtWidgets.QLabel(" 方案名稱 "))
         self.name = QtWidgets.QLineEdit()
-        self.name.setMinimumWidth(190)
+        self.name.setMinimumWidth(130)
         self.name.setMaximumWidth(360)
         self.name.editingFinished.connect(self._rename)
         tb.addWidget(self.name)
-        tb.addSeparator()
         self._remote_target_widget(tb)
         # 開始量測：自己建立按鈕（主要動作的藍色樣式），不從工具列取回 Qt 內部建立的按鈕
-        self.act_run = QtGui.QAction("▶ 開始量測", self)
+        self.act_run = QtGui.QAction(RUN_TEXT, self)
         self.act_run.setShortcut("F5")
         self.act_run.triggered.connect(self.start_measurement)
         self.run_btn = QtWidgets.QToolButton()
@@ -401,8 +436,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         spacer = QtWidgets.QWidget()
         spacer.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
         tb.addWidget(spacer)
-        mode = QtWidgets.QLabel("  模擬模式  " if self.station.simulate else "  實機  ")
-        mode.setStyleSheet("background:%s; color:white; border-radius:4px; padding:2px 6px; font-weight:600;"
+        mode = QtWidgets.QLabel("模擬模式" if self.station.simulate else "實機")
+        mode.setStyleSheet("background:%s; color:white; border-radius:4px; padding:2px 8px; font-weight:600;"
                            % ("#f08c00" if self.station.simulate else "#2b8a3e"))
         tb.addWidget(mode)
         self.act_theme = theme.make_toggle_action(self)
@@ -410,73 +445,99 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.domain_switch = DomainSwitch(self.domain.key)
         self.domain_switch.chosen.connect(self.set_domain)
         tb.addWidget(self.domain_switch)
-        lab = QtWidgets.QToolButton()
-        lab.setText("設定 ▾")
-        lab.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        m = QtWidgets.QMenu(lab)
-        m.addAction("📖 說明…\tF1", self.open_help)          # 1.0.36：說明（每章可以一鍵複製成 Markdown 問 AI）
-        QtGui.QShortcut(QtGui.QKeySequence("F1"), self, self.open_help)
-        from ..tour import TITLES
-
-        sub = m.addMenu("🎓 新手教學")                         # 在畫面上一步一步標出來
-        for key, title in TITLES.items():
-            sub.addAction(title, lambda key=key: self.start_tour(key))
-        m.addSeparator()
-        m.addAction("開啟設定資料夾（LAB）", lambda: open_folder(lab_home()))
-        m.addAction("編輯 settings.yaml", lambda: open_folder(lab_path("settings.yaml")))
-        m.addAction("編輯 instruments.yaml", lambda: open_folder(lab_path("instruments.yaml")))
-        m.addSeparator()
-        m.addAction("重新載入設定", self.reload_lab)
-        # 1.0.41：模擬模式、排錯模式的開關放在設定裡（使用者 2026-12-13）
-        from ....settings import setting
-
-        self.act_sim = m.addAction("🧪 模擬模式（沒接儀器也能操作；重新開啟後生效）")
-        self.act_sim.setObjectName("actSimulate")
-        self.act_sim.setCheckable(True)
-        self.act_sim.setChecked(bool(self.station.simulate))             # 打勾 = 目前是模擬模式
-        self.act_sim.toggled.connect(self._set_simulate)
-        self.act_ts = m.addAction("🩺 排錯模式（量測異常偵測；平常不用開）")
-        self.act_ts.setObjectName("actTroubleshoot")
-        self.act_ts.setCheckable(True)
-        self.act_ts.setChecked(bool(setting("measure.troubleshoot", False)))
-        self.act_ts.setToolTip("打開後每次量測：記錄每點時間分解、檢查 VNA 多開的非量測 port、"
-                               "提示特別慢的點與數據異常（只寫訊息，不改儀器設定）")
-        self.act_ts.toggled.connect(self._set_troubleshoot)
-        self.act_sounds = m.addAction("🔔 提示音…（匯入自己的音檔）", self.open_sounds)    # 1.0.41
-        self.act_sounds.setObjectName("actSounds")
-        m.addAction("磁場校正（YIG 共振）…", self.open_field_calibration)
-        a = m.addAction("📊 整批分析（τ、零點、分裂隨掃描軸）…", self.open_batch)
-        a.setObjectName("actBatch")
-        m.addMenu(theme.make_menu(m))
-        m.addSeparator()
-        m.addAction("Lab Control Monitor（所有節點與儀器）…", self._open_monitor)
-        m.addAction("開啟 Hub 監控網頁", self._open_hub_web)
-        m.addAction("Hub 連線設定…", self._open_hub_settings)
-        m.addAction("重新連線 Hub", lambda: self.remote.find())
-        m.addAction("請所有較舊的節點更新", lambda: self.remote.auto_update())
-        m.addSeparator()
-        m.addAction("版本檢查…", lambda: self.updates.show_dialog())
-        a = m.addAction("量測電腦：開機自動開啟並上線")
-        a.setCheckable(True)
-        a.setToolTip("登入這台電腦時自動開啟 Lab Control（視窗縮小）並以量測節點上線")
-        from .... import autostart
-
-        try:
-            a.setChecked(autostart.is_enabled())
-        except Exception:  # noqa: BLE001
-            a.setEnabled(False)
-        a.toggled.connect(self._set_autostart)
-        m.addAction("下載頁（給新電腦裝量測 / 讀檔）", self._open_download_page)
-        m.addSeparator()
-        m.addAction(f"關於 {APP_NAME}", self.about)
-        lab.setMenu(m)
-        tb.addWidget(lab)
+        self._tools_menu(self._menu_button(tb, "工具 ▾", "量完之後的分析、校正、歸檔，以及看其他電腦"))
+        self._settings_menu(self._menu_button(tb, "設定 ▾", "說明與教學、模擬模式、自動連線、Hub、版本"))
         pl = QtWidgets.QToolButton()
         pl.setText("平台 ▾")
         pl.setToolTip("量子工程平台：登入、標籤與論文、數據目錄")
         pl.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         pl.setMenu(self._platform_menu())
         tb.addWidget(pl)
+
+    def _menu_button(self, tb: QtWidgets.QToolBar, text: str, tip: str) -> QtWidgets.QMenu:
+        b = QtWidgets.QToolButton()
+        b.setText(text)
+        b.setToolTip(tip)
+        b.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QtWidgets.QMenu(b)
+        menu.setToolTipsVisible(True)
+        b.setMenu(menu)
+        tb.addWidget(b)
+        return menu
+
+    def _shortcut(self, a: QtGui.QAction, keys: str) -> None:
+        """選單沒打開時快捷鍵也要有用：動作同時掛在主視窗上。"""
+        a.setShortcut(keys)
+        self.addAction(a)
+
+    def _tools_menu(self, m: QtWidgets.QMenu) -> None:
+        a = m.addAction("📊 整批分析（τ、零點、分裂隨掃描軸）…", self.open_batch)
+        a.setObjectName("actBatch")
+        m.addAction("🧲 磁場校正（YIG 共振）…", self.open_field_calibration)
+        a = m.addAction("📦 專題歸檔…", self.open_archive)
+        a.setToolTip("選數據檔或整個資料夾，複製到 NAS 數據集散地／專案（保留日期資料夾）")
+        m.addSeparator()
+        m.addAction("Lab Control Monitor（所有節點與儀器）…", self._open_monitor)
+        m.addAction("開啟 Hub 監控網頁", self._open_hub_web)
+
+    def _settings_menu(self, m: QtWidgets.QMenu) -> None:
+        from ....settings import setting
+        from ..tour import TITLES
+
+        m.addAction("📖 說明…\tF1", self.open_help)          # 1.0.36：說明（每章可以一鍵複製成 Markdown 問 AI）
+        QtGui.QShortcut(QtGui.QKeySequence("F1"), self, self.open_help)
+        sub = m.addMenu("🎓 新手教學")                         # 在畫面上一步一步標出來
+        for key, title in TITLES.items():
+            sub.addAction(title, lambda key=key: self.start_tour(key))
+        m.addSeparator()
+        m.addMenu(theme.make_menu(m))
+        self.act_auto = self._check(m, "🔌 開啟時自動連線儀器", "actAutoConnect", bool(setting("server.auto_connect", [])),
+                                    self._set_auto_connect, "下次打開 Lab Control 就自動連好（只讀狀態，不會開輸出）")
+        # 1.0.41：模擬模式、排錯模式的開關放在設定裡（使用者 2026-12-13）；打勾 = 目前是模擬模式
+        self.act_sim = self._check(m, "🧪 模擬模式（沒接儀器也能操作；重新開啟後生效）", "actSimulate",
+                                   bool(self.station.simulate), self._set_simulate)
+        self.act_ts = self._check(m, "🩺 排錯模式（量測異常偵測；平常不用開）", "actTroubleshoot",
+                                  bool(setting("measure.troubleshoot", False)), self._set_troubleshoot,
+                                  "打開後每次量測：記錄每點時間分解、檢查 VNA 多開的非量測 port、"
+                                  "提示特別慢的點與數據異常（只寫訊息，不改儀器設定）")
+        self.act_sounds = m.addAction("🔔 提示音…（匯入自己的音檔）", self.open_sounds)    # 1.0.41
+        self.act_sounds.setObjectName("actSounds")
+        m.addSeparator()
+        self._node_action(m)
+        from .... import autostart
+
+        try:
+            on = autostart.is_enabled()
+        except Exception:  # noqa: BLE001
+            on = None
+        a = self._check(m, "量測電腦：開機自動開啟並上線", "actAutostart", bool(on), self._set_autostart,
+                        "登入這台電腦時自動開啟 Lab Control（視窗縮小）並以量測節點上線")
+        a.setEnabled(on is not None)
+        a = m.addAction("🔁 量測電腦對應…", self.edit_node_map)
+        a.setToolTip("設定每台量測電腦的電磁鐵組 / VNA（方案換到另一台執行時依序對應），以及儀器接在哪台（instruments.yaml node:）")
+        m.addAction("Hub 連線設定…", self._open_hub_settings)
+        m.addAction("重新連線 Hub", lambda: self.remote.find())
+        m.addAction("請所有較舊的節點更新", lambda: self.remote.auto_update())
+        m.addSeparator()
+        sub = m.addMenu("設定檔")
+        sub.addAction("開啟設定資料夾（LAB）", lambda: open_folder(lab_home()))
+        sub.addAction("編輯 settings.yaml", lambda: open_folder(lab_path("settings.yaml")))
+        sub.addAction("編輯 instruments.yaml", lambda: open_folder(lab_path("instruments.yaml")))
+        sub.addAction("重新載入設定", self.reload_lab)
+        m.addAction("版本檢查…", lambda: self.updates.show_dialog())
+        m.addAction("下載頁（給新電腦裝量測 / 讀檔）", self._open_download_page)
+        m.addAction(f"關於 {APP_NAME}", self.about)
+
+    @staticmethod
+    def _check(m: QtWidgets.QMenu, text: str, name: str, on: bool, fn, tip: str = "") -> QtGui.QAction:
+        a = m.addAction(text)
+        a.setObjectName(name)
+        a.setCheckable(True)
+        a.setChecked(on)
+        if tip:
+            a.setToolTip(tip)
+        a.toggled.connect(fn)
+        return a
 
     def _platform_menu(self) -> QtWidgets.QMenu:
         m = QtWidgets.QMenu(self)
@@ -525,23 +586,81 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         if not self.name.hasFocus():
             self.name.setText(self.doc.scheme.name)
         self.setWindowTitle(f"{APP_NAME} {__version__} — {self.doc.scheme.name}{' *' if self.doc.dirty else ''}")
-        self.act_run.setEnabled(r.ok and not self.monitor.busy)
+        self._show_run_state()
         self.monitor.b_start.setEnabled(r.ok and not self.monitor.busy)
         if preview:
             self.monitor.set_preview(r)
         if not self.monitor.busy:                              # 1.0.36：監控的條件觸發開關跟著方案
             self.monitor.set_trigger_config(self.files._trig_config(), self.files.trigger_channels())
         err = sum(1 for i in r.issues if i.level == "error")
-        self.status.setText((f"✖ {err} 個錯誤（見左下「檢查與估時」）" if err else "✔ 可以執行")
-                            + (f"　·　{self.doc.path}" if self.doc.path else "")
-                            + f"　·　設定資料夾 {lab_home()}")
+        self.status.setText((f"✖ {err} 個錯誤：<a href='issues' style='color:{theme.c('accent')}'>看是哪裡</a>" if err else
+                             f"✔ 可以執行　·　{r.total_points:,} 點，約 {format_duration(r.est_seconds)}")
+                            + (f"　·　{self.doc.path}" if self.doc.path else "　·　方案還沒存檔"))
+        self.status.setToolTip(f"設定資料夾 {lab_home()}")
+
+    def show_issues(self) -> None:
+        """跳到「檢查與估時」；流程圖同時選到第一個有問題的方塊。"""
+        bad = next((i.block_id for i in self.doc.result.issues if i.level == "error" and i.block_id), None)
+        if bad:
+            self.doc.select(bad)
+        self.files.setCurrentIndex(2)
+
+    def _show_run_state(self) -> None:
+        """「▶ 開始量測」：量測中變成進度，按下去是打開量測監控。"""
+        busy, p = self.monitor.busy, self.monitor.progress
+        self.act_run.setText(f"📈 量測中 {100 * p.value() // max(1, p.maximum())}%" if busy else RUN_TEXT)
+        self.act_run.setToolTip("打開量測監控（暫停、結束在那裡）" if busy else "開始量測（F5）")
+        self.act_run.setEnabled(busy or self.doc.result.ok)
 
     # ---- 檔案 ---------------------------------------------------------------
     def _confirm_discard(self) -> bool:
         if not self.doc.dirty:
             return True
-        r = QtWidgets.QMessageBox.question(self, "未儲存", "目前方案尚未儲存，確定要放棄修改？")
-        return r == QtWidgets.QMessageBox.StandardButton.Yes
+        r = self._ask_save(f"方案「{self.doc.scheme.name}」改過還沒儲存，要先存起來嗎？")
+        if r == "save":
+            self.save_scheme()
+            return not self.doc.dirty                    # 選檔名時取消 = 不要繼續
+        return r == "discard"
+
+    def _ask_save(self, text: str) -> str:
+        """→ "save" / "discard" / "cancel"。"""
+        B = QtWidgets.QMessageBox.StandardButton
+        r = QtWidgets.QMessageBox.question(self, "還沒儲存", text, B.Save | B.Discard | B.Cancel, B.Save)
+        return "save" if r == B.Save else "discard" if r in (B.Discard, B.Yes) else "cancel"
+
+    # ---- 最近的方案、視窗大小與分隔位置（LAB/live_ui.json，每台電腦自己的）--------------------------
+    def _remember(self, path) -> None:
+        ui = self.live.vna.ui
+        path = str(Path(path).resolve())
+        ui.save(recent_schemes=[path, *(p for p in ui.load().get("recent_schemes") or [] if p != path)][:RECENT])
+
+    def _fill_recent(self) -> None:
+        m = self.recent_menu
+        m.clear()
+        paths = [p for p in self.live.vna.ui.load().get("recent_schemes") or [] if Path(p).is_file()]
+        for p in paths:
+            a = m.addAction(Path(p).name.removesuffix(".scheme.yaml"), lambda p=p: self.open_scheme(p))
+            a.setToolTip(p)
+        if not paths:
+            m.addAction("（還沒有開過或存過方案）").setEnabled(False)
+
+    def restore_layout(self) -> None:
+        """放回上次關閉時的視窗大小與分隔位置；之後關閉時會記下來。"""
+        self._keep_layout = True
+        d = self.live.vna.ui.load().get("window") or {}
+        if d.get("layout") != LAYOUT:
+            return
+
+        def raw(key: str) -> QtCore.QByteArray:
+            return QtCore.QByteArray.fromBase64(str(d.get(key, "")).encode())
+        self.restoreGeometry(raw("geometry"))
+        for key, sp in self._splitters.items():
+            sp.restoreState(raw(key))
+
+    def _save_layout(self) -> None:
+        if self._keep_layout and not self.isMinimized():
+            d = {k: bytes(sp.saveState().toBase64()).decode() for k, sp in self._splitters.items()}
+            self.live.vna.ui.save(window={"layout": LAYOUT, "geometry": bytes(self.saveGeometry().toBase64()).decode(), **d})
 
     def open_archive(self, sources=None) -> None:
         from ..archive_dialog import ArchiveDialog
@@ -680,12 +799,14 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
     def new_scheme(self) -> None:
         self._load_scheme(Scheme("新量測方案"), None)
 
-    def open_scheme(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "開啟方案", str(lab_path("schemes")),
-                                                        "量測方案 (*.yaml *.yml)")
+    def open_scheme(self, path: str = "") -> None:
+        if not path:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "開啟方案", str(lab_path("schemes")),
+                                                            "量測方案 (*.yaml *.yml)")
         if path:
             try:
                 self._load_scheme(Scheme.load(path), path)
+                self._remember(path)
             except Exception as e:  # noqa: BLE001
                 QtWidgets.QMessageBox.critical(self, "開啟失敗", str(e))
 
@@ -701,7 +822,9 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.doc.scheme.save(path)
         self.doc.path = path
         self.doc.dirty = False
+        self._remember(path)
         self._refresh()
+        self.statusBar().showMessage(f"✔ 已儲存方案 {path}", 8000)
 
     def save_as_template(self) -> None:
         name, ok = QtWidgets.QInputDialog.getText(self, "存成範本", "範本檔名（英數字）：", text="my_template")
@@ -864,18 +987,50 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.doc.mutate(fn, origin=self)
 
     def start_measurement(self) -> None:
+        if self.monitor.busy:                        # 量測中按「📈 量測中」（或 F5）：看進度
+            self.show_measure_window()
+            return
         self.files.commit_edits()                    # 檔名等欄位打完沒按 Enter 也算數
         self.flow.record.commit_edits()
         self.monitor.set_trigger_config(self.files._trig_config(), self.files.trigger_channels())
         r = self.doc.result
         if not r.ok:
-            self.files.setCurrentIndex(2)
+            self.show_issues()
             QtWidgets.QMessageBox.warning(self, "無法開始", "方案有錯誤，請看左下「檢查與估時」。")
-            return
-        if self.monitor.busy:
             return
         if self.remote_target is not None:
             self._start_remote()
+            return
+        self._check_outputs(self._start_local)
+
+    def _check_outputs(self, start) -> None:
+        """輸出關著就先問：不然整個晚上量到的都是雜訊，或電流根本沒有出來。"""
+        off = compare.outputs_off(self.doc.scheme, self.station)
+        if not off:
+            start()
+            return
+        rf = [(n, label) for n, label, measure in off if measure]
+        power = [label for _n, label, measure in off if not measure]
+        text = []
+        if rf:
+            text.append(f"{'、'.join(label for _n, label in rf)} 的 RF 輸出是關的，量到的會是雜訊。")
+        if power:
+            text.append(f"{'、'.join(power)} 的輸出是關的，電流不會流過電磁鐵。要用的話先取消，"
+                        "在右下「電磁鐵控制」按「⏻ 輸出」打開。")
+        options = [("on", "打開 RF 再開始")] if rf and not power else []
+        what = choose(self, "輸出沒有打開", "\n\n".join(text), [*options, ("go", "照樣開始")])
+        if what == "go":
+            start()
+        elif what == "on":
+            from ..worker import run_bg
+
+            run_bg(lambda: [self.station.parameter(f"{n}.output").set(True) for n, _label in rf],
+                   lambda _r: (self.live.vna.read_params(), start()),
+                   lambda m: QtWidgets.QMessageBox.warning(self, "無法打開 RF", m))
+
+    def _start_local(self) -> None:
+        r = self.doc.result
+        if self.monitor.busy or not r.ok:
             return
         try:
             exp = r.experiment(self.station)
@@ -913,6 +1068,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
 
     def _sync_busy(self) -> None:
         busy = bool(self.monitor.busy)
+        self._show_run_state()
         if busy != self._was_busy:
             self._was_busy = busy
             self.live.set_busy(busy)
@@ -922,6 +1078,25 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
                 self.flow.record.refresh()              # 量測改過儀器設定：重新讀目前的值
             if busy:
                 self.show_measure_window()
+
+    def _result_action(self, what: str, path: str) -> None:
+        if what == "folder":
+            open_folder(Path(path).parent)
+        elif what == "batch":
+            self.open_batch(path)
+        else:
+            from ....integrations import lablogviewer
+
+            try:
+                if lablogviewer.open_file(Path(path)) == "missing":
+                    raise FileNotFoundError("這台電腦還沒有裝讀檔程式（LabLogViewer）。\n"
+                                            "可以從「設定 ▾ → 下載頁」安裝。")
+            except Exception as e:  # noqa: BLE001
+                QtWidgets.QMessageBox.information(self, "用讀檔程式開啟", str(e))
+
+    def _set_auto_connect(self, on: bool) -> None:
+        if self._save_setting("server.auto_connect", ["*"] if on else []):
+            self.statusBar().showMessage("✔ 下次打開時會自動連線全部儀器" if on else "✔ 下次打開時不自動連線", 8000)
 
     def _show_shot(self, shot: dict, channels: list) -> None:
         vna = self.live.vna
@@ -1026,16 +1201,18 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
             if q != QtWidgets.QMessageBox.StandardButton.Yes:
                 ev.ignore()
                 return
-            self.monitor.runner.stop()
-            self.monitor.runner.wait(60)
+            self.monitor.stop_all(60)
         if not self._confirm_discard():
             ev.ignore()
             return
         for d, st in self._other_dirty():
-            q = QtWidgets.QMessageBox.question(self, "未儲存", f"{d.label}介面的方案「{st['scheme'].name}」尚未儲存，確定要放棄修改？")
-            if q != QtWidgets.QMessageBox.StandardButton.Yes:
+            q = self._ask_save(f"{d.label}介面的方案「{st['scheme'].name}」改過還沒儲存，要先存起來嗎？")
+            if q == "save" and self.set_domain(d.key):
+                self.save_scheme()
+            if q == "cancel" or (q == "save" and self.doc.dirty):
                 ev.ignore()
                 return
+        self._save_layout()
         if getattr(self, "local_link", None) is not None:
             self.local_link.stop()
         if getattr(self, "_drop_filter", None) is not None:

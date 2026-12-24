@@ -159,19 +159,37 @@ class FilePanel(QtWidgets.QTabWidget):
         root_row = QtWidgets.QHBoxLayout()
         root_row.addWidget(self.root, 1)
         root_row.addWidget(browse)
-        r = 0
-        for label, widget in (("論文庫專案", proj_row), ("專案資料夾", folder_row), ("檔名", self.fname),
-                              ("", self.date_hint), ("資料根目錄", root_row),
-                              ("資料夾規則", self.pattern), ("同名檔案", self.collision), ("格式", fmts)):
-            if label:
-                grid.addWidget(QtWidgets.QLabel(label), r, 0)
-            if isinstance(widget, QtWidgets.QLayout):
-                grid.addLayout(widget, r, 1)
-            else:
-                grid.addWidget(widget, r, 1)
-            r += 1
+        def rows(to: QtWidgets.QGridLayout, items) -> None:
+            for r, (label, widget) in enumerate(items):
+                if label:
+                    to.addWidget(QtWidgets.QLabel(label), r, 0)
+                if isinstance(widget, QtWidgets.QLayout):
+                    to.addLayout(widget, r, 1)
+                else:
+                    to.addWidget(widget, r, 1)
+        rows(grid, (("論文庫專案", proj_row), ("專案資料夾", folder_row), ("檔名", self.fname), ("", self.date_hint)))
+        self.where = QtWidgets.QLabel()              # 實際會存到哪裡：接在檔名下面，視窗小也看得到
+        self.where.setWordWrap(True)
+        self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.where.setStyleSheet(theme.tint("ok"))
+        left.addWidget(self.where)
+        # 平常不用改的收起來；按鈕上寫目前的格式與同名處理
+        self.b_more = QtWidgets.QToolButton()
+        self.b_more.setObjectName("fileMore")
+        self.b_more.setAutoRaise(True)
+        self.b_more.setCheckable(True)
+        self.more = QtWidgets.QWidget()
+        adv = QtWidgets.QGridLayout(self.more)
+        adv.setContentsMargins(0, 0, 0, 0)
+        adv.setHorizontalSpacing(10)
+        adv.setVerticalSpacing(5)
+        adv.setColumnStretch(1, 1)
+        rows(adv, (("資料根目錄", root_row), ("資料夾規則", self.pattern), ("同名檔案", self.collision), ("格式", fmts)))
+        self.more.setVisible(False)
+        self.b_more.toggled.connect(self._show_more)
+        left.addWidget(self.b_more, 0, Qt.AlignmentFlag.AlignLeft)
+        left.addWidget(self.more)
         left.addStretch()
-        r = 0
         tag_row = QtWidgets.QHBoxLayout()
         tag_row.addWidget(self.tags, 1)
         self.tag_btn = QtWidgets.QPushButton("🏷 標籤與論文")
@@ -180,19 +198,7 @@ class FilePanel(QtWidgets.QTabWidget):
         tag_row.addWidget(self.tag_btn)
         self.tags.setToolTip("所有模塊共用的標籤（量子工程平台）；也寫進檔案，上傳到數據目錄時一起登記")
         self.project.hide()                 # Labber 的 Project（MM/MMDD）：不再使用，專案改用上面的論文庫專案
-        for label, widget in (("量測者", self.user), ("標籤", tag_row),
-                              ("註解", self.comment)):
-            info.addWidget(QtWidgets.QLabel(label), r, 0)
-            if isinstance(widget, QtWidgets.QLayout):
-                info.addLayout(widget, r, 1)
-            else:
-                info.addWidget(widget, r, 1)
-            r += 1
-        self.where = QtWidgets.QLabel()
-        self.where.setWordWrap(True)
-        self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.where.setStyleSheet(theme.tint("ok"))
-        right.addWidget(self.where)
+        rows(info, (("量測者", self.user), ("標籤", tag_row), ("註解", self.comment)))
         right.addStretch()
 
         self.lab_project.activated.connect(self._project_chosen)
@@ -222,6 +228,13 @@ class FilePanel(QtWidgets.QTabWidget):
         self._comment_timer.setSingleShot(True)
         self._comment_timer.timeout.connect(lambda: self._out("comment", self.comment.toPlainText().strip()))
         return w
+
+    def _show_more(self, _on: bool = False) -> None:
+        on = self.b_more.isChecked()
+        self.more.setVisible(on)
+        what = [n for n, cb in ((".nc", self.f_nc), (".hdf5", self.f_hdf5)) if cb.isChecked()]
+        same = "同名會覆寫" if self.collision.currentData() == "overwrite" else "同名另存新檔"
+        self.b_more.setText(("▾" if on else "▸") + " 存檔位置與格式" + ("" if on else f"（{'、'.join(what) or '沒有選格式'}，{same}）"))
 
     # ---- 執行 -----------------------------------------------------------
     def _run_tab(self) -> QtWidgets.QWidget:
@@ -800,6 +813,7 @@ class FilePanel(QtWidgets.QTabWidget):
                            f"（{dict(COLLISIONS).get(fs['collision'], fs['collision'])}）<br>{split}"
                            + ("<br>" + theme.span("原始資料另存 _raw/（settings.yaml data.raw_backup）", "muted")
                               if raw_backup() else ""))
+        self._show_more()
         # 檢查
         self.issue_list.clear()
         for i in r.issues:

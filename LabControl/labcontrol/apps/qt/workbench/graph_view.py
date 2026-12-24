@@ -1223,8 +1223,13 @@ class FlowPreview(QtCore.QObject):
             self._next()
 
 
+NARROW = 700                   # 流程圖這一格比這個窄：工具列右邊放不下整句摘要
+
+
 class FlowPanel(QtWidgets.QWidget):
     """流程圖 + 小工具列（新增節點、自動排列、全部顯示、縮放）。"""
+
+    issues_requested = QtCore.pyqtSignal()              # 點了「✖ N 個錯誤」
 
     def __init__(self, doc: WorkbenchDoc, parent=None) -> None:
         super().__init__(parent)
@@ -1284,6 +1289,7 @@ class FlowPanel(QtWidgets.QWidget):
         self.preview.status.connect(self.preview_status.setText)
         self.preview.running_changed.connect(self._preview_running)
         self.summary = QtWidgets.QLabel()
+        self.summary.linkActivated.connect(lambda _u: self.issues_requested.emit())
         self.summary.setStyleSheet("color:palette(text);")
         self.summary.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.summary.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
@@ -1347,5 +1353,14 @@ class FlowPanel(QtWidgets.QWidget):
     def _summary(self) -> None:
         r = self.doc.result
         err = sum(1 for i in r.issues if i.level == "error")
-        state = theme.span(f"✖ {err} 個錯誤", "err") if err else theme.span("✔ 可以執行", "ok")
-        self.summary.setText(f"{state} · {r.total_points:,} 點 · 預估 {format_duration(r.est_seconds)}")
+        state = f"<a href='issues' style='color:{theme.c('err')}'>✖ {err} 個錯誤</a>" if err else theme.span("✔ 可以執行", "ok")
+        self.summary.setToolTip("點一下看是哪裡、怎麼改" if err else "")
+        text = f"{state} · {r.total_points:,} 點 · 預估 {format_duration(r.est_seconds)}"
+        if self.width() < NARROW and not err:             # 筆電：放不下整句，只留勾；點數與時間在最下面的狀態列
+            text = theme.span("✔", "ok")
+        self.summary.setText(text)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        if (ev.size().width() < NARROW) != (ev.oldSize().width() < NARROW):
+            self._summary()
