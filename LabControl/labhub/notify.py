@@ -48,6 +48,8 @@ CATS = {
     "netalert": {"label": "流量異常", "desc": "實驗室對外流量超過門檻時（附上當時誰在用；站長）", "default": True},
     # 1.0.70：實驗室網站外面連不到 / 恢復、網域可續約與快到期（只有站長能開）
     "website": {"label": "實驗室網站", "desc": "網站外面連不到、恢復，網域可以續約或快到期時（站長）", "default": True},
+    # 1.0.83：只送給從平台按下列印的那個人
+    "printer": {"label": "3D 列印", "desc": "你從平台開始的列印印完或中途結束時", "default": True},
 }
 OWNER_CATS = ("netalert", "website")
 MAX_SUBS = 500

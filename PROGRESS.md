@@ -17,6 +17,7 @@
 
 ## 進行中
 
+- [Hub 1.0.83 / QELApp 0.3.13] 3D 列印遠端操作（移動、溫度、進退料、攝影機、列印紀錄）；待 P200 上機驗證 — @even99322 — claude/project-thread-58kv2v
 - [QELApp] 結束程式時，還沒回來的背景結果不再碰已經刪掉的畫面（偶爾中止）；隨下一版發佈 — @even99322 — claude/project-thread-kntb3y
 
 ## 最近完成
