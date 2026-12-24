@@ -11,7 +11,8 @@ SG 通道（sg1–sg6，連線時依實際台數）可以當連續波輸出：�
 * 功率範圍以 5 dB 一級（輸出 −30 ~ +10 dBm，輸入 −50 ~ +10 dBm）：功率 = 輸出範圍 + 20·log10(振幅)，
   自動選「不小於功率的最小一級」再用振幅（0–1）補。
 * 換中心頻率或功率範圍後至少等 0.5 秒才量（`settle_s`），擷取中不改。
-* 連線只讀，不開輸出；量測開始（configure）時才開 QA 輸出，跟 VNA 一樣。
+* 連線只讀，不開輸出；量測開始（configure）時才開 QA 輸出，跟 VNA 一樣。即時曲線（live_reading）
+  不改輸出、只開接收端（Sweeper 本身不檢查也不切換輸入輸出：zhinst.utils.shf_sweeper）。
 
 instruments.yaml：
 
@@ -38,7 +39,7 @@ import numpy as np
 from ...core.capabilities import TraceAcquirer, XAxis
 from ...core.driverkit import ParamSpec
 from ...core.errors import ConfigError, InstrumentError
-from ...core.instrument import Channel, Instrument
+from ...core.instrument import Channel, Instrument, is_live_reading
 from ...core.registry import register_driver
 
 GRID = 100e6                 # 合成器中心頻率的步進（手冊 4.1.5、5.2.1）
@@ -270,6 +271,8 @@ class SHFQC(Instrument, TraceAcquirer):
 
         def s(self, v: Any) -> None:
             self._s[name] = v
+            if name in ("center_freq", "span", "points"):
+                self._x = None                      # 頻率軸跟著新的設定
         return g, s
 
     _get_center_freq, _set_center_freq = _mk("center_freq")
@@ -366,7 +369,11 @@ class SHFQC(Instrument, TraceAcquirer):
             if self._settle("out", p["out"]):
                 qa.output.range(p["out"])
                 wait = True
-            if not self._get_output():
+            if is_live_reading():             # 即時曲線：輸出開或關都照讀、不替使用者開；只確定接收端是開的
+                if not int(qa.input.on()):
+                    qa.input.on(1)
+                    wait = True
+            elif not self._get_output():
                 self._set_output(True)
                 wait = True
             if wait and self.settle_s > 0:

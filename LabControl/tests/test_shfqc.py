@@ -101,6 +101,23 @@ def test_s21_like_a_vna(world):
         d.acquire("S11")
 
 
+def test_live_reading_never_turns_output_on(world):
+    """只是看即時曲線：QA 輸出關著就照關著讀；量測才會自動開。頻率軸跟著新的設定。"""
+    from labcontrol.core import live_reading
+
+    d = _dev()
+    d.connect()
+    writes = world.devices["dev0001"].writes
+    with live_reading():
+        assert np.abs(d.acquire("S21")).max() < 1e-3                  # 沒有輸出 → 只有雜訊，但讀得到
+    assert d.parameters["output"].get() is False and ("qa/output/on", 1) not in writes
+    assert ("qa/input/on", 1) in writes                               # 接收端要開
+    d.parameters["center_freq"].set(5.5e9)
+    assert d.x_axis().values.mean() == pytest.approx(5.5e9)
+    d.acquire("S21")
+    assert d.parameters["output"].get() is True
+
+
 def test_bad_settings_fail_before_measuring(world):
     d = _dev()
     d.connect()

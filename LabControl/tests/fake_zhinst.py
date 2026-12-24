@@ -83,13 +83,15 @@ class Sweeper:
     def run(self) -> Dict[str, Any]:
         dev = self.device()
         qa = dev.qachannels[0]
-        if not (qa.input.on() and qa.output.on()):
-            raise RuntimeError("input/output off")
+        if not qa.input.on():                         # 真的 Sweeper 不會報錯，只會讀到沒有意義的值；測試要抓到漏開接收端
+            raise RuntimeError("input off")
         f = self.rf.center_freq() + np.linspace(self.sweep.start_freq(), self.sweep.stop_freq(), self.sweep.num_points())
         w = self.world
         s21 = 1 - w.eta / (1 + 2j * (f - w.f0) / w.kappa)
         p_out = self.rf.output_range() + 20 * np.log10(self.sweep.oscillator_gain())     # 送出的功率 dBm
         raw = s21 * np.sqrt(50 * 10 ** ((p_out - 30) / 10))
+        if not qa.output.on():                        # 沒有輸出：照樣掃完，只剩雜訊
+            raw = 1e-7 * np.random.default_rng(0).standard_normal(f.size) + 0j
         self.runs.append({"device_center": qa.centerfreq(), "device_in": qa.input.range(),
                           "device_out": qa.output.range(), "sleeps_before": list(w.sleeps)})
         return {"vector": raw}
