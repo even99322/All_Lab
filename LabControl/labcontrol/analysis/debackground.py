@@ -1,5 +1,8 @@
 """去背（1.0.2）：主數據的每一條 trace 除以背景 trace（複數相除），跟讀檔程式的「去背」相同。
 
+時域波形（橫軸是時間）改成**相減**：收到的波形 = 沒有樣品時的（漏訊、線路）＋ 樣品自己送出來的，相減才剩下樣品的部分；
+脈衝以外的時間兩邊都只有雜訊，相除沒有意義。
+
     result = debackground_dataset(main, background)
 
 * 只處理複數向量通道（例如 VNA 的 S21）；其他通道照抄。
@@ -48,8 +51,9 @@ def background_traces(main: Dataset, background: Dataset) -> Dict[str, np.ndarra
             continue
         xm = _x(ch, n)
         xb = _x(_bgch(background, ch.name), bg.size)
+        top = float(np.abs(xm).max()) if xm is not None else 0.0      # 頻率（Hz）至少容許 1e-6；時間軸（s）只看相對誤差
         same = bg.size == n and (xm is None or xb is None or
-                                 np.allclose(xm, xb, rtol=0, atol=max(1e-9 * float(np.abs(xm).max()), 1e-6)))
+                                 np.allclose(xm, xb, rtol=0, atol=max(1e-9 * top, 1e-6 if top > 1 else 0.0)))
         if not same:
             if xm is None or xb is None:
                 raise DebackgroundError(f"{ch.name}：背景 {bg.size} 點、主數據 {n} 點，又沒有頻率可以對齊")
@@ -70,11 +74,14 @@ def _bgch(ds: Dataset, name: str):
 
 def debackground_dataset(main: Dataset, background: Dataset) -> Dataset:
     traces = background_traces(main, background)
-    bad = {k: ~(np.isfinite(v) & (v != 0)) for k, v in traces.items()}
+    timed = {ch.name for ch in main.channels if ch.x_unit == "s"}
+    bad = {k: ~np.isfinite(v) if k in timed else ~(np.isfinite(v) & (v != 0)) for k, v in traces.items()}
     safe = {k: np.where(bad[k], 1.0, v) for k, v in traces.items()}
     meta = copy.deepcopy(main.metadata)
     meta["debackground"] = {"background": background.name, "channels": sorted(traces),
                             "method": "complex division (target / background)"}
+    if timed & set(traces):
+        meta["debackground"]["subtracted"] = sorted(timed & set(traces))         # 時域波形：target − background
     out = Dataset(main.name, main.axes, main.channels, meta)
     for r in main.records:
         shots = []
@@ -82,7 +89,8 @@ def debackground_dataset(main: Dataset, background: Dataset) -> Dataset:
             new = dict(shot)
             for name, bg in safe.items():
                 if name in shot:
-                    v = np.asarray(shot[name], dtype=complex).reshape(-1) / bg
+                    v = np.asarray(shot[name], dtype=complex).reshape(-1)
+                    v = v - bg if name in timed else v / bg
                     v[bad[name]] = np.nan
                     new[name] = v.reshape(np.shape(shot[name]))
             shots.append(new)

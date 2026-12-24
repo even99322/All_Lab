@@ -50,6 +50,9 @@ class KeysightP5024(Instrument, TraceAcquirer):
 | `TraceAcquirer` | 一次量一條向量（VNA、頻譜、示波器） | `configure(**settings)`、`x_axis(name)`、`acquire(name)`；選用 `labber_settings(name)` |
 | `ScalarMeter` | 單一數值（溫度、電壓表） | `read()` |
 
+同一台可以量好幾種東西（SHFQC+：S21 掃頻、WAVE 時域波形）：橫軸是時間的通道列在 `TIME_TRACES`（`x_axis(name)` 回傳單位 `s`），
+中文說明寫在 `TRACE_LABELS`；只有某種通道用得到的參數在 ParamSpec 加 `traces=["WAVE"]`，介面就只在量那種通道時列出。
+
 多通道儀器：每個通道是一個 `Channel`（見 `GSChannel`），通道自己也可以有 `PARAMS`。
 
 ## 3. 參數表（ParamSpec）
@@ -69,6 +72,7 @@ ParamSpec("if_bw", label="IF 頻寬", unit="Hz", display_unit="kHz",
 | `unit` / `display_unit` | 內部 SI 單位 / UI 顯示單位 |
 | `get` / `set` | SCPI 樣板；`{value}` 為寫入值，其他 `{…}` 來自 `scpi_context()` |
 | `kind` | `float`、`int`、`bool`、`str`、`enum`（配 `choices`） |
+| `traces` | 只有量這幾種通道時才用得到（例如 `["WAVE"]`）；不寫 = 都用 |
 | `limits` | SI 上下限，超出丟 `LimitError`（寫入前檢查） |
 | `default` | 量測方塊的初始值，可帶單位字串 |
 | `measure_setting` | 出現在量測方塊的「儀器設定」 |

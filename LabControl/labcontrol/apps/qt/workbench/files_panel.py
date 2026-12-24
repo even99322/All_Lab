@@ -1,4 +1,4 @@
-"""右邊：檔案設置（檔名、資料夾、格式、量測者、標籤、註解）。0.0.20 起存成 xarray .nc，不再輸出 Labber。
+"""左下：檔案設置（檔名、資料夾、格式、量測者、標籤、註解）。0.0.20 起存成 xarray .nc，不再輸出 Labber。
 
 分頁：
   檔案        論文庫專案（可新增）、檔名、資料夾、同名處理、格式、量測者、標籤與註解、分檔結果、實際存檔路徑預覽
@@ -33,6 +33,15 @@ COLLISIONS = [("underscore", "建立新檔（加 _2、_3…）"), ("paren", "建
 from ....measure.experiment import raw_backup  # noqa: E402
 
 
+def _scrolled(w: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
+    """分頁內容比這一格高的時候可以捲（不會把主視窗撐高）。"""
+    s = QtWidgets.QScrollArea()
+    s.setWidgetResizable(True)
+    s.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    s.setWidget(w)
+    return s
+
+
 class FilePanel(QtWidgets.QTabWidget):
     #: 0.0.31：論文庫專案要換了（舊的專案 dict 或 None）／已經換好（新的）——專案範本同步用
     project_changing = QtCore.pyqtSignal(object)
@@ -43,8 +52,8 @@ class FilePanel(QtWidgets.QTabWidget):
         self._loading = False
         #: 0.0.31：在量測電腦（節點）上執行時：(節點名稱, 節點回報的存檔資訊 {root, pattern, sep, folders} 或 None)
         self.remote: Optional[tuple] = None
-        self.addTab(self._file_tab(), "檔案")
-        self.addTab(self._run_tab(), "執行")
+        self.addTab(_scrolled(self._file_tab()), "檔案")
+        self.addTab(_scrolled(self._run_tab()), "執行")
         self.addTab(self._check_tab(), "檢查與估時")
         from .data_panel import DataPanel
 
@@ -66,11 +75,21 @@ class FilePanel(QtWidgets.QTabWidget):
     # ---- 檔案 -----------------------------------------------------------
     def _file_tab(self) -> QtWidgets.QWidget:
         w = QtWidgets.QWidget()
-        outer = QtWidgets.QVBoxLayout(w)
+        outer = QtWidgets.QHBoxLayout(w)              # 左：存到哪裡；右：檔案資訊與預覽（這一格寬但不高）
         outer.setContentsMargins(6, 6, 6, 6)
-        grid = QtWidgets.QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(5)
+        outer.setSpacing(14)
+
+        def column(stretch: int) -> tuple:
+            col, form = QtWidgets.QVBoxLayout(), QtWidgets.QGridLayout()
+            form.setHorizontalSpacing(10)
+            form.setVerticalSpacing(5)
+            form.setColumnStretch(1, 1)
+            col.addLayout(form)
+            outer.addLayout(col, stretch)
+            return col, form
+
+        left, grid = column(3)
+        right, info = column(2)
         self.lab_project = QtWidgets.QComboBox()
         self.lab_project.setToolTip("論文庫裡的專案：數據上傳後歸到這個專案（讀檔模塊可以直接開整個專案），\n"
                                     "標籤會記到專案的數據標籤；資料夾規則可以用 {project}")
@@ -144,16 +163,15 @@ class FilePanel(QtWidgets.QTabWidget):
         for label, widget in (("論文庫專案", proj_row), ("專案資料夾", folder_row), ("檔名", self.fname),
                               ("", self.date_hint), ("資料根目錄", root_row),
                               ("資料夾規則", self.pattern), ("同名檔案", self.collision), ("格式", fmts)):
-            grid.addWidget(QtWidgets.QLabel(label), r, 0)
+            if label:
+                grid.addWidget(QtWidgets.QLabel(label), r, 0)
             if isinstance(widget, QtWidgets.QLayout):
                 grid.addLayout(widget, r, 1)
             else:
                 grid.addWidget(widget, r, 1)
             r += 1
-        lab = QtWidgets.QLabel("檔案資訊")
-        lab.setStyleSheet("font-weight:600; color:palette(text); margin-top:4px;")
-        grid.addWidget(lab, r, 0)
-        r += 1
+        left.addStretch()
+        r = 0
         tag_row = QtWidgets.QHBoxLayout()
         tag_row.addWidget(self.tags, 1)
         self.tag_btn = QtWidgets.QPushButton("🏷 標籤與論文")
@@ -164,20 +182,18 @@ class FilePanel(QtWidgets.QTabWidget):
         self.project.hide()                 # Labber 的 Project（MM/MMDD）：不再使用，專案改用上面的論文庫專案
         for label, widget in (("量測者", self.user), ("標籤", tag_row),
                               ("註解", self.comment)):
-            grid.addWidget(QtWidgets.QLabel(label), r, 0)
+            info.addWidget(QtWidgets.QLabel(label), r, 0)
             if isinstance(widget, QtWidgets.QLayout):
-                grid.addLayout(widget, r, 1)
+                info.addLayout(widget, r, 1)
             else:
-                grid.addWidget(widget, r, 1)
+                info.addWidget(widget, r, 1)
             r += 1
-        grid.setColumnStretch(1, 1)
-        outer.addLayout(grid)
         self.where = QtWidgets.QLabel()
         self.where.setWordWrap(True)
         self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.where.setStyleSheet(theme.tint("ok"))
-        outer.addWidget(self.where)
-        outer.addStretch()
+        right.addWidget(self.where)
+        right.addStretch()
 
         self.lab_project.activated.connect(self._project_chosen)
         self.proj_folder.activated.connect(lambda _i: self._folder_chosen())

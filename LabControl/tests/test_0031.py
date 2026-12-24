@@ -170,36 +170,7 @@ def test_window_project_templates(win, hubsrv):
     assert _pump(5, lambda: next(x for x in win.doc.scheme.flat() if x.kind == "set").stop == 133.0)
 
 
-# ---- 3. 常改的數值 -------------------------------------------------------------------------------------
-def test_quick_panel_lists_values_changed_twice(win):
-    from labcontrol.scheme.templates import load_template
-
-    win.doc.replace_scheme(load_template("02_2d"))
-    q = win.flow.quick
-    b = next(x for x in win.doc.scheme.flat() if x.kind == "set")
-    m = next(x for x in win.doc.scheme.flat() if x.kind == "measure")
-    win.doc.mutate(lambda s: setattr(s.graph.nodes[b.id], "start", 101.0))
-    assert not q.rows                                                      # 一次：還不列
-    win.doc.mutate(lambda s: setattr(s.graph.nodes[b.id], "start", 102.0))
-    for v in ("5.02 GHz", "5.021 GHz"):
-        win.doc.mutate(lambda s, v=v: s.graph.nodes[m.id].settings.__setitem__("start_freq", v))
-    keys = [k for k, _ in q.rows]
-    assert f"{b.id}.start" in keys and f"{m.id}.settings.start_freq" in keys
-    w = dict(q.rows)[f"{b.id}.start"]
-    assert w.value() == pytest.approx(102.0)
-    w.setValue(110.0)                                                      # 從面板改 → 方塊跟著改
-    assert win.doc.node(b.id).start == pytest.approx(110.0)
-    wf = dict(q.rows)[f"{m.id}.settings.start_freq"]
-    assert wf.value() == pytest.approx(5.021)
-    wf.setValue(5.03)
-    from labcontrol.core.units import parse_quantity
-
-    assert parse_quantity(win.doc.node(m.id).settings["start_freq"], "Hz") == pytest.approx(5.03e9)
-    win.doc.mutate(lambda s: s.quick.__setitem__(f"{b.id}.start", -1))   # 移除 → 不再列
-    assert f"{b.id}.start" not in [k for k, _ in q.rows]
-    assert "quick" in win.doc.scheme.to_dict()
-
-
+# ---- 3. 存檔的儀器設定（以前是「常改的數值」）見 test_domain_layout.py -----------------------------------------
 # ---- 4. 儀器依量測電腦對應、改名 -------------------------------------------------------------------------
 LAB2 = {
     "DC1": {"driver": "yokogawa.gs200", "node": "LAB-1"}, "DC2": {"driver": "yokogawa.gs200", "node": "LAB-1"},

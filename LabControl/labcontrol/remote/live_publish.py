@@ -182,7 +182,7 @@ class LivePublisher:
             x = getattr(vec, "x_values", None)
             self._x = None if x is None else np.asarray(x, dtype=float).reshape(-1)
             xu = getattr(vec, "x_unit", "") or ""
-            scale, unit = (1e-9, "GHz") if xu == "Hz" else (1.0, xu)
+            scale, unit = {"Hz": (1e-9, "GHz"), "s": (1e6, "µs")}.get(xu, (1.0, xu))
             self.chan = {"name": vec.name, "kind": "trace", "unit": "dB" if vec.complex else (vec.unit or ""),
                          "x_name": getattr(vec, "x_name", "") or "", "x_unit": unit, "x_scale": scale}
         elif chans:

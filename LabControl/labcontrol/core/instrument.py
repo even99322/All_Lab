@@ -51,6 +51,25 @@ class acting_as:
         return False
 
 
+class live_reading:
+    """with live_reading(): ...  這個區塊是「即時數據」在看曲線，不是量測。
+
+    driver 依此決定不要改變儀器的輸出狀態（例如 SHFQC 量測時會自動開 QA 輸出，只是看曲線就不開）。"""
+
+    def __enter__(self):
+        self._prev = is_live_reading()
+        _owner_ctx.live = True
+        return self
+
+    def __exit__(self, *exc):
+        _owner_ctx.live = self._prev
+        return False
+
+
+def is_live_reading() -> bool:
+    return bool(getattr(_owner_ctx, "live", False))
+
+
 # ---------------------------------------------------------------------------
 class Parameter:
     """可讀/可寫的一個量。p() 讀取，p(value) 寫入。"""
@@ -293,6 +312,11 @@ class Instrument(Node):
             holder = self.station.lease_holder(self.name)
             if holder is not None and holder != current_owner():
                 raise InstrumentBusy(f"[{self.name}] 目前由 {holder} 使用中，暫時不能從這裡寫入")
+
+    def taken_by_other(self) -> bool:
+        """這台儀器被別人（正在跑的量測）佔用了：還在讀的即時曲線要讓出來。"""
+        holder = self.station.lease_holder(self.name) if self.station is not None else None
+        return holder is not None and holder != current_owner()
 
     # ---- 中繼資料 ---------------------------------------------------------
     def snapshot(self) -> Dict[str, Any]:

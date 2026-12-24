@@ -5,7 +5,7 @@ from typing import Any, Dict, List
 
 import numpy as np
 
-from ..core.capabilities import TraceAcquirer
+from ..core.capabilities import POWER_UNIT, TraceAcquirer
 from ..core.errors import InstrumentError
 from ..core.registry import register_procedure
 from ..data.dataset import ChannelSpec
@@ -46,6 +46,7 @@ class TraceSweep(Procedure):
                 self._specs[r.name] = len(specs)
                 specs.append(ChannelSpec(
                     name=r.name, vector=True, complex=True, x_name=ax.name, x_unit=ax.unit,
+                    unit=POWER_UNIT if r.trace in acq.POWER_TRACES else "",
                     x_values=np.asarray(ax.values), export_name=r.export_name or f"{group} - {r.name}",
                     source=r.ref, labber_group=group, labber_settings=acq.labber_settings(r.trace),
                 ))
@@ -58,11 +59,25 @@ class TraceSweep(Procedure):
         out: Dict[str, Any] = {}
         for r in self.readouts:
             if readout_is_trace(self.station, r):
-                z = self.station.acquirer(r.ref).acquire(r.trace)
+                acq = self.station.acquirer(r.ref)
+                z = acq.acquire(r.trace)
+                self._note_overload(ctx, r, acq)
                 out[r.name] = self._same_points(ctx, r, z)
             else:
                 out[r.name] = float(self.station.parameter(r.ref).get())
         return out
+
+    def _note_overload(self, ctx: RunContext, r, acq: Any) -> None:
+        """這一筆量的時候輸入 / 輸出過載（SHFQC）：記進資料檔的 metadata（第幾筆、哪一邊），第一次發生時也寫進記錄。"""
+        over = getattr(acq, "last_overload", "")
+        ds = getattr(ctx, "dataset", None)
+        if not over or ds is None:
+            return
+        seen = ds.metadata.setdefault("overload", [])
+        if not seen:
+            ctx.log(f"⚠️ {r.ref} {r.trace}：{over}過載，波形可能失真（功率調低或輸入範圍調高）；"
+                    "過載的是哪幾筆會寫進資料檔", "warning")
+        seen.append({"point": len(ds), "trace": r.name, "where": over})
 
     def _same_points(self, ctx: RunContext, r, z):
         """1.0.38：這一筆的點數要跟這次量測的頻率軸一樣，不然整個檔存不進去（np.stack / netCDF 維度衝突）。

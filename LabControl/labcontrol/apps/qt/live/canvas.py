@@ -89,13 +89,15 @@ class TraceCanvas(QtWidgets.QWidget):
 
     def __init__(self, view_fn: Callable, label_fn: Callable[[str], str], unit_fn: Callable[[str], str],
                  short_fn: Optional[Callable[[str], str]] = None, parent=None,
-                 polar_fn: Optional[Callable[[str], bool]] = None, smith_fn: Optional[Callable[[str], bool]] = None
-                 ) -> None:
+                 polar_fn: Optional[Callable[[str], bool]] = None, smith_fn: Optional[Callable[[str], bool]] = None,
+                 axis_fn: Optional[Callable[[str], Optional[tuple]]] = None) -> None:
         super().__init__(parent)
         self.view_fn, self.label_fn, self.unit_fn = view_fn, label_fn, unit_fn
         self.short_fn = short_fn or label_fn
         self.polar_fn = polar_fn or (lambda k: k == "iq")          # 1.0.10：Polar / Smith（Re–Im 平面）
         self.smith_fn = smith_fn or (lambda k: False)
+        self.axis_fn = axis_fn or (lambda k: None)                  # 橫軸不是資料那個的格式（FFT）→ (標題, 單位)
+        self.xunit = ""                                             # 現在的橫軸："Hz" / "s" / "Δ" = 相對載波頻率
         self.smith_items: List[Any] = []
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -252,6 +254,8 @@ class TraceCanvas(QtWidgets.QWidget):
         self.last = (tr, x, z, unit)
         x = np.asarray(x, float)
         self.freq = x
+        own = next((self.axis_fn(k) for k in self.curves), None)
+        self.xunit = "Δ" if own else unit or "Hz"
         for k, c in self.curves.items():
             xx, yy = self.view_fn(k, x, z)
             xx, yy = np.asarray(xx, float), np.asarray(yy, float)
@@ -260,13 +264,14 @@ class TraceCanvas(QtWidgets.QWidget):
             self.data[k] = (xx, yy)
             c.setData(xx, yy + self.offsets.get(k, 0.0))
         if self.is_iq():
-            self.plot.setLabel("bottom", "Real")
+            self.plot.setLabel("bottom", "I" if unit == "s" else "Real")
             self.vb.setAspectLocked(True)
             self._smith_grid(self.is_smith())
         else:
             self.vb.setAspectLocked(False)
             self._smith_grid(False)
-            self.plot.setLabel("bottom", "頻率", units=unit or "Hz")
+            name, u = own or ("時間" if unit == "s" else "頻率", unit or "Hz")
+            self.plot.setLabel("bottom", name, units=u)
         self._update_markers()
 
     def clear(self) -> None:
@@ -399,7 +404,10 @@ class TraceCanvas(QtWidgets.QWidget):
                 else:
                     u = self.unit_fn(k)
                     parts.append(f"{self.short_fn(k)} <b>{v:.5g}</b>{(' ' + u) if u else ''}")
-            where = f"{mv['freq'] / 1e9:.6f} GHz" if getattr(self, "x_is_freq", True) else f"x = {mv['freq']:.6g}"
+            where = f"x = {mv['freq']:.6g}" if not getattr(self, "x_is_freq", True) else \
+                f"{mv['freq'] / 1e6:+.6g} MHz" if self.xunit == "Δ" and not self.is_iq() else \
+                f"{mv['freq'] * 1e6:.6g} µs" if self.last is not None and self.last[3] == "s" else \
+                f"{mv['freq'] / 1e9:.6f} GHz"
             rows.append(f"<span style='color:{mv['color']}'><b>{mv['name']}</b></span> "
                         f"{where}　" + "　".join(parts))
         self.readout.setText("<br>".join(rows))
