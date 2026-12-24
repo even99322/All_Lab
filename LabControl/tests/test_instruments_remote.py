@@ -189,7 +189,9 @@ def test_hub_self_update_from_release_and_zip(tmp_path):
     import shutil
 
     from labmonitor.client import HubClient, bundled_hub, zip_package
+    from tests import fake_paperlib as fp
 
+    psrv, _, purl = fp.start()
     app = tmp_path / "app"
     shutil.copytree(ROOT / "labhub", app / "labhub", ignore=shutil.ignore_patterns("__pycache__"))
     rel = tmp_path / "rel" / "LabControl" / "v9.9.9"
@@ -199,7 +201,7 @@ def test_hub_self_update_from_release_and_zip(tmp_path):
     init.write_text(init.read_text(encoding="utf-8").replace(
         f'__version__ = "{__import__("labhub").__version__}"', '__version__ = "9.9.9"'), encoding="utf-8")
     port = 18000 + os.getpid() % 1000
-    env = {k: v for k, v in os.environ.items() if not k.startswith("LABHUB_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LABHUB_")} | {"LABHUB_PAPERLIB_URL": purl}
     p = subprocess.Popen([sys.executable, "-S", "-m", "labhub", "--port", str(port), "--data", "../data",
                           "--releases", str(tmp_path / "rel"), "--token", "tk"], cwd=app, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -208,6 +210,7 @@ def test_hub_self_update_from_release_and_zip(tmp_path):
         assert _wait(lambda: _alive(c), 10)
         info = c.hub_info()
         assert info["update_available"] and info["latest_release"] == "9.9.9"
+        c.token = c._req("POST", "/api/platform/login", {"username": "admin", "password": "adminpw"})["token"]   # 1.0.82：只有站長
         assert c.hub_update()["installed"] == "9.9.9"
         assert _wait(lambda: _alive(c) and c.ping()["version"] == "9.9.9", 15)
         assert c.hub_info()["booted"] and json.loads((tmp_path / "data/hub_app/current.json").read_text())["healthy"]
@@ -219,6 +222,7 @@ def test_hub_self_update_from_release_and_zip(tmp_path):
     finally:
         p.terminate()
         p.wait(5)
+        psrv.shutdown()
 
 
 def _alive(c):
