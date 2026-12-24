@@ -265,7 +265,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.setCentralWidget(wrap)
         self._toolbar()
         self._show_domain()
-        self.live.vna.mode_changed.connect(self._show_live_note)      # SHFQC+ 的「S21 | 時域」
+        self.live.vna.mode_changed.connect(self._show_live_note)      # SHFQC+ 的「S21 | 時域 | 頻譜」
         self.live.set_docked(True)
         self.live.vna.set_auto(bool(setting("live.auto_read", True)))
         self.status = QtWidgets.QLabel()
@@ -444,6 +444,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.act_sounds = m.addAction("🔔 提示音…（匯入自己的音檔）", self.open_sounds)    # 1.0.41
         self.act_sounds.setObjectName("actSounds")
         m.addAction("磁場校正（YIG 共振）…", self.open_field_calibration)
+        a = m.addAction("📊 整批分析（τ、零點、分裂隨掃描軸）…", self.open_batch)
+        a.setObjectName("actBatch")
         m.addMenu(theme.make_menu(m))
         m.addSeparator()
         m.addAction("Lab Control Monitor（所有節點與儀器）…", self._open_monitor)
@@ -941,6 +943,14 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
             path = str(getattr(self, "_last_saved_nc", "") or "")
         dlg = FieldCalDialog(self.station, self, magnet=magnet, path=path or None)
         dlg.exec()
+
+    def open_batch(self, path: str = "") -> None:
+        """一個量測檔的每一點各擬合一次；預設帶最近一次的量測檔。不擋主視窗。"""
+        from .batch_window import BatchWindow
+
+        w = BatchWindow(self, path or str(getattr(self, "_last_saved_nc", "") or "") or None)
+        w.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        w.show()
 
     def _instrument_connected(self, name) -> None:
         self._vna_traces_changed(name)
