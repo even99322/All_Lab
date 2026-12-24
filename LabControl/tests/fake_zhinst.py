@@ -47,7 +47,8 @@ class N:
 
 
 def _io(log: List, base: str) -> N:
-    return N(on=V(log, base + "/on", 0), range=V(log, base + "/range", 0.0), rflfpath=V(log, base + "/rflfpath", 1))
+    return N(on=V(log, base + "/on", 0), range=V(log, base + "/range", 0.0), rflfpath=V(log, base + "/rflfpath", 1),
+             overrangecount=V(log, base + "/overrangecount", 0))
 
 
 def _sine(log: List, base: str) -> N:

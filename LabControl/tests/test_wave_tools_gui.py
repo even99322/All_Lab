@@ -191,3 +191,13 @@ def test_decay_fit(win):  # noqa: F811
     assert pump(lambda: set(vna.decay._curves) == {"WAVE:pow"}) and len(vna.decay._regions) == 1
     vna.mode_switch.buttons[S21].click()
     assert not vna.decay.button.isVisible() and not vna.decay.row.isVisible() and not vna.decay._items
+
+
+@gui
+def test_overload_warning(win):  # noqa: F811
+    vna = _wave_live(win)
+    assert not vna.over_label.isVisible()
+    win.station["SHFQC1"]._s["overload"] = "輸入"
+    assert pump(lambda: vna.over_label.isVisible()) and "輸入過載" in vna.over_label.text() and "功率" in vna.over_label.toolTip()
+    win.station["SHFQC1"]._s["overload"] = ""
+    assert pump(lambda: not vna.over_label.isVisible())

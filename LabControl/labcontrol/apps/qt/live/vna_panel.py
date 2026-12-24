@@ -363,6 +363,11 @@ class VNAPanel(QtWidgets.QWidget):
         self.rf_state = QtWidgets.QLabel("")             # 參數不在旁邊時，這裡看得到 RF 開或關
         self.rf_state.setObjectName("vnaRfState")
         row.addWidget(self.rf_state)
+        self.over_param: Optional[Dict[str, Any]] = None        # SHFQC：輸入 / 輸出過載（每讀一次看一次）
+        self.over_label = QtWidgets.QLabel("")
+        self.over_label.setObjectName("overloadWarning")
+        self.over_label.hide()
+        row.addWidget(self.over_label)
         row.addWidget(self.rate, 1)
         self.b_tools = QtWidgets.QPushButton("圖表工具")
         self.b_tools.setObjectName("vnaPlotTools")
@@ -579,6 +584,14 @@ class VNAPanel(QtWidgets.QWidget):
         self.rf_state.setText(f"{what} 開" if on else f"{what} 關（照樣讀取）")
         self.rf_state.setStyleSheet(f"color:{theme.c('ok' if on else 'muted')};")
 
+    def _show_overload(self, what: str) -> None:
+        self.over_label.setText(f"⚠ {what}過載" if what else "")
+        self.over_label.setStyleSheet(f"color:{theme.c('err')}; font-weight:700;")
+        self.over_label.setToolTip("訊號超過「輸入範圍」：波形會失真，也可能損壞儀器。\n把功率調低，或把輸入範圍調高"
+                                   if "輸入" in what else
+                                   "輸出超過範圍，送出的波形會失真：把功率調低，或用平頂高斯代替方波（方波會過衝）")
+        self.over_label.setVisible(bool(what))
+
     # ---- 頻域（VNA）/ 時域（SHFQC+）-------------------------------------------------------------
     def _k(self, key: str) -> str:
         """每種儀器（SHFQC 的 S21、時域）各記各的畫面設定（VNA 用原本的名稱）。"""
@@ -615,7 +628,8 @@ class VNAPanel(QtWidgets.QWidget):
         self.cont.setChecked(False)
         self._user_off = False
         self._auto_error = ""
-        self.params, self.rf_param, self.last = {}, None, None
+        self.params, self.rf_param, self.over_param, self.last = {}, None, None, None
+        self._show_overload("")
         self._build_form()
         saved = self.ui.load()
         self._want_sparam = saved.get(self._k("sparam")) or ("WAVE" if self.is_wave else "S21")
@@ -1000,6 +1014,7 @@ class VNAPanel(QtWidgets.QWidget):
             self.params = {k: allp[k] for k in PREFERRED
                            if k in allp and (not allp[k].get("traces") or shown & set(allp[k]["traces"]))}
             self.rf_param = allp.get("output")
+            self.over_param = allp.get("overload") if self.kind == "shfqc" else None
             self._build_form()
             self.read_params()
             self._auto_start()
@@ -1424,7 +1439,8 @@ class VNAPanel(QtWidgets.QWidget):
             if gen != self._gen:
                 return
             dt = time.monotonic() - t0
-            (x, data, unit), rf_on = res
+            (x, data, unit), rf_on, over = res
+            self._show_overload(over)
             self._auto_error = ""
             if rf_on is not None and self.rf.isChecked() != rf_on:       # 前面板或別的視窗切了 RF
                 self.rf.setChecked(rf_on)
@@ -1473,7 +1489,7 @@ class VNAPanel(QtWidgets.QWidget):
                 self._auto_error = m
             self.message.emit(f"❌ 讀取 {name} {tr} 失敗：{m}")
 
-        rf = self.rf_param
+        rf, over = self.rf_param, self.over_param
         check_rf = rf is not None and cont is not None and time.monotonic() - self._rf_time > RF_CHECK_S
         if check_rf:
             self._rf_time = time.monotonic()
@@ -1486,8 +1502,10 @@ class VNAPanel(QtWidgets.QWidget):
                 for s in srcs:
                     x, data[s], unit = be.vna_trace(name, s, True)
                 res = (x, data, unit)
-            on, err = be.get([rf["ref"]]).get(rf["ref"], (None, "")) if check_rf else (None, "")
-            return res, (None if on is None or err else bool(on))
+            refs = ([rf["ref"]] if check_rf else []) + ([over["ref"]] if over else [])
+            vals = {r: v for r, (v, err) in be.get(refs).items() if not err} if refs else {}
+            on = vals.get(rf["ref"]) if check_rf else None
+            return res, (None if on is None else bool(on)), str(vals.get(over["ref"]) or "") if over else ""
         run_bg(work, ok, fail)
 
     # ---- 1.0.39：EP 視窗 --------------------------------------------------------------------

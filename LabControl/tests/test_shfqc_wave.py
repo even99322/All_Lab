@@ -170,3 +170,14 @@ def test_catalog_and_estimate():
     t_s21 = _measure_time(Block("measure", instrument="SHFQC1", traces=["S21"], settings={}), cat)
     both = _measure_time(Block("measure", instrument="SHFQC1", traces=["S21", "WAVE"], settings=st), cat)
     assert t_wave == pytest.approx(1.0, abs=0.3) and both == pytest.approx(t_wave + t_s21)
+
+
+def test_overload_is_reported(world):  # noqa: F811
+    d = _connected()
+    dev = world.devices["dev0001"]
+    p = d.parameters["overload"]
+    assert p.get() == "" and not p.settable
+    dev.qachannels[0].input.overrangecount(3)
+    assert p.get() == "輸入"
+    dev.qachannels[0].output.overrangecount(1)
+    assert p.get() == "輸入、輸出"

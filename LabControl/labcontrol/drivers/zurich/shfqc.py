@@ -257,6 +257,9 @@ class SHFQC(Instrument, TraceAcquirer):
                   doc="兩個脈衝間隔多久，要讓樣品完全回復；比記錄長度短時自動加長"),
         ParamSpec("output", label="輸出", kind="bool", default=True,
                   doc="QA 通道 Input 與 Output 開關（量測開始時自動開）"),
+        ParamSpec("overload", label="過載", kind="str", snapshot=False,
+                  doc="最近 0.2 秒 QA 輸入 / 輸出有沒有超過範圍（空白 = 沒有）。輸入過載：波形失真，也可能損壞儀器——\n"
+                      "把功率調低，或把輸入範圍調高"),
     ]
 
     def __init__(self, name: str, **kw: Any) -> None:
@@ -401,6 +404,18 @@ class SHFQC(Instrument, TraceAcquirer):
     _get_shots, _set_shots = _mk("shots")
     _get_period, _set_period = _mk("period")
     del _mk
+
+    def _get_overload(self) -> str:
+        """手冊 7.2：overrangecount = 最近 200 ms 過載幾次；輸入過載可能損壞儀器。"""
+        dev = self._dev
+        if dev is None or not self._lock.acquire(timeout=1.0):          # 正在量：不等
+            return ""
+        try:
+            qa = dev.qachannels[QA]
+            over = [t for t, io in (("輸入", qa.input), ("輸出", qa.output)) if int(io.overrangecount() or 0) > 0]
+        finally:
+            self._lock.release()
+        return "、".join(over)
 
     def _get_output(self) -> bool:
         with self._lock:
