@@ -117,9 +117,10 @@ class Scope:
         f_osc = qa.oscs[0].freq()
         f = qa.centerfreq() + f_osc
         env, sp = qa.spectroscopy.envelope, qa.spectroscopy
-        on = np.zeros(t.size)
+        on = np.zeros(t.size, complex)
         if sp.trigger.channel() == "chan0seqtrig0" and qa.mode() == "spectroscopy" and env.enable() and qa.output.on():
-            on = ((t >= 0) & (t < len(env.wave()) / 2e9)).astype(float)
+            wave, k = np.asarray(env.wave(), complex), np.floor(t * 2e9 + 1e-6).astype(int)
+            on = np.where((k >= 0) & (k < wave.size), wave[np.clip(k, 0, wave.size - 1)], 0)
         amp = qa.oscs[0].gain() * np.sqrt(50 * 10 ** ((qa.output.range() - 30) / 10))
         s21 = 1 - w.eta / (1 + 2j * (f - w.f0) / w.kappa)
         self.data = on * amp * s21 * np.exp(2j * np.pi * f_osc * (t + self.LATENCY))

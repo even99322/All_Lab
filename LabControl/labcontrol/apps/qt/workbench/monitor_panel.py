@@ -25,7 +25,8 @@ from ....measure.runner import Runner
 from ....settings import setting
 from .. import theme
 from ..bridge import QtEventBridge
-from ..live.traces import FORMATS, FormatBar, TracePlots, is_polar, key_fmt, key_src, normalize_groups, tkey, view_data
+from ..live.traces import (FORMATS, TIME_FORMATS, FormatBar, TracePlots, is_polar, key_fmt, key_src, normalize_groups, tkey,
+                           view_data, x_kind)
 from ....measure.conditions import TriggerSpec
 from ..worker import start_thread
 from .heat_cuts import HeatView
@@ -36,6 +37,9 @@ STATE_TEXT = {"idle": ("待機", "#868e96"), "preparing": ("準備中", "#1971c2
 DISPLAY = {"db": ("|S| (dB)", lambda z: 20 * np.log10(np.abs(z) + 1e-30)),
            "phase": ("相位 (rad)", lambda z: np.unwrap(np.angle(z))),
            "real": ("實部", np.real), "imag": ("虛部", np.imag)}
+
+#: 時域的格式 → 條件觸發裡同一個量的名稱（門檻線畫在哪些圖上）
+TRIGGER_AS = {"amp": "lin", "pow": "db", "i": "re", "q": "im"}
 
 
 class MonitorPanel(QtWidgets.QWidget):
@@ -496,12 +500,12 @@ class MonitorPanel(QtWidgets.QWidget):
                     it = pg.PlotDataItem(c._center.real + r * np.cos(th), c._center.imag + r * np.sin(th), pen=warn)
                     vb.addItem(it, ignoreBounds=True)
                     self._ovl.append((vb, it))
-                elif not polar and c.quantity == fmt:
+                elif not polar and c.quantity == TRIGGER_AS.get(fmt, fmt):
                     for y in (c._lim if c.op in ("between", "outside") else (c._lim[0],)):
                         it = pg.InfiniteLine(pos=float(y), angle=0, pen=warn)
                         vb.addItem(it, ignoreBounds=True)
                         self._ovl.append((vb, it))
-            if not polar and self._trig_x is not None:
+            if not polar and not x_kind(k) and self._trig_x is not None:
                 it = pg.InfiniteLine(pos=float(self._trig_x), angle=90, pen=red)
                 vb.addItem(it, ignoreBounds=True)
                 self._ovl.append((vb, it))
@@ -771,10 +775,14 @@ class MonitorPanel(QtWidgets.QWidget):
         cells = self.traces.canvases()
         return cells[0].pw if cells else None
 
-    def _heat_fn(self):
-        """影像畫目前的 trace 的格式（Polar / Smith 沒辦法畫成影像 → dB）。"""
+    def _heat_fmt(self) -> str:
+        """影像畫目前的 trace 的格式；Polar / Smith / FFT（橫軸不一樣）沒辦法畫成影像 → dB，時域 → 振幅。"""
         k = self.traces.active
-        fmt = key_fmt(k) if k and not is_polar(k) else "db"
+        fmt = key_fmt(k) if k else "db"
+        return fmt if k and not is_polar(k) and not x_kind(k) else "amp" if fmt in TIME_FORMATS else "db"
+
+    def _heat_fn(self):
+        fmt = self._heat_fmt()
         x = self.x
 
         def fn(z):
@@ -783,8 +791,7 @@ class MonitorPanel(QtWidgets.QWidget):
 
     def _heat_label(self) -> str:
         """截面的數值軸：目前 trace 的格式（影像畫的那個）。"""
-        k = self.traces.active
-        fmt = key_fmt(k) if k and not is_polar(k) else "db"
+        fmt = self._heat_fmt()
         info = FORMATS.get(fmt)
         name = info[1] if isinstance(info, (tuple, list)) and len(info) > 1 else fmt
         return f"{self.show_ch or ''} {name}".strip()
@@ -797,14 +804,14 @@ class MonitorPanel(QtWidgets.QWidget):
     def _restore_traces(self, ds=None) -> None:
         """量測開始：trace 的來源是這次的量測通道；上次的排法（同名通道）照用。"""
         names = list(self.vec_names)
-        self.traces.set_sources(names)
+        chans = {c.name: c for c in getattr(ds, "channels", [])}
+        self.traces.set_sources(names, [n for n in names if n in chans and chans[n].x_unit == "s"])
         saved = self._ui().load().get("monitor_tgroups") or []
         groups = [[k for k in g if isinstance(k, str) and key_src(k) in names] for g in saved if isinstance(g, list)]
         groups = normalize_groups([g for g in groups if g])
         if not groups and self.show_ch:
             cur = self.traces.views
-            vec = next((c for c in getattr(ds, "channels", []) if c.name == self.show_ch), None)
-            fmts = ["lin"] if vec is not None and vec.x_unit == "s" else [key_fmt(k) for k in cur] or ["db"]
+            fmts = ["amp"] if self.show_ch in self.traces.time_sources else [key_fmt(k) for k in cur] or ["db"]
             groups = [[tkey(self.show_ch, fmts[0])]] + [[tkey(self.show_ch, f)] for f in fmts[1:]]
         if groups:
             self.traces.set_groups(groups)

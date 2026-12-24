@@ -296,7 +296,12 @@ class RecordPanel(QtWidgets.QFrame):
             w = dspin(-1e12, 1e12, decimals(r.unit) if r.unit else 6, r.unit)
             w.valueChanged.connect(lambda v: self._set(key, float(v), r.unit))
         else:
-            w = QtWidgets.QLineEdit()
+            if key.endswith(".settings.waveform"):
+                from ..live.wave_editor import WaveEdit, seconds
+
+                w = WaveEdit(length=lambda: seconds((self._resolve(key)[0].settings or {}).get("pulse_length", "2 us")))
+            else:
+                w = QtWidgets.QLineEdit()
             w.editingFinished.connect(lambda: self._set(key, w.text().strip()))
         w.setObjectName(f"record:{key}")
         w.setMinimumWidth(80)

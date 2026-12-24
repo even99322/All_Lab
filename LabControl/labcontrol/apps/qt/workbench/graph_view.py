@@ -365,11 +365,24 @@ def _q(v: Any) -> str:
     return f"{num:.10g}" + (" " + " ".join(parts[1:]) if len(parts) > 1 else "")
 
 
+def _pulse_text(st: Dict[str, Any], length: str) -> str:
+    """單純的方波寫「脈衝 2 µs」；自己編的波形寫各段。"""
+    from ....core import waveform
+    from ....core.units import parse_quantity
+
+    try:
+        if st.get("waveform") and not waveform.is_plain_square(waveform.parse(st["waveform"])):
+            return "脈衝 " + waveform.describe(st["waveform"], parse_quantity(st.get("pulse_length", "2 us"), "s"), 2)
+    except Exception:  # noqa: BLE001 — 寫錯的波形由「檢查與估時」說明
+        return "脈衝波形有誤"
+    return f"脈衝 {length}"
+
+
 def wave_details(st: Dict[str, Any]) -> List[str]:
     """量時域波形的方塊：載波頻率、脈衝與記錄長度、解析度、平均、功率。"""
     def q(key: str) -> str:
         return _q(st[key]).replace(" us", " µs") if key in st else "儀器目前值"
-    return [f"載波 {q('center_freq')} · {q('power')}", f"脈衝 {q('pulse_length')} · 記錄 {q('record_length')}",
+    return [f"載波 {q('center_freq')} · {q('power')}", f"{_pulse_text(st, q('pulse_length'))} · 記錄 {q('record_length')}",
             f"每點 {q('time_step')} · 平均 {q('shots')} 次"]
 
 

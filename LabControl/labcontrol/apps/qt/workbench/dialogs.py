@@ -699,6 +699,11 @@ class MeasureDialog(QtWidgets.QDialog):
                 w = QtWidgets.QComboBox()
                 w.addItems([str(c) for c in f.choices])
                 w.setCurrentText(str(raw) if raw is not None else "")
+            elif f.key == "waveform":
+                from ..live.wave_editor import WaveField
+
+                w = WaveField(str(raw or ""), self._pulse_seconds)
+                w.setObjectName("measureWaveform")
             elif f.kind == "str":
                 w = QtWidgets.QLineEdit("" if raw is None else str(raw))
             elif f.kind == "int" or not f.unit:
@@ -715,6 +720,14 @@ class MeasureDialog(QtWidgets.QDialog):
                     w.setValue(0.0)
             self._fields[f.key] = (f, w)
             self.sform.addRow(f.label, w)
+        if "waveform" in self._fields and "pulse_length" in self._fields:
+            wave = self._fields["waveform"][1]
+            wave.refresh()
+            self._fields["pulse_length"][1].valueChanged.connect(lambda _v: wave.refresh())
+
+    def _pulse_seconds(self) -> float:
+        f, w = self._fields.get("pulse_length", (None, None))
+        return max(w.value() * split_unit(f.unit)[1], 1e-9) if w is not None else 2e-6
 
     def _collect(self) -> Dict[str, Any]:
         s = dict(self.b.settings or {})
@@ -728,7 +741,7 @@ class MeasureDialog(QtWidgets.QDialog):
                 s[key] = w.isChecked()
             elif isinstance(w, QtWidgets.QComboBox):
                 s[key] = w.currentText()
-            elif isinstance(w, QtWidgets.QLineEdit):
+            elif isinstance(w, QtWidgets.QLineEdit) or key == "waveform":
                 s[key] = w.text()
             elif isinstance(w, QtWidgets.QSpinBox):
                 s[key] = int(w.value())

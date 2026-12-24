@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from ..core import waveform
 from ..core.errors import LabControlError
 from ..core.units import parse_quantity, split_unit
 from ..measure.sweep import Axis
@@ -202,7 +203,10 @@ def _fmt(v: Any) -> str:
 def _wave_time(s: Dict[str, Any], coef: Dict[str, Any]) -> float:
     try:
         v = {k: parse_quantity(s[k], "s") for k in ("pulse_length", "record_length", "record_start", "time_step", "period")}
-        need = max(v["record_start"] + v["record_length"], v["pulse_length"])      # 週期不夠長時 driver 會加長
+        pulse = v["pulse_length"]
+        if s.get("waveform"):
+            pulse = waveform.compile_waveform(s["waveform"], pulse, 1 << 20).size / waveform.FS
+        need = max(v["record_start"] + v["record_length"], pulse)      # 週期不夠長時 driver 會加長
         return float(s["shots"]) * max(v["period"], need) + float(coef.get("fixed_s", 0.0))
     except Exception:  # noqa: BLE001
         return 0.1
@@ -598,6 +602,7 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
             info(f"{lp.axis_name}每圈結束要斜坡回起點約 {each:.0f} s（共 {count} 次，約 {format_duration(each * count)}）；"
                  f"在這個掃描節點勾選「來回掃」可省下這段時間", lp.block)
 
+    _check_waveforms(measures, cat, res.loops, setup, err, warn)
     _check_triggers(scheme, measures, err, warn)
 
     if not res.ok:
@@ -670,6 +675,28 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
                   "setup": setup, "sweep": sweep, "snake": scheme.snake, "run": run,
                   "hooks": list(scheme.hooks), "output": output, "scheme": scheme.to_dict()}
     return res
+
+
+def _check_waveforms(measures, cat, loops, setup, err, warn) -> None:
+    """自己編的脈衝波形：寫錯、超過 4096 點或振幅超過 1，開始量之前就要知道（掃脈衝長度時最短與最長都看）。"""
+    for m in measures:
+        mm = cat.measurer(m.instrument)
+        if mm is None or mm.field("waveform") is None or not set(m.traces) & set(mm.time_traces):
+            continue
+        s = {**mm.defaults, **(m.settings or {})}
+        text, ref = s.get("waveform"), f"{m.instrument}.pulse_length"
+        swept = next((lp.values for lp in loops if lp.target.ref == ref), None)
+        try:
+            lengths = [float(swept.min()), float(swept.max())] if swept is not None else \
+                [parse_quantity(setup.get(ref, s["pulse_length"]), "s")]
+            segs = waveform.parse(text)
+            limit = 1 << 20 if waveform.is_plain_square(segs) else waveform.MAX_POINTS     # 沒編輯過的方波可以更長（driver 檢查）
+            sizes = [waveform.compile_waveform(text, v, limit).size for v in lengths]
+        except LabControlError as e:
+            err(str(e), m)
+            continue
+        if swept is not None and sizes[0] == sizes[-1] and not waveform.uses_length(segs):
+            warn("正在掃描脈衝長度，但脈衝波形裡沒有用到 L：每一點送的波形都一樣", m)
 
 
 def _check_triggers(scheme, measures, err, warn) -> None:

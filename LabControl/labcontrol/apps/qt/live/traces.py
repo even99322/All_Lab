@@ -28,8 +28,38 @@ FORMATS: Dict[str, Tuple[str, str, str, str]] = {
     "re": ("Real", "實部", "", "lin"),
     "im": ("Imag", "虛部", "", "lin"),
     "delay": ("Delay", "群延遲 (ns)", "ns", "delay"),
+    # 時域波形（SHFQC+ 的 WAVE）用的分析方式
+    "amp": ("振幅", "振幅", "", "lin"),
+    "i": ("I", "I", "", "lin"),
+    "q": ("Q", "Q", "", "lin"),
+    "pow": ("功率 dB", "功率 (dB)", "dB", "dB"),
+    "tphase": ("相位", "相位 (°)", "°", "deg"),
+    "iqp": ("IQ 平面", "Q", "", "polar"),
+    "fft": ("FFT 頻譜", "頻譜 (dB)", "dB", "fft"),
+    "ifreq": ("瞬時頻率", "瞬時頻率 (MHz)", "MHz", "ifreq"),
+    "integ": ("累積積分", "|∫(I+iQ)dt| (ns)", "ns", "integ"),
 }
-POLAR = {"iq", "smith"}
+TIME_FORMATS = ("amp", "i", "q", "pow", "tphase", "iqp", "fft", "ifreq", "integ")
+FREQ_FORMATS = tuple(f for f in FORMATS if f not in TIME_FORMATS)
+#: 格式鍵的說明
+FORMAT_TIPS = {
+    "amp": "|I + iQ|：收到的 ÷ 送出的（波形振幅 1）。穩態 = 那個頻率的 |S21|",
+    "i": "解調後的同相分量", "q": "解調後的正交分量",
+    "pow": "20·log₁₀|I + iQ|：指數衰減在這裡是一條直線，斜率 = 衰減快慢",
+    "tphase": "I + iQ 的相位（連續）；沒有訊號的地方不畫",
+    "iqp": "I 對 Q：看訊號在複數平面上怎麼走（充能、穩態、衰減）；雙擊加 marker 看時間",
+    "fft": "整段記錄的傅立葉轉換，橫軸 = 相對載波（中心頻率）差多少",
+    "ifreq": "相位變化的速度 ÷ 2π = 訊號此刻比載波高多少；脈衝結束後 = 共振頻率 − 載波",
+    "integ": "從記錄起點累加到這個時間：看積分到多久訊號就不再增加（決定讀出的積分時間）",
+}
+#: 換到另一種橫軸的來源時，最接近的格式（預設的 dB Mag ↔ 預設的振幅）
+_TO_TIME = {"db": "amp", "phase": "tphase", "uphase": "tphase", "smith": "iqp", "iq": "iqp", "lin": "amp", "re": "i",
+            "im": "q", "delay": "ifreq"}
+_TO_FREQ = {"amp": "db", "i": "re", "q": "im", "pow": "db", "tphase": "phase", "iqp": "iq", "fft": "db", "ifreq": "delay",
+            "integ": "lin"}
+POLAR = {"iq", "smith", "iqp"}
+#: 橫軸跟資料不同的格式：(標題, 單位)
+OWN_AXIS = {"fft": ("相對載波頻率", "Hz")}
 MAX_TRACES = 8
 PLOT_MIME = "application/x-labcontrol-plot"
 DROP_CENTER, DROP_BEFORE, DROP_AFTER = "center", "before", "after"
@@ -67,12 +97,53 @@ def unit_group(k: str) -> str:
     return FORMATS[key_fmt(k)][3]
 
 
+def domain_fmt(fmt: str, time: bool) -> str:
+    """時間軸的來源用時域的格式、頻率軸的用 VNA 的格式；不合的換成最接近的。"""
+    return (_TO_TIME if time else _TO_FREQ).get(fmt, fmt)
+
+
+def x_kind(k: str) -> str:
+    """這條 trace 的橫軸："" = 資料自己的（頻率 / 時間）；FFT 另外一種，不能跟時間軸疊在一起。"""
+    return key_fmt(k) if key_fmt(k) in OWN_AXIS else ""
+
+
+def _has_signal(z: np.ndarray) -> np.ndarray:
+    """相位有意義的點：大小超過最大值的 3%。"""
+    a = np.abs(z)
+    return a > 0.03 * np.nanmax(a) if a.size and np.isfinite(a).any() else np.zeros(z.shape, bool)
+
+
+def _time_view(fmt: str, x: np.ndarray, z: np.ndarray):
+    """時域的分析方式；x = 時間（s），等間隔。"""
+    if fmt in ("tphase", "ifreq", "fft", "integ") and (z.size < 3 or x.size != z.size):
+        return x, np.full(z.shape, np.nan)
+    if fmt == "tphase":
+        y, on = np.full(z.size, np.nan), _has_signal(z)
+        y[on] = np.degrees(np.unwrap(np.angle(z[on])))
+        return x, y
+    if fmt == "ifreq":                                   # 前後兩點的相位差 ÷ 時間差（不必 unwrap）
+        y, on = np.full(z.size, np.nan), _has_signal(z)
+        step = np.angle(z[2:] * np.conj(z[:-2])) / (2 * np.pi * (x[2:] - x[:-2])) / 1e6
+        y[1:-1] = np.where(on[2:] & on[1:-1] & on[:-2], step, np.nan)
+        return x, y
+    if fmt == "integ":
+        dt = (x[-1] - x[0]) / (x.size - 1)
+        return x, np.abs(np.cumsum(z)) * dt * 1e9
+    n = max(1024, 1 << int(np.ceil(np.log2(z.size * 4))))        # FFT：補零讓曲線平滑；÷ 點數 = 跟 S21 同一個基準
+    dt = (x[-1] - x[0]) / (x.size - 1)
+    f = np.fft.fftshift(np.fft.fftfreq(n, dt))
+    return f, 20 * np.log10(np.maximum(np.abs(np.fft.fftshift(np.fft.fft(z, n))) / z.size, 1e-15))
+
+
 def view_data(fmt: str, x: np.ndarray, z: np.ndarray):
     """(x, y)；Polar / Smith → (Re, Im)；Delay = −dφ/dω（ns）。"""
     z = np.asarray(z)
     if not np.iscomplexobj(z):
         z = z.astype(complex)
     x = np.asarray(x, float)
+    if fmt in ("tphase", "ifreq", "integ", "fft"):
+        return _time_view(fmt, x, z)
+    fmt = {"amp": "lin", "i": "re", "q": "im", "pow": "db"}.get(fmt, fmt)
     if fmt == "db":
         return x, 20 * np.log10(np.maximum(np.abs(z), 1e-15))
     if fmt == "lin":
@@ -119,6 +190,8 @@ def can_overlay(keys: List[str]) -> bool:
     pol = [is_polar(k) for k in keys]
     if any(pol):
         return all(pol)
+    if len({x_kind(k) for k in keys}) > 1:                # FFT 的橫軸是頻率，其他是時間
+        return False
     return len({unit_group(k) for k in keys}) <= 2
 
 
@@ -283,7 +356,8 @@ class PlotCell(QtWidgets.QFrame):
         from .canvas import TraceCanvas
 
         self.canvas = TraceCanvas(owner.view, lambda k: FORMATS[key_fmt(k)][1], lambda k: FORMATS[key_fmt(k)][2],
-                                  owner.short_label, polar_fn=is_polar, smith_fn=lambda k: key_fmt(k) == "smith")
+                                  owner.short_label, polar_fn=is_polar, smith_fn=lambda k: key_fmt(k) == "smith",
+                                  axis_fn=lambda k: OWN_AXIS.get(key_fmt(k)))
         self.canvas.set_series(overlay_sides(self.keys) if len(self.keys) > 1 else [(self.keys[0], "L")])
         v.addWidget(self.canvas, 1)
         for w in [self.canvas, *self.canvas.findChildren(QtWidgets.QWidget)]:
@@ -410,6 +484,7 @@ class TracePlots(QtWidgets.QWidget):
         self.last = None
         self.active = ""
         self.sources: List[str] = []              # 右鍵選單可以換的來源
+        self.time_sources = {"WAVE"}              # 其中橫軸是時間的（用時域的格式）
         self.numbers: Dict[str, int] = {}         # trace 編號（Trc1、Trc2…，像 VNA）
         self._syncing = False
         from ....core.axis_math import AxisMath
@@ -423,7 +498,7 @@ class TracePlots(QtWidgets.QWidget):
         if np.size(xx) != np.size(yy):                    # 這個通道的點數跟頻率軸不一樣：不畫
             return np.array([]), np.array([])
         m = self.math
-        if m is None or not m.active or is_polar(k) or not len(xx):
+        if m is None or not m.active or is_polar(k) or x_kind(k) or not len(xx):
             return xx, yy
         try:
             out = m.apply(xx, yy)
@@ -499,11 +574,17 @@ class TracePlots(QtWidgets.QWidget):
         for c in self.cells.values():
             c.canvas.set_points(on)
 
-    def set_sources(self, sources: List[str]) -> None:
+    def set_sources(self, sources: List[str], time_sources: Optional[List[str]] = None) -> None:
         self.sources = list(sources)
+        if time_sources is not None:
+            self.time_sources = set(time_sources)
+
+    def fit_domain(self, k: str) -> str:
+        """trace 的格式換成適合它的來源（時域波形 → 振幅、I、Q…；S21 → dB Mag…）。"""
+        return tkey(key_src(k), domain_fmt(key_fmt(k), key_src(k) in self.time_sources)) if valid_key(k) else k
 
     def set_groups(self, groups: List[List[str]], emit: bool = False) -> None:
-        groups = normalize_groups(groups)
+        groups = normalize_groups([[self.fit_domain(k) for k in g] for g in groups])
         if groups == self.groups:
             return
         self.groups = groups
@@ -552,7 +633,7 @@ class TracePlots(QtWidgets.QWidget):
     # ---- 新增 / 刪除 / 改 trace（VNA 的 Trc+、Meas、Format）----------------------------------
     def add_trace(self, src: str, fmt: str, new_cell: bool = False) -> Optional[str]:
         """加一條 trace：疊在目前那張圖（疊不下或 new_cell → 自己一張放在旁邊），並選成目前的 trace。"""
-        k = tkey(src, fmt)
+        k = self.fit_domain(tkey(src, fmt))
         if not valid_key(k):
             return None
         if k in self.views:
@@ -588,7 +669,7 @@ class TracePlots(QtWidgets.QWidget):
         """換 trace 的來源（S 參數）或格式；放不進原本那張圖 → 自己一張。"""
         if k not in self.views:
             return None
-        nk = tkey(key_src(k) if src is None else src, key_fmt(k) if fmt is None else fmt)
+        nk = self.fit_domain(tkey(key_src(k) if src is None else src, key_fmt(k) if fmt is None else fmt))
         if nk == k or not valid_key(nk):
             return k
         if nk in self.views:                               # 已經有一樣的：選它就好
@@ -621,8 +702,8 @@ class TracePlots(QtWidgets.QWidget):
                 a.setCheckable(True)
                 a.setChecked(s == key_src(k))
         fm = m.addMenu("格式")
-        for f, (text, *_r) in FORMATS.items():
-            a = fm.addAction(text, lambda f=f: self.retype(k, fmt=f))
+        for f in TIME_FORMATS if key_src(k) in self.time_sources else FREQ_FORMATS:
+            a = fm.addAction(FORMATS[f][0], lambda f=f: self.retype(k, fmt=f))
             a.setCheckable(True)
             a.setChecked(f == key_fmt(k))
         m.addSeparator()
@@ -735,10 +816,12 @@ class TracePlots(QtWidgets.QWidget):
         if self._syncing or src not in self.cells:
             return
         self._syncing = True
+        unit = self.cells[src].canvas.xunit                   # 頻率、時間、FFT 的橫軸各管各的
         try:
             for g in self.groups:
                 cid = cell_id(g)
-                if cid != src and not any(is_polar(k) for k in g):
+                if cid != src and cid in self.cells and self.cells[cid].canvas.xunit == unit and \
+                        not any(is_polar(k) for k in g):
                     self.cells[cid].plot.setXRange(float(r[0]), float(r[1]), padding=0)
         finally:
             self._syncing = False
@@ -762,7 +845,7 @@ class TracePlots(QtWidgets.QWidget):
         m = self.math
         for g in self.groups:
             c = self._cell(g)
-            c.canvas.x_is_freq = m.fx is None
+            c.canvas.x_is_freq = m.fx is None or bool(x_kind(g[0]))
             cx, cu = x, unit
             if axes:
                 cx, cu = axes.get(key_src(g[0]), (x, unit))
@@ -771,7 +854,7 @@ class TracePlots(QtWidgets.QWidget):
             head = own if (tr or "") == ", ".join(self.sources_used()) else "　".join(x for x in (own, tr or "") if x)
             c.set_title((head or tr or "") + (f"　·　{self.math_text()}" if m.active else ""))
             polar = any(is_polar(k) for k in g)
-            if m.fx is not None and not polar:
+            if m.fx is not None and not polar and not x_kind(g[0]):
                 what = "時間 s" if cu == "s" else "頻率 Hz"
                 c.canvas.plot.setLabel("bottom", f"x = {m.x_text}（x = {what}）", units="")
             if len(g) == 1 and not polar:
@@ -801,7 +884,9 @@ class TracePlots(QtWidgets.QWidget):
 
 
 class FormatBar(QtWidgets.QWidget):
-    """VNA 面板右邊那排格式鍵（dB Mag、Phase、Smith…）＋「＋ Trace」「－ Trace」：改的是目前的 trace。"""
+    """VNA 面板右邊那排格式鍵（dB Mag、Phase、Smith…）＋「＋ Trace」「－ Trace」：改的是目前的 trace。
+
+    目前的 trace 是時域波形時，整排換成時域的分析方式（振幅、I、Q、功率、相位、IQ 平面、FFT、瞬時頻率、累積積分）。"""
 
     def __init__(self, plots: TracePlots, add_source: Callable[[], str], parent=None) -> None:
         super().__init__(parent)
@@ -822,7 +907,8 @@ class FormatBar(QtWidgets.QWidget):
         for f, (text, *_r) in FORMATS.items():
             b = QtWidgets.QPushButton(text)
             b.setCheckable(True)
-            b.setToolTip(f"目前的 trace 改成 {text}（點圖上的 trace 名稱換一條）")
+            tip = FORMAT_TIPS.get(f)
+            b.setToolTip((f"{tip}\n" if tip else "") + f"目前的 trace 改成 {text}（點圖上的 trace 名稱換一條）")
             b.clicked.connect(lambda _on, f=f: self._format(f))
             self.group.addButton(b)
             self.buttons[f] = b
@@ -847,13 +933,19 @@ class FormatBar(QtWidgets.QWidget):
         k = self.plots.active
         src = key_src(k) if k else self.add_source()
         fmt = key_fmt(k) if k else "db"
-        others = [f for f in FORMATS if tkey(src, f) not in self.plots.views]
+        time = src in self.plots.time_sources
+        fmt, second = domain_fmt(fmt, time), "pow" if time else "phase"
+        others = [f for f in (TIME_FORMATS if time else FREQ_FORMATS) if tkey(src, f) not in self.plots.views]
         if tkey(src, fmt) in self.plots.views and others:
-            fmt = "phase" if "phase" in others else others[0]          # 複製一條：預設換成另一個格式
+            fmt = second if second in others else others[0]          # 複製一條：預設換成另一個格式
         self.plots.add_trace(src, fmt)
 
     def sync(self, k: str) -> None:
         f = key_fmt(k) if k else ""
+        shown = TIME_FORMATS if f in TIME_FORMATS else FREQ_FORMATS
+        self.group.setExclusive(False)
         for key, b in self.buttons.items():
             b.setChecked(key == f)
+            b.setVisible(key in shown)
+        self.group.setExclusive(True)
         self.b_del.setEnabled(len(self.plots.views) > 1)

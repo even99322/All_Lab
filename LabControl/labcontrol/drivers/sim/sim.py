@@ -303,7 +303,9 @@ class SimSHFQC(SimVNA):
         return super().acquire(SHFQC.TRACE_ALIASES.get(str(name), name))
 
     def _wave(self) -> np.ndarray:
-        """方波脈衝通過同一個共振腔的響應：穩態 = 那個頻率的 S21，上升與結束後以 exp(−πκt) 變化。"""
+        """脈衝（方波或自己編的波形）通過同一個共振腔：穩態 = 那個頻率的 S21，腔的振幅以 exp(−πκt) 變化。"""
+        from scipy.signal import lfilter
+
         from ..zurich.shfqc import FS, plan_wave
 
         w = plan_wave(self._s)
@@ -312,13 +314,14 @@ class SimSHFQC(SimVNA):
         kappa = self.kappa * (1 + 0.5 * 10 ** (power / 10))
         delta = float(self._s["center_freq"]) - self._resonance(self._current())
         rate = np.pi * kappa + 2j * np.pi * delta               # 腔的振幅衰減 ＋ 失諧造成的拍頻
-
-        def step(t: np.ndarray) -> np.ndarray:                  # 從 t = 0 開始一直送的響應
-            on = t >= 0
-            return on * (1 - self.eta / (1 + 2j * delta / kappa) * (1 - np.exp(-rate * np.where(on, t, 0.0))))
-        t = w["t"] - self.LATENCY
-        resp = step(t) - step(t - w["pulse"] / FS)              # 方波 = 開 − 晚一點再開
-        n_avg = w["shots"] * w["m"]
+        n, m = w["n"], w["m"]
+        k = np.arange(n) + int(round((w["start"] - self.LATENCY) * FS))     # 每個記錄點是脈衝開始後第幾點
+        sent = np.zeros(max(int(k[-1]) + 1, 1), complex)
+        sent[:w["pulse"]] = w["env"][:sent.size]
+        a = np.exp(-rate / FS)
+        out = sent - self.eta / (1 + 2j * delta / kappa) * lfilter([1 - a], [1, -a], sent)
+        resp = np.where(k >= 0, out[np.maximum(k, 0)], 0)[:n // m * m].reshape(-1, m).mean(axis=1)
+        n_avg = w["shots"] * m
         noise = self.noise * 10 / np.sqrt(n_avg) / 10 ** ((power - self.ref_power) / 20)
-        rnd = self._rng.normal(size=t.size) + 1j * self._rng.normal(size=t.size)
+        rnd = self._rng.normal(size=resp.size) + 1j * self._rng.normal(size=resp.size)
         return 10 ** (self.baseline_db / 20) * (resp + noise * rnd)

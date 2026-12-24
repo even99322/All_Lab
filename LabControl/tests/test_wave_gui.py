@@ -61,14 +61,14 @@ def test_each_mode_keeps_its_own_traces(win):  # noqa: F811
     vna.x_expr.setText("x/1e9")
     vna._math_changed()
     vna.mode_switch.buttons[WAVE].click()
-    assert pump(lambda: _unit(vna) == "s") and vna.groups == [["WAVE:lin"]]
+    assert pump(lambda: _unit(vna) == "s") and vna.groups == [["WAVE:amp", "WAVE:i", "WAVE:q"]]
     assert vna.x_expr.text() == "" and not vna.plots.math.active            # 頻率用的軸運算不套到時間
-    vna.set_views(["re", "im"])
+    vna.set_views(["re", "fft"])                                             # VNA 的格式名稱 → 換成時域的（I）
     vna.mode_switch.buttons[S21].click()
     assert pump(lambda: _unit(vna) == "Hz") and vna.selected_views() == ["S21:db", "S21:phase"]
     assert vna.x_expr.text() == "x/1e9" and vna.plots.math.active
     vna.mode_switch.buttons[WAVE].click()
-    assert pump(lambda: _unit(vna) == "s") and vna.selected_views() == ["WAVE:re", "WAVE:im"]
+    assert pump(lambda: _unit(vna) == "s") and vna.selected_views() == ["WAVE:i", "WAVE:fft"]
     assert vna.ui.load()["shfqc_mode"] == WAVE                               # 下次開還是時域
     # 切到頻域再回來也還在
     win.set_domain(FREQ)
@@ -132,7 +132,8 @@ def test_measure_wave_and_save(win, tmp_path):  # noqa: F811
     s = Scheme("wave", [Block("set", target="magnet_A", mode="sweep", start=120, stop=120.01, step=0.005, unit="mA",
                               children=[Block("measure", instrument="SHFQC1", traces=["S21", "WAVE"],
                                               settings={"points": 51, "pulse_length": "1 us", "record_length": "2 us",
-                                                        "time_step": "20 ns", "shots": 10})])],
+                                                        "time_step": "20 ns", "shots": 10,
+                                                        "waveform": "gauss(L); zero(100)"})])],
                output={"formats": ["netcdf"], "file_name": "w.nc", "root": str(tmp_path)})
     win.doc.dirty = False
     win._load_scheme(s, None)
@@ -149,6 +150,7 @@ def test_measure_wave_and_save(win, tmp_path):  # noqa: F811
         assert ds.sizes[tdim] == 100 and ds[tdim].attrs["units"] == "s"
         assert float(ds[tdim][-1]) == pytest.approx(2e-6 - 10e-9, rel=0.01)
         assert any("S21" in n for n in names) and 51 in ds.sizes.values()
+        assert "gauss(L); zero(100)" in str(ds.attrs)                         # 送出的波形跟著資料檔，之後能重現
     finally:
         ds.close()
     mon = win.monitor
@@ -157,12 +159,14 @@ def test_measure_wave_and_save(win, tmp_path):  # noqa: F811
     mon._on_table_click(row, 0)                                               # 點「WAVE」→ 換成畫時域波形
     assert mon.x_unit == "s" and len(mon.x) == 100
     k = mon.traces.active
+    assert k.endswith(":amp") and mon.fmtbar.buttons["integ"].isVisibleTo(mon) and not mon.fmtbar.buttons["db"].isVisibleTo(mon)
     cv = mon.traces.cell_for(k).canvas
     assert cv.last[3] == "s" and cv.data[k][0].size == 100
     s21 = next(n for n in mon.vec_names if "S21" in n)
     mon.traces.add_trace(s21, "db")                                           # 旁邊再放 S21：各用自己的橫軸
     mon._draw(mon.last_shot, mon.last_index, {})
     k2 = f"{s21}:db"
+    assert mon.traces.active == k2 and mon.fmtbar.buttons["smith"].isVisibleTo(mon)      # 換到 S21：VNA 的格式鍵
     assert mon.traces.cell_for(k2).canvas.last[3] == "Hz" and mon.traces.cell_for(k2).canvas.data[k2][0].size == 51
 
 
