@@ -77,7 +77,7 @@ def test_lease_commands_bridge_and_upload(hub):
     # 代連電腦：拿到要連、緊急停止排第一、再來是列印與送檔
     code, b = _call(u + "/api/printer/bridge", "POST", {"host": "pc-328"}, alice)
     p = b["printers"][0]
-    assert code == 200 and p["want"] and p["ip"] == "192.0.2.50" and b["every"] == 2
+    assert code == 200 and p["want"] and p["ip"] == "192.0.2.50" and b["every"] == 1
     assert [c["op"] for c in p["commands"]] == ["estop", "print", "upload"]
     up = p["commands"][2]
     st, data = _call(u + f"/api/printer/file/{up['fid']}", cookie=alice)
@@ -152,3 +152,133 @@ def test_sd_card_entries_are_classified():
     assert k("YIG holder (dimer).stl", 24000) == "file" and k("README", 12) == "file"
     out = pr._files([{"name": "<DIR> New folder", "size": 0}, {"name": "D", "size": 4294967295}])
     assert [(f["name"], f["kind"]) for f in out] == [("D", "dir"), ("New folder", "dir")]
+
+
+# ---------------------------------------------------------------------------------------------- 1.0.82 遠端操作
+ALL = ["home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload", "camera"]
+ALICE = {"username": "alice", "display_name": "Alice"}
+
+
+def _store(tmp_path, t=1000.0, **cfg):
+    st = pr.PrinterStore(tmp_path)
+    st.configure([{"id": "p200", "name": "P200", "ip": "192.0.2.50", "bridge": "PC-328", **cfg}])
+    st.bridge("PC-328", {"caps": ALL}, t)
+    st.take("p200", ALICE, True, False, t)
+    return st
+
+
+def _report(st, t, state, results=(), **rep):
+    return st.bridge("PC-328", {"caps": ALL, "results": list(results),
+                                "printers": {"p200": {"connected": True, "state": state, **rep}}}, t)
+
+
+def test_remote_arguments_are_checked():
+    a = pr.remote_args
+    assert a("jog", {"x": 10, "junk": 1}, False) == {"x": 10}
+    assert a("jog", {"x": 0, "y": 0, "abs": True}, False) == {"x": 0, "y": 0, "abs": True}
+    assert a("temp", {"nozzle": 0}, False) == {"nozzle": 0} and a("temp", {"bed": 100}, False) == {"bed": 100}
+    assert a("gcode", {"line": " g1 x10 f3000 "}, True) == {"line": "G1 X10 F3000"}
+    for op, b, owner in (("jog", {}, False), ("jog", {"x": "1"}, False), ("jog", {"z": 201}, False),
+                         ("jog", {"x": float("nan")}, False), ("temp", {"nozzle": 271}, False), ("temp", {"bed": 101}, False),
+                         ("temp", {"nozzle": True}, False), ("temp", {}, False), ("extrude", {"mm": 0}, False),
+                         ("extrude", {"mm": 51}, False), ("fan", {"value": 101}, False), ("speed", {"value": 5}, False),
+                         ("flow", {"value": 200}, False), ("gcode", {"line": "M105"}, False),
+                         ("gcode", {"line": "M105\nM112"}, True), ("gcode", {"line": "rm -rf"}, True)):
+        with pytest.raises(Exception):
+            a(op, b, owner)
+
+
+def test_remote_needs_lease_and_new_bridge(hub):
+    u, admin, alice = hub["url"], hub["admin"], hub["alice"]
+    _call(u + "/api/printer/config", "PUT", {"printers": [{"id": "p200", "name": "P200", "ip": "192.0.2.50", "bridge": "PC-328",
+                                                           "camera": "http://192.0.2.9/shot.jpg"}]}, admin)
+    cmd = u + "/api/printer/p200/cmd"
+    assert _call(cmd, "POST", {"op": "home"}, alice)[0] == 403                      # 沒有使用權
+    _call(u + "/api/printer/p200/lease", "POST", {"take": True}, alice)
+    code, r = _call(cmd, "POST", {"op": "home"}, alice)                             # 舊桌面版不會做
+    assert code == 409 and "0.3.12" in r["error"]
+    _call(u + "/api/printer/bridge", "POST", {"host": "PC-328", "caps": ALL}, alice)
+    assert _call(cmd, "POST", {"op": "home"}, alice)[0] == 200
+    assert _call(cmd, "POST", {"op": "temp", "nozzle": 300}, alice)[0] == 400
+    assert _call(cmd, "POST", {"op": "gcode", "line": "M105"}, alice)[0] == 403     # 只有站長
+    # 攝影機：網址只有站長看得到；畫面要是 JPEG
+    v = _call(u + "/api/printer", cookie=alice)[1]["printers"][0]
+    assert "camera" not in v and v["has_camera"] and v["frame_t"] is None
+    assert _call(u + "/api/printer", cookie=admin)[1]["printers"][0]["camera"] == "http://192.0.2.9/shot.jpg"
+    f = u + "/api/printer/p200/frame"
+    assert _call(f, cookie=alice)[0] == 404
+    assert _call(f, "PUT", raw=b"<html>", cookie=alice)[0] == 400
+    assert _call(f, "PUT", raw=b"\xff\xd8\xff\xe0abc", cookie=alice)[0] == 200
+    assert _call(f, cookie=alice) == (200, b"\xff\xd8\xff\xe0abc")
+    assert _call(u + "/api/printer/config", "PUT", {"printers": [{"id": "p200", "ip": "192.0.2.50", "camera": "file:///etc/passwd"}]},
+                 admin)[0] == 400
+
+
+def test_stale_commands_never_run_later(tmp_path):
+    st = _store(tmp_path)
+    st.command("p200", "jog", ALICE, 1000, z=-50)
+    assert [c["op"] for c in st.bridge("PC-328", {"caps": ALL}, 1010)["printers"][0]["commands"]] == ["jog"]
+    # 代連電腦斷線一陣子才回來：作廢，不能突然動起來
+    assert st.bridge("PC-328", {"caps": ALL}, 1010 + pr.CMD_TTL_S)["printers"][0]["commands"] == []
+    assert not st.results["p200"][-1]["ok"] and "作廢" in st.results["p200"][-1]["msg"]
+    # 排在送檔後面的是正常排隊，不算過期
+    st.take("p200", ALICE, True, False, 2000)
+    st.command("p200", "upload", ALICE, 2000, fid="x", name="a.gcode")
+    st.command("p200", "temp", ALICE, 2001, bed=0)
+    assert len(_report(st, 2300, {"nozzle": 20}, sending={"name": "a.gcode", "pct": 5})["printers"][0]["commands"]) == 2
+
+
+def test_estop_and_cancel_clear_the_queue(tmp_path):
+    st = _store(tmp_path)
+    for op, kw in (("home", {}), ("jog", {"x": 1}), ("print", {"name": "a.gcode"})):
+        st.command("p200", op, ALICE, 1000, **kw)
+    st.command("p200", "estop", {"username": "bob"}, 1001)
+    assert [c["op"] for c in st.queue["p200"]] == ["estop"]
+    st.command("p200", "upload", ALICE, 1002, fid="x", name="a.gcode", print=True)
+    st.command("p200", "cancel_upload", ALICE, 1003)
+    assert "upload" not in [c["op"] for c in st.queue["p200"]]
+    for _ in range(5):
+        st.command("p200", "jog", ALICE, 1004, x=1)
+    with pytest.raises(Exception):
+        st.command("p200", "jog", ALICE, 1004, x=1)
+
+
+def test_job_history_and_finish_notice(tmp_path):
+    st = _store(tmp_path)
+    c = st.command("p200", "print", ALICE, 1000, name="box.gcode")
+    ok = [{"cid": c["cid"], "ok": True, "msg": "ok"}]
+    _report(st, 1001, {"done": 0, "total": 0, "active": False, "printing": False}, ok)
+    st.take("p200", ALICE, False, False, 1002)
+    run = {"done": 990, "total": 1000, "active": True, "printing": True, "progress": 99, "file": "box.gcode"}
+    assert _report(st, 5000, run)["printers"][0]["want"] is True           # 沒人看也繼續顧到印完
+    idle = {"done": 0, "total": 0, "active": False, "printing": False}
+    _report(st, 5010, idle)
+    assert not st.events                                                    # 一次讀到不算，連續兩次才算結束
+    _report(st, 5020, idle)
+    assert st.events == [{"user": "alice", "title": "P200 列印完成", "body": "box.gcode", "tag": "printer-p200"}]
+    h = pr.PrinterStore(tmp_path).history["p200"]                            # 重開 Hub 還在
+    assert h[0]["result"] == "done" and h[0]["by"] == "Alice" and h[0]["end"] - h[0]["t"] == 4019
+    assert _report(st, 5030, idle)["printers"][0]["want"] is False
+    # 手動停止：記錄但不通知；從面板開始的不知道是誰，也不通知
+    st.events.clear()
+    _report(st, 6000, dict(run, progress=30, done=300))
+    st.take("p200", ALICE, True, False, 6001)
+    c = st.command("p200", "stop", ALICE, 6002)
+    _report(st, 6003, idle, [{"cid": c["cid"], "ok": True}])
+    _report(st, 6004, idle)
+    assert st.history["p200"][-1]["result"] == "stopped" and not st.events
+
+
+def test_forgotten_heater_is_turned_off(tmp_path):
+    st = _store(tmp_path)
+    c = st.command("p200", "temp", ALICE, 1000, nozzle=200)
+    st.take("p200", ALICE, False, False, 1001)
+    idle = {"nozzle": 200, "nozzle_target": 200, "bed": 25, "bed_target": 0, "active": False}
+    assert _report(st, 1002, idle, [{"cid": c["cid"], "ok": True}])["printers"][0]["want"] is True
+    assert _report(st, 1500, idle)["printers"][0]["commands"] == []
+    t = 1001 + pr.HEAT_IDLE_S
+    off = _report(st, t, idle)["printers"][0]["commands"]
+    assert off[0]["op"] == "temp" and off[0]["nozzle"] == 0 and off[0]["bed"] == 0
+    _report(st, t + 1, idle, [{"cid": off[0]["cid"], "ok": False, "msg": "逾時"}])       # 沒成功 → 之後再試
+    assert _report(st, t + 70, idle)["printers"][0]["commands"][0]["nozzle"] == 0
+    assert len(st.view({"username": "bob"}, t + 71)["printers"][0]["temps"]) >= 3
