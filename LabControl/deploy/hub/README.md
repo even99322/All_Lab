@@ -80,7 +80,8 @@ Hub 會在伺服器端連到論文庫（paperlib）驗證帳號，需要知道�
 以後的更新流程：
 
 1. 下載新版 `LabControlHub_v*.zip`，**不用解壓縮**。
-2. 打開控制台：Lab Control Monitor 的「Hub 控制台」分頁，或瀏覽器開 `http://192.168.50.2:8766/`（token 登入）。
+2. 站長登入平台 →「控制台」。平台打不開時，瀏覽器開 `http://192.168.50.2:8766/`，用 NAS 上 `LabControlHub/data/agent_key`
+   的內容登入（1.0.82 起；共用 token 不能再操作控制代理，Monitor 的「Hub 控制台」也改在平台控制台做）。
 3. 選 zip（或拖進來）。
 4. 按「更新網站」。
 
@@ -104,31 +105,32 @@ Hub 會在伺服器端連到論文庫（paperlib）驗證帳號，需要知道�
    另一種做法：在專案的「YAML 設定」貼上新的內容 →「儲存」→「建置」。
 4. 確認「容器」裡有 `labcontrol-hub` 和 `labcontrol-hub-agent` 兩個都在執行。
    防火牆有開的話，允許 TCP **8766**。
-5. 打開 Monitor →「Hub 控制台」，應該看得到「網站狀態：執行中」和版本。
+5. 站長登入平台 →「控制台」，應該看得到各容器的狀態和版本。
 
 之後就都在控制台更新，不用再到 NAS 操作。
 
-> 控制代理掛載了 `/var/run/docker.sock`，才能停止 / 啟動 Hub 容器。它只操作名稱為 `labcontrol-hub` 的容器（`HUB_CONTAINER`），而且所有操作都要 token。
+> 控制代理掛載了 `/var/run/docker.sock`，才能停止 / 啟動 Hub 容器。它只操作名稱為 `labcontrol-hub` 的容器（`HUB_CONTAINER`），而且所有操作都要 `data/agent_key` 的密鑰。
 > 8766 和 8765 一樣，不要開到外網。
 
-0.0.8 的「從發佈資料夾更新 Hub」「安裝這個程式內附的 Hub」已經由控制台取代。Monitor 的控制台也有「用這個程式內附的 Hub」，不用另外下載 zip。
+0.0.8 的「從發佈資料夾更新 Hub」「安裝這個程式內附的 Hub」已經由控制台取代。
 
 ## 各電腦的設定（每台 Lab Control 一次）
 
 1. 在主視窗選「設定 ▾」→「Hub 連線設定…」。
 2. 填入以下兩項，按「測試連線」確認：
    - Hub 網址：預設 `192.168.50.2, 100.114.33.20`（內網、VPN 依序嘗試）；
-   - token：`<token>`（預設值已經填好）。
+   - token：站長在平台控制台「裝置憑證」替這台電腦建立的 token（1.0.82 起，每台不同）。
 3. 按「儲存」。設定會寫進 `LAB/settings.yaml` 的 `remote.hub_urls` 和 `remote.token`。
 4. 狀態列會顯示「Hub：✔ 192.168.50.2:8765」。
 
-「設定 ▾ → 開啟 Hub 監控網頁」會自動帶 token 登入。手機或其他電腦也可以直接開 `http://192.168.50.2:8765/`，輸入 token 登入。
+看量測用平台桌面版（QELApp）；手機開 `http://192.168.50.2:8765/`，用論文庫帳號登入。
 
 ## 安全
 
-- token 是實驗室共用的 Hub 存取碼，**不是 NAS 帳號密碼**。Hub 不需要、也不會使用 NAS 帳號。
-- 有 token 的人可以在節點上量測、讀寫儀器，也可以用控制台停止 Hub。token 外流時，改 `docker-compose.yml` 的 `LABHUB_TOKEN`，重新建置專案，再把新的 token 發給大家。
-- token 寫在 `docker-compose.yml` 和程式的預設值裡，所有拿到 Lab Control 的人都看得到，**不要和 NAS 或其他帳號用同一組密碼**。
+- token 是量測電腦連 Hub 用的存取碼，**不是 NAS 帳號密碼**。Hub 不需要、也不會使用 NAS 帳號。
+- 有 token 的人可以在節點上量測、讀寫儀器。某一台的 token 外流時，在控制台「裝置憑證」替那台換新的就好。
+- 全部電腦都換成自己的 token 後，在「裝置憑證」關掉共用 token（`LABHUB_TOKEN`）；要救急時可以再打開。
+- **不要和 NAS 或其他帳號用同一組密碼**。
 - 不要把 8765 開到外網（路由器不要做 port forwarding）。從外面用 VPN 連。
 - 需要更嚴格限制時，可以在量測電腦的 `settings.yaml` 設 `remote.node.allowed_users`。停止和暫停不受限制。
 
@@ -160,8 +162,8 @@ Hub 會在伺服器端連到論文庫（paperlib）驗證帳號，需要知道�
 | 狀況 | 檢查 |
 |---|---|
 | Lab Control 顯示「連不到 Hub」 | 在那台電腦的瀏覽器開 `http://192.168.50.2:8765/api/ping`。打不開表示網路或 NAS 防火牆擋住，或容器沒在執行 |
-| 「token 不正確」 | 各電腦的 token 要和 `docker-compose.yml` 的 `LABHUB_TOKEN` 相同 |
-| Monitor「Hub 控制台」連不到控制代理 | 確認 `labcontrol-hub-agent` 容器在執行、防火牆允許 8766；還沒加入控制代理時照上面「第一次」的步驟 |
+| 「token 不正確」 | 訊息後面有原因（已停用、換過、共用 token 已關）。站長在控制台「裝置憑證」替這台建立新的 token，再填進「Hub 連線設定」 |
+| 控制台連不到控制代理 | 確認 `labcontrol-hub-agent` 容器在執行、防火牆允許 8766；還沒加入控制代理時照上面「第一次」的步驟 |
 | 控制台「停止」失敗：permission denied | 控制代理需要掛載 `/var/run/docker.sock`（compose 已設定）；確認專案是用新的 compose 建立的 |
 | 網頁看得到電腦，但「執行於」沒有節點 | 量測電腦要按「🛰 量測節點」，而且要從**另一台**電腦看。自己這台不會列出自己 |
 | 建置時 `Bind mount failed: '…/data' does not exist` | 在 File Station 於 `LabControlHub` 裡建立 `data` 資料夾，再重新建置；`/releases` 那行的路徑也必須存在 |

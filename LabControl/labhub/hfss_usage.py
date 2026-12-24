@@ -267,6 +267,12 @@ def _by(h: Handler) -> str:
         return h.ip
 
 
+def _check(h: Handler, b: Dict[str, Any]) -> None:
+    from .device_routes import check_report                      # 1.0.82：回報憑證
+
+    check_report(h, b, "hfss")
+
+
 @route("POST", r"/api/hfss/usage", auth=False)
 def _report(h: Handler) -> None:
     try:
@@ -275,6 +281,7 @@ def _report(h: Handler) -> None:
         raise HubHTTPError(400, "JSON 格式錯誤") from None
     if not isinstance(b, dict):
         raise HubHTTPError(400, "格式錯誤")
+    _check(h, b)
     h._json(store(h).report(b, h.ip))
 
 
@@ -322,6 +329,7 @@ def _lmstat(h: Handler) -> None:
         raise HubHTTPError(400, "JSON 格式錯誤") from None
     if not isinstance(b, dict) or not b.get("host"):
         raise HubHTTPError(400, "格式錯誤")
+    _check(h, b)
     h._json(store(h).lmstat(b, h.ip))
 
 
@@ -339,6 +347,7 @@ def _lmlog_post(h: Handler) -> None:
     """1.0.62：授權伺服器那台的桌面版送 FlexNet 紀錄檔的新行（借出 / 還回 / 沒借到）。"""
     try:
         b = json.loads(h._body_bytes(256 * 1024).decode("utf-8") or "{}")
+        _check(h, b if isinstance(b, dict) else {})
         n = lmlog_store(h).ingest(b if isinstance(b, dict) else {}, h.ip)
     except ValueError as e:
         raise HubHTTPError(400, str(e)) from None

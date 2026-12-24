@@ -399,7 +399,7 @@ VPN： 瀏覽器 ─ MagicDNS → 100.114.33.20 ─ tailscale serve ─ :8443 �
   - 發佈各模塊的新版；
   - 看操作紀錄。
 - 其他人預設可以使用所有模塊，只有「平台監控」限站長。
-- 量測電腦（節點）原本的**裝置 token**（`LABHUB_TOKEN`，例如 `<token>`）照常可用，用於節點上線、Monitor 的 Hub 更新等。
+- 量測電腦（節點）用**裝置 token**：1.0.82 起站長在控制台「裝置憑證」替每台建立自己的；共用的 `LABHUB_TOKEN` 還能用，全部換好後在同一處關掉。
   它不是站長，不能改權限。
 
 | 權限 | 誰可以 |
@@ -671,7 +671,7 @@ Lab Control 0.0.13 匯出的 Labber 檔，根目錄多了 `attrs["labcontrol"]`�
 | `POST` | `/api/platform/console/publish/<id>` | 發佈；Hub / 論文庫回傳控制代理的工作 |
 | `GET` | `/api/platform/console/jobs/<id>` | 工作進度（轉問控制代理） |
 | `GET` | `/api/platform/console/status` | Hub、控制代理、論文庫、NAS 空間、量測電腦 |
-| `POST` | `/api/platform/console/measure-pc` | `{name}` → 裝置 token（設定量測電腦） |
+| `POST` | `/api/platform/console/measure-pc` | `{name}` → 這台量測電腦自己的 token（只顯示這一次） |
 | `GET` / `PUT` | `/api/platform/console/paperlib-service` | 論文庫服務帳號：讀取（不回密碼）/ `{user, password}` 設定（驗證後才存，0.0.31） |
 | `GET` | `/get`、`/get/info`、`/get/<版本>/<檔名>` | 下載頁（不用登入；只開放 App 本身） |
 

@@ -558,6 +558,9 @@ def _hfss_event(h: Handler) -> None:
         raise HubHTTPError(400, "JSON 格式錯誤") from None
     if not isinstance(b, dict) or not _s(b.get("host"), 64):
         raise HubHTTPError(400, "缺少 host")
+    from .device_routes import check_report                      # 1.0.82：回報憑證
+
+    check_report(h, b, "hfss")
     from .hfss_usage import UsageStore, store as usage_store
 
     host, user = _s(b.get("host"), 64), _s(b.get("user"), 64)

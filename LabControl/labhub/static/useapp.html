@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>請改用量子工程平台桌面版</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<script>
+// iPad 的 Safari 自稱是 Mac：有觸控就當成行動裝置，照舊開網頁
+if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  location.replace("/web/touch?next={{next}}" + encodeURIComponent(location.hash));
+</script>
+<style>
+:root { --bg:#f3f5f8; --panel:#fff; --ink:#18202b; --muted:#5e6878; --line:#dde2ea; --accent:#1f5fae; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161c; --panel:#1a2029; --ink:#e5e9ef; --muted:#98a3b3; --line:#2b3340; --accent:#4d8fe0; color-scheme:dark; } }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--ink);
+  font:16px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif; }
+main { max-width:520px; margin:24px 16px; padding:32px; background:var(--panel); border:1px solid var(--line); border-radius:16px; }
+img { width:48px; height:48px; }
+h1 { font-size:1.4rem; margin:12px 0 8px; }
+p { margin:0 0 16px; }
+.big { display:inline-block; padding:11px 22px; border-radius:10px; background:var(--accent); color:#fff; font-weight:700; text-decoration:none; }
+.more { margin-top:24px; padding-top:16px; border-top:1px solid var(--line); color:var(--muted); font-size:.9rem; display:flex; flex-wrap:wrap; gap:6px 18px; }
+.more a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <img src="/icon.svg" alt="">
+  <h1>請改用量子工程平台桌面版</h1>
+  <p>這一頁已經搬到桌面版，左側選單有同樣的項目，帳號也一樣。手機照舊可以用瀏覽器開。</p>
+  <a class="big" href="/get">下載桌面版</a>
+  <div class="more"><a href="/web/open?next={{next}}" {{open_display}}>這次先用網頁開啟（12 小時）</a><a href="/login?next={{next}}">站長登入</a></div>
+</main>
+</body>
+</html>

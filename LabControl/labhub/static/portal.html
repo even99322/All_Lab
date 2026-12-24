@@ -483,6 +483,7 @@ async function viewConsole() {
     <div class="bar" style="margin-top:8px"><button class="btn primary" id="goall">▶ 全部發佈</button><button class="btn small" id="clear">清除已完成</button><span class="small muted" id="publog"></span></div>
     <h2>系統狀態</h2><div class="cards" id="sys"><div class="muted">讀取中…</div></div>
     <h2>量測電腦 <span class="n">量測電腦在 App 的「設定 → 這台是量測電腦」開啟</span></h2><div class="scroll" id="nodes"></div>
+    <h2>裝置憑證 <span class="n">每台量測電腦用自己的 token，可以單獨停用；token 只在建立時顯示一次</span></h2><div id="devs"><div class="muted">讀取中…</div></div>
     <h2>論文庫服務帳號 <span class="n">量測電腦沒有登入時，Hub 用這個帳號查論文庫的專案（帳密只存在 NAS）</span></h2>
     <div class="bar" id="svc"><input id="svcuser" placeholder="論文庫帳號" style="width:180px">
       <input id="svcpw" type="password" placeholder="密碼" style="width:180px"><button class="btn small" id="svcsave">儲存並測試</button>
@@ -497,7 +498,7 @@ async function viewConsole() {
   $("#clear").onclick = async () => { await api("/api/platform/console/clear", {method: "POST"}); loadItems(); };
   $("#pubs").onclick = async e => { const b = e.target.closest("[data-del]"); if (!b) return;
     await api("/api/platform/console/items/" + b.dataset.del, {method: "DELETE"}); loadItems(); };
-  loadItems(); loadStatus(); loadGithub(); loadTls();
+  loadItems(); loadStatus(); loadGithub(); loadTls(); loadDevices();
   const svcShow = r => { $("#svcuser").value = r.user || ""; $("#svcstate").textContent = r.configured ? `✔ 已設定（${r.user}）` + (r.from_env ? "，來自 docker-compose" : "") : "尚未設定"; };
   api("/api/platform/console/paperlib-service").then(svcShow).catch(() => {});
   $("#svcsave").onclick = async () => {
@@ -747,6 +748,86 @@ function tlsCard(t) {
   const cls = {ok: "ok", warn: "warn", bad: "err"}[t.level] || "muted";
   return ["HTTPS 憑證", t.days_left != null ? `<span class="${cls}">● 剩 ${Math.max(0, Math.floor(t.days_left))} 天</span>` : `<span class="muted">未設定</span>`,
           esc(t.level === "ok" ? (t.domain || "") : (t.message || ""))];
+}
+// ---- 1.0.82：裝置憑證（每台量測電腦的 token、回報核准、電腦瀏覽器介面）---------------------------------
+const DEV = "/api/platform/console/";
+const WEB_ZH = {on: "照舊可以用", hint: "提示改用桌面版，可暫時開啟", off: "只提示，不能開"};
+const ago = t => { if (!t) return "還沒用過"; const m = Math.max(0, Math.round(Date.now() / 60000 - t / 60));
+  return m < 2 ? "剛剛" : m < 90 ? m + " 分鐘前" : m < 2880 ? Math.round(m / 60) + " 小時前" : Math.round(m / 1440) + " 天前"; };
+const swt = (attr, on) => `<label class="sw"><input type="checkbox" ${attr} ${on ? "checked" : ""}><span></span></label>`;
+function devTokens(d, shown) {
+  const box = shown ? `<div class="card" style="margin-bottom:10px;border-color:var(--accent)"><b>${esc(shown.name)} 的 token</b>（只顯示這一次）
+      <div class="bar" style="margin:6px 0"><input id="newtok" readonly value="${esc(shown.token)}" style="flex:1;min-width:260px;font-family:monospace"><button class="btn small" data-act="copy">複製</button></div>
+      <div class="small muted">在那台電腦的 Lab Control「Hub 設定」把 token 換成這一組，或改 LAB 資料夾 settings.yaml 的 remote.token，再按連線。</div></div>` : "";
+  const rows = d.tokens.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${ago(t.last)}<div class="small muted">${esc(t.ip || "")}</div></td>
+      <td>${swt(`data-tok="${t.id}"`, !t.disabled)}</td><td><button class="btn small" data-act="renew" data-name="${esc(t.name)}">換新 token</button>
+      <button class="btn small" data-act="del" data-id="${t.id}" data-name="${esc(t.name)}">刪除</button></td></tr>`).join("");
+  return box + (rows ? `<div class="scroll"><table><tr><th>量測電腦</th><th>上次使用</th><th>可以連線</th><th></th></tr>${rows}</table></div>`
+      : `<div class="small muted">還沒有量測電腦有自己的 token，目前都用共用的那一組。</div>`)
+    + `<div class="bar" style="margin:10px 0"><input id="devname" placeholder="量測電腦名稱，例如 LAB-A" style="width:240px"><button class="btn primary small" data-act="new">建立 token</button></div>`;
+}
+function devShared(d) {
+  const seen = d.shared.seen;
+  const note = !d.shared.enabled ? "已停用，只有上面列出的電腦連得上。"
+    : seen.length ? `最近 7 天還有 ${seen.length} 個位址在用，全部換好後再關掉。` : "最近 7 天沒有電腦在用，可以關掉了。";
+  const who = d.shared.enabled ? seen.slice(0, 30).map(s => `${esc(s.node || s.ip)}${s.node ? `（${esc(s.ip)}）` : ""} ${ago(s.last)}`).join("　") : "";
+  const agent = {key: "已改用專用密鑰", shared: "還是舊版，暫時用共用 token"}[d.agent] || "還沒連線";
+  return `<div class="card" style="margin-bottom:10px"><div class="bar"><b>共用 token</b>${swt('data-sw="shared"', d.shared.enabled)}<span class="small muted">${note}</span></div>
+      ${who ? `<div class="small muted" style="margin-top:6px">${who}</div>` : ""}<div class="small muted" style="margin-top:6px">控制代理：${agent}</div></div>`;
+}
+function devReports(d) {
+  const H = t => `<h3 style="font-size:14px;margin:14px 0 6px">${t}</h3>`;
+  const kinds = r => (r.kinds || [r.kind]).map(k => ({net: "流量", hfss: "HFSS"}[k] || k)).join("、");
+  const ST = {ok: r => `<span class="ok">✔ 已核准</span> <span class="small muted">${esc(r.by)}</span>`, blocked: () => `<span class="err">已停用</span>`, pending: () => `<span class="warn">等待核准</span>`};
+  const COL = {ok: `<span class="ok">✔ 正常</span>`, pending: `<span class="warn">等待核准，路由器讀數暫停</span>`, old: `<span class="warn">桌面版要先更新，路由器讀數暫停</span>`};
+  const wait = d.reporters.filter(r => r.state === "pending").length;
+  const cols = d.collectors.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.host)} <span class="small muted">${esc(c.ip)}</span></td><td>${COL[c.state]}</td><td>${c.state === "pending"
+      ? `<button class="btn small primary" data-act="collect" data-id="${c.reporter}" data-name="${esc(c.host)}">允許代讀</button>` : ""}</td></tr>`).join("");
+  const reps = d.reporters.map(r => `<tr><td><b>${esc(r.host || r.ip)}</b><div class="small muted">${esc(r.user || "")} ${esc(r.version || "")}</div></td><td>${kinds(r)}</td>
+      <td>${ago(r.last)}</td><td>${ST[r.state](r)}</td><td><button class="btn small" data-act="rep" data-id="${r.id}" data-to="${r.state === "ok" ? "blocked" : "ok"}">${r.state === "ok" ? "停用" : "核准"}</button></td></tr>`).join("");
+  const old = d.plain.length ? `最近 7 天還有 ${d.plain.length} 筆來自舊版程式：${d.plain.slice(0, 12).map(p => esc(p.host || p.ip) + "（" + kinds(p) + "）").join("、")}` : "最近 7 天沒有舊版程式回報。";
+  return (cols ? H("另一間實驗室的代讀電腦") + `<div class="scroll"><table>${cols}</table></div>` : "") + H("回報用量與 HFSS 授權的電腦")
+    + `<div class="bar" style="margin-bottom:8px">${swt('data-sw="strict"', d.strict)}<span class="small">只收已核准電腦的回報</span><span class="small muted">${old}</span>
+      ${wait ? `<button class="btn small" data-act="approve">核准全部 ${wait} 台</button>` : ""}</div>`
+    + (reps ? `<details ${wait ? "open" : ""}><summary class="small muted">${d.reporters.length} 台電腦</summary><div class="scroll"><table><tr><th>電腦</th><th>回報</th><th>上次</th><th>狀態</th><th></th></tr>${reps}</table></div></details>` : "")
+    + H("電腦瀏覽器開平台網頁") + `<div class="bar"><select data-sw="web">${Object.entries(WEB_ZH).map(([k, v]) => `<option value="${k}" ${d.webui === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <span class="small muted">桌面版、Android 和手機瀏覽器不受影響；站長登入後在電腦瀏覽器照樣能開。</span></div>`;
+}
+async function loadDevices(shown) {
+  const el = $("#devs");
+  let d;
+  try { d = await api(DEV + "devices"); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  el.innerHTML = devTokens(d, shown) + devShared(d) + devReports(d);
+  const send = async (method, path, json, msg) => {
+    try { const r = await api(DEV + path, json === undefined ? {method} : {method, json}); if (msg) toast(msg); return r; } catch (e) { toast(e.message); return null; } };
+  el.onclick = async e => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const a = b.dataset.act, name = b.dataset.name, id = b.dataset.id;
+    if (a === "copy") { $("#newtok").select(); document.execCommand("copy"); toast("已複製"); return; }
+    if (a === "renew" && !confirm(`換新後，${name} 在填入新 token 之前會連不上 Hub。要換嗎？`)) return;
+    if (a === "del" && !confirm(`刪除 ${name} 的 token？那台電腦會連不上 Hub。`)) return;
+    if (a === "new" || a === "renew") {
+      const r = await send("POST", "devices", {name: a === "new" ? $("#devname").value.trim() : name});
+      if (r) loadDevices(r);
+      return;
+    }
+    if (a === "del") await send("DELETE", "devices/" + id, undefined, "已刪除");
+    else if (a === "collect") await send("PUT", "reporters/" + id, {collector: true}, `已允許 ${name} 代讀`);
+    else if (a === "rep") await send("PUT", "reporters/" + id, {state: b.dataset.to}, b.dataset.to === "ok" ? "已核准" : "已停用");
+    else if (a === "approve") await send("POST", "reporters/approve", {}, "已核准");
+    loadDevices();
+  };
+  el.onchange = async e => {
+    const i = e.target, sw = i.dataset.sw;
+    if (i.dataset.tok) await send("PATCH", "devices/" + i.dataset.tok, {disabled: !i.checked}, i.checked ? "已恢復" : "已停用");
+    else if (sw === "web") await send("PUT", "webui", {mode: i.value}, "已套用");
+    else if (sw) {
+      const shared = sw === "shared", left = shared ? d.shared.seen.length : d.plain.length;
+      if ((shared ? !i.checked : i.checked) && left && !confirm(`最近 7 天還有 ${left} 個在用舊的方式，現在改會讓它們連不上。確定嗎？`)) { i.checked = !i.checked; return; }
+      await send("PUT", shared ? "devices/shared" : "reporters/strict", {enabled: i.checked, force: true}, "已套用");
+    } else return;
+    loadDevices();
+  };
 }
 async function loadStatus() {
   let s;
