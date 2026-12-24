@@ -185,7 +185,7 @@ class WorkbenchDoc(QObject):
             m = self.catalog.measurer(spec["instrument"])
             traces = [spec["trace"]] if spec.get("trace") else ([m.traces[0]] if m and m.traces else [])
             return Block("measure", instrument=spec["instrument"], traces=traces,
-                         settings=dict(m.defaults) if m else {})
+                         settings=m.defaults_for(m.traces[:1]) if m else {})
         if kind == "save":
             return Block("save")
         if kind == "debg":

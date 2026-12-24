@@ -17,7 +17,7 @@
 
 ## 進行中
 
-- [Lab Control] 主視窗新版面（右上 VNA 即時圖、右下電磁鐵控制＋參數、左下檔案設置、存檔的儀器設定）與頻域 / 時域開關；待上機看過 — @even99322 — claude/project-thread-j98kam
+- [Lab Control] 主視窗新版面（右上 VNA 即時圖、右下電磁鐵控制＋參數、左下檔案設置、存檔的儀器設定）、頻域 / 時域開關、SHFQC+ 時域波形（即時圖「S21 | 時域」）；待上機看過 — @even99322 — claude/project-thread-j98kam
 
 ## 最近完成
 

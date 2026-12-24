@@ -116,7 +116,7 @@ class RecordPanel(QtWidgets.QFrame):
                 m = cat.measurer(b.instrument)
                 g = group(b.instrument, m.label if m else b.instrument)
                 for k, val in self._ordered(b.settings or {}, m):
-                    if val is None or f"{b.instrument}.{k}" in covered:
+                    if val is None or f"{b.instrument}.{k}" in covered or (m and not m.uses(k, b.traces)):
                         continue
                     f = m.field(k) if m else None
                     g.rows.append(Row(m.field_label(k) if m else k, f.unit if f else "", f"{b.id}.settings.{k}",
@@ -208,11 +208,14 @@ class RecordPanel(QtWidgets.QFrame):
             lab.setStyleSheet("color:palette(placeholder-text); font-size:11px;")
             lay.addWidget(lab)
         lay.addStretch(1)
-        pos = self.scroll.verticalScrollBar().value()
+        self._scroll_pos = self.scroll.verticalScrollBar().value()
         self.scroll.setWidget(body)                    # 舊的內容由 QScrollArea 刪除
-        QtCore.QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(pos))
+        QtCore.QTimer.singleShot(0, self._keep_scroll)
         self._load_values()
         self._show_cached()
+
+    def _keep_scroll(self) -> None:
+        self.scroll.verticalScrollBar().setValue(self._scroll_pos)
 
     def _add_group(self, lay: QtWidgets.QVBoxLayout, g: Group) -> None:
         head = QtWidgets.QLabel(g.title)

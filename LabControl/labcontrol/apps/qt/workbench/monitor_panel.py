@@ -588,7 +588,7 @@ class MonitorPanel(QtWidgets.QWidget):
         self.progress.setValue(0)
         vec = next((c for c in ds.channels if c.vector), None)
         self.show_ch = vec.name if vec else None
-        self._restore_traces()
+        self._restore_traces(ds)
         self._setup_axes(ds)
         self._trig_index = None
         self._cool = None                    # 1.0.38 觸發冷卻（新的量測重新開始）
@@ -683,7 +683,8 @@ class MonitorPanel(QtWidgets.QWidget):
             if arr.ndim and arr.size > 1:
                 db = 20 * np.log10(np.abs(arr) + 1e-30)
                 k = int(np.argmin(db))
-                xs = f" @ {self.x[k] / 1e9:.6f} GHz" if self.x is not None and name == self.show_ch and \
+                scale, unit = (1e6, "µs") if getattr(self, "x_unit", "Hz") == "s" else (1e-9, "GHz")
+                xs = f" @ {self.x[k] * scale:.6f} {unit}" if self.x is not None and name == self.show_ch and \
                     len(self.x) == len(db) else ""
                 it.setText(1, f"最低 {db[k]:.2f} dB{xs}")
             else:
@@ -703,7 +704,11 @@ class MonitorPanel(QtWidgets.QWidget):
             data = {n: np.asarray(shot[n]) for n in self.vec_names if n in shot}
             title = "　".join(f"{k} = {v * a.display_scale:.6g} {a.display_unit}"
                              for a in getattr(self, "axes", []) for k, v in setpoints.items() if k == a.name)
-            self.traces.update_data(title, self.x, data, getattr(self, "x_unit", "Hz"))
+            axes = {c.name: (c.x_values, c.x_unit or "Hz") for c in getattr(ds, "channels", [])
+                    if c.vector and c.x_values is not None}          # 同時量 S21 與時域波形：橫軸不一樣
+            if len({u for _x, u in axes.values()}) < 2:
+                axes = None
+            self.traces.update_data(title, self.x, data, getattr(self, "x_unit", "Hz"), axes)
             if self._trig_spec is not None and not self._ovl:
                 self._draw_overlays()
         y = self._heat_fn()(np.asarray(shot[self.show_ch]))
@@ -789,7 +794,7 @@ class MonitorPanel(QtWidgets.QWidget):
 
         return _UIState()
 
-    def _restore_traces(self) -> None:
+    def _restore_traces(self, ds=None) -> None:
         """量測開始：trace 的來源是這次的量測通道；上次的排法（同名通道）照用。"""
         names = list(self.vec_names)
         self.traces.set_sources(names)
@@ -798,7 +803,8 @@ class MonitorPanel(QtWidgets.QWidget):
         groups = normalize_groups([g for g in groups if g])
         if not groups and self.show_ch:
             cur = self.traces.views
-            fmts = [key_fmt(k) for k in cur] or ["db"]
+            vec = next((c for c in getattr(ds, "channels", []) if c.name == self.show_ch), None)
+            fmts = ["lin"] if vec is not None and vec.x_unit == "s" else [key_fmt(k) for k in cur] or ["db"]
             groups = [[tkey(self.show_ch, fmts[0])]] + [[tkey(self.show_ch, f)] for f in fmts[1:]]
         if groups:
             self.traces.set_groups(groups)

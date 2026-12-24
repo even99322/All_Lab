@@ -743,20 +743,37 @@ class TracePlots(QtWidgets.QWidget):
         finally:
             self._syncing = False
 
-    def update_data(self, tr: str, x, data, unit: str) -> None:
-        """data = {來源: 複數陣列}（或單一陣列）。"""
-        self.last = (tr, x, data, unit)
+    def update_data(self, tr: str, x, data, unit: str, axes: Optional[Dict[str, tuple]] = None) -> None:
+        """data = {來源: 複數陣列}（或單一陣列）。
+
+        axes = {來源: (x, 單位)}：橫軸跟別人不同的來源（同時量 S21 與時域波形）。每張圖用自己那幾條 trace 的橫軸；
+        一張圖裡混了頻率和時間 → 分成兩張。"""
+        self.last = (tr, x, data, unit, axes)
+        if axes:
+            split = []
+            for g in self.groups:
+                by: Dict[str, List[str]] = {}
+                for k in g:
+                    by.setdefault(axes.get(key_src(k), (x, unit))[1], []).append(k)
+                split += by.values()
+            if len(split) != len(self.groups):
+                self.set_groups(split, emit=True)              # 會用 self.last 再畫一次
+                return
         m = self.math
         for g in self.groups:
             c = self._cell(g)
             c.canvas.x_is_freq = m.fx is None
-            c.canvas.update_data(tr, x, data, unit)
+            cx, cu = x, unit
+            if axes:
+                cx, cu = axes.get(key_src(g[0]), (x, unit))
+            c.canvas.update_data(tr, cx, data, cu)
             own = ", ".join(dict.fromkeys(key_src(k) for k in g if key_src(k)))
             head = own if (tr or "") == ", ".join(self.sources_used()) else "　".join(x for x in (own, tr or "") if x)
             c.set_title((head or tr or "") + (f"　·　{self.math_text()}" if m.active else ""))
             polar = any(is_polar(k) for k in g)
             if m.fx is not None and not polar:
-                c.canvas.plot.setLabel("bottom", f"x = {m.x_text}（x = 頻率 Hz）", units="")
+                what = "時間 s" if cu == "s" else "頻率 Hz"
+                c.canvas.plot.setLabel("bottom", f"x = {m.x_text}（x = {what}）", units="")
             if len(g) == 1 and not polar:
                 y0 = FORMATS[key_fmt(g[0])][1]
                 c.canvas.plot.setLabel("left", f"y = {m.y_text}（y = {y0}）" if m.fy is not None else y0)

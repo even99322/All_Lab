@@ -365,9 +365,19 @@ def _q(v: Any) -> str:
     return f"{num:.10g}" + (" " + " ".join(parts[1:]) if len(parts) > 1 else "")
 
 
-def measure_details(st: Dict[str, Any], kind: str) -> List[str]:
+def wave_details(st: Dict[str, Any]) -> List[str]:
+    """量時域波形的方塊：載波頻率、脈衝與記錄長度、解析度、平均、功率。"""
+    def q(key: str) -> str:
+        return _q(st[key]).replace(" us", " µs") if key in st else "儀器目前值"
+    return [f"載波 {q('center_freq')} · {q('power')}", f"脈衝 {q('pulse_length')} · 記錄 {q('record_length')}",
+            f"每點 {q('time_step')} · 平均 {q('shots')} 次"]
+
+
+def measure_details(st: Dict[str, Any], kind: str, traces: Any = (), time_traces: Any = ()) -> List[str]:
     """流程圖上量測方塊的設定（0.0.28）：頻率、點數、IF 頻寬、平均、功率。
     沒有在方塊裡設定的項目 = 量測時用儀器當時的值 → 用「⚠ … 用儀器目前值」提醒，免得忘了改。"""
+    if traces and set(traces) <= set(time_traces):
+        return wave_details(st)
     if not any(k in st for k in ("start_freq", "stop_freq", "center_freq", "span", "points", "if_bw")) \
             and kind not in ("vna", ""):
         return []
@@ -439,7 +449,7 @@ def describe(doc: WorkbenchDoc, nid: str, b: Optional[Block]) -> Tuple[str, str,
     if b.kind == "measure":
         m = cat.measurer(b.instrument)
         sub = f"{m.short if m else b.instrument} · {'/'.join(b.traces) or '—'}"
-        detail = measure_details(b.settings or {}, (m.kind if m else "") or "")
+        detail = measure_details(b.settings or {}, (m.kind if m else "") or "", b.traces, m.time_traces if m else ())
         return (m.head if m else "量測"), "\n".join([sub, *detail]), "量測", ((m.kind or "measure") if m else "measure")
     if b.kind == "debg":
         return "去背", f"主數據 ÷ 背景 → *{b.suffix or '_debg'}\n" + (f"存到 {b.dest}" if b.dest else "存在數據旁邊"), \

@@ -266,7 +266,7 @@ class TraceCanvas(QtWidgets.QWidget):
         else:
             self.vb.setAspectLocked(False)
             self._smith_grid(False)
-            self.plot.setLabel("bottom", "頻率", units=unit or "Hz")
+            self.plot.setLabel("bottom", "時間" if unit == "s" else "頻率", units=unit or "Hz")
         self._update_markers()
 
     def clear(self) -> None:
@@ -399,7 +399,9 @@ class TraceCanvas(QtWidgets.QWidget):
                 else:
                     u = self.unit_fn(k)
                     parts.append(f"{self.short_fn(k)} <b>{v:.5g}</b>{(' ' + u) if u else ''}")
-            where = f"{mv['freq'] / 1e9:.6f} GHz" if getattr(self, "x_is_freq", True) else f"x = {mv['freq']:.6g}"
+            where = f"x = {mv['freq']:.6g}" if not getattr(self, "x_is_freq", True) else \
+                f"{mv['freq'] * 1e6:.6g} µs" if self.last is not None and self.last[3] == "s" else \
+                f"{mv['freq'] / 1e9:.6f} GHz"
             rows.append(f"<span style='color:{mv['color']}'><b>{mv['name']}</b></span> "
                         f"{where}　" + "　".join(parts))
         self.readout.setText("<br>".join(rows))

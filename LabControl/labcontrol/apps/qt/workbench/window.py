@@ -265,6 +265,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.setCentralWidget(wrap)
         self._toolbar()
         self._show_domain()
+        self.live.vna.mode_changed.connect(self._show_live_note)      # SHFQC+ 的「S21 | 時域」
         self.live.set_docked(True)
         self.live.vna.set_auto(bool(setting("live.auto_read", True)))
         self.status = QtWidgets.QLabel()
@@ -636,8 +637,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
                 first = default_template()
                 first = adapt_template(first, self.doc.catalog, key) if first is not None else None
                 self.doc.replace_scheme(first or Scheme("新量測方案"))
-        self._show_domain()
         self.live.set_kind(self.domain.kind)
+        self._show_domain()
         self.flow.view.fit_all()
         self.live.vna.ui.save(domain=key)
         if first is not None and project:                    # 有選專案：開那個專案自己的版本
@@ -651,7 +652,10 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         dev = self.domain.device
         for panel, title in ((self.plot_panel, f"{dev} 即時量測"), (self.param_panel, f"{dev} 參數設置")):
             panel.findChild(QtWidgets.QLabel, "paneltitle").setText(title)
-        self.plot_panel.findChild(QtWidgets.QLabel, "panelsub").setText(self.domain.live_note)
+        self._show_live_note()
+
+    def _show_live_note(self) -> None:
+        self.plot_panel.findChild(QtWidgets.QLabel, "panelsub").setText(self.live.vna.note())
 
     def domain_template(self, key: str) -> Optional[Scheme]:
         """範本在目前領域的版本；時域但這台沒有 SHFQC+ → 提示並回傳 None。"""
