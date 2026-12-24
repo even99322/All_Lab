@@ -17,10 +17,11 @@
 
 ## 進行中
 
-- [Hub 1.0.82 / QELApp 0.3.12 / HFSS 工具 3.9.6] 每台量測電腦自己的 token、回報要核准、控制代理專用密鑰、電腦瀏覽器改用桌面版、PR 自動跑 Hub 測試 — @even99322 — claude/project-thread-kntb3y
+- [QELApp] 結束程式時，還沒回來的背景結果不再碰已經刪掉的畫面（偶爾中止）；隨下一版發佈 — @even99322 — claude/project-thread-kntb3y
 
 ## 最近完成
 
+- [Hub 1.0.82 / QELApp 0.3.12 / HFSS 工具 3.9.6] 每台量測電腦自己的 token、回報要核准、控制代理專用密鑰、電腦瀏覽器改用桌面版、PR 自動跑 Hub 測試 — @even99322 — PR #65；待 NAS 更新
 - [Lab Control] 1.0.44：主視窗新版面、頻域 / 時域開關、SHFQC+ 時域波形與頻譜、SG 同步脈衝、衰減與零點判讀、整批分析、新手教學；修正 SHFQC+ 合成器步進為 200 MHz；待上機驗證 — @even99322 — PR #63
 - [Lab Control] 1.0.43：SHFQC+ 實機 driver（像 VNA 一樣量 S21、SG 通道連續波），新增 zhinst 25.4.0；待上機驗證 — @even99322
 - [Hub 1.0.81 / QELApp 0.3.11] 3D 列印目標溫度與加熱時間、G-code 層高與總高度、SD 卡檔案分析 — @even99322
