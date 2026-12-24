@@ -14,6 +14,8 @@
     去背方塊                              → config.debg（主數據 ÷ 背景，存成 *_debg，1.0.2）
     第 2 個以後的 Data 方塊                → output.extra[]（各自的檔名、格式、分檔層數）
     set 方塊「電流異步」（交錯電磁鐵組）     → 軸步進 = step/2，setup 設定交錯網格（每台步進、原點）
+    人工步驟方塊（1.0.45）                  → run.steps[]（Runner 走到那裡停下來等人）；當迴圈用時另外多一個掃描軸
+    手動參數（scheme.manual）               → config.manual（跟著每個檔存）
     wait 方塊                             → 加到所在迴圈的 settle（最外層 → 開始前等待）
 """
 from __future__ import annotations
@@ -106,6 +108,38 @@ def repeat_count(b: Block) -> int:
         return 0
 
 
+def step_name(b: Block) -> str:
+    """人工步驟調的是什麼（YIG 高度…）。當迴圈用一定要有名字；單純停下來等可以沒有。"""
+    return b.axis_name or ("手動參數" if b.is_loop else "")
+
+
+def loop_name(lp: "LoopInfo") -> str:
+    """說明文字裡怎麼稱呼這個迴圈。"""
+    return lp.axis_name if lp.target.group in ("manual", "repeat") else lp.target.short
+
+
+def _number(v: Any) -> Any:
+    """手動填的值：看得出是數字就存數字，不然存文字（樣品編號…）。"""
+    try:
+        x = float(str(v).strip())
+    except (TypeError, ValueError):
+        return str(v or "").strip()
+    return x if math.isfinite(x) else str(v).strip()
+
+
+def manual_values(items: List[Dict[str, Any]], skip=()) -> List[Dict[str, Any]]:
+    """方案的手動參數 → 存檔用（沒名字或沒填的不存；skip：已經由人工步驟記錄的名稱）。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    for m in items or []:
+        name, value = str(m.get("name") or "").strip(), _number(m.get("value"))
+        if not name or value == "" or name in skip:
+            continue
+        out[name] = {"name": name, "value": value, "unit": str(m.get("unit") or "").strip()}
+        if str(m.get("note") or "").strip():
+            out[name]["note"] = str(m["note"]).strip()
+    return list(out.values())
+
+
 def _seconds(v: Any) -> float:
     if v in (None, ""):
         return 0.0
@@ -174,6 +208,11 @@ def block_caption(b: Block, cat: Catalog) -> str:
     if b.kind == "set":
         t = cat.target(b.target)
         name = t.short if t else (b.target or "（未選目標）")
+        if t is not None and t.group == "manual":
+            name = step_name(b)
+            if not b.is_loop:
+                goal = f"{name} = {_fmt(b.value)} {b.unit}".strip() if name and b.value is not None else name
+                return f"人工步驟：{goal or b.prompt or '停下來等人'}"
         if b.is_loop:
             step = f"{b.points} 點" if b.points else f"步進 {_fmt(b.step)}"
             if b.interleave:
@@ -296,7 +335,7 @@ def compile_scheme(scheme: Scheme, cat: Catalog) -> CompileResult:
     if not stages and debg is None:
         return _compile_stage(scheme, cat)
     sub = Scheme(name=scheme.name, blocks=main, snake=scheme.snake, run=dict(scheme.run), hooks=list(scheme.hooks),
-                 output=dict(scheme.output), notes=scheme.notes, template=scheme.template)
+                 output=dict(scheme.output), notes=scheme.notes, template=scheme.template, manual=scheme.manual)
     res = _compile_stage(sub, cat)
     for nid in scheme.loose_ids:
         res.issues.append(Issue("warning", "這個節點沒有接到流程上（從「開始」連不到），不會執行", nid))
@@ -314,7 +353,8 @@ def compile_scheme(scheme: Scheme, cat: Catalog) -> CompileResult:
         out["file_name"] = name
         if sv is not None:
             out["formats"] = list(sv.formats) or list(scheme.output.get("formats") or ["netcdf"])
-        bg = Scheme(name=f"{scheme.name}（背景）", blocks=list(blocks), run=dict(scheme.run), output=out)
+        bg = Scheme(name=f"{scheme.name}（背景）", blocks=list(blocks), run=dict(scheme.run), output=out,
+                    manual=scheme.manual)
         pr = _compile_stage(bg, cat)
         for it in pr.issues:
             if it.level in ("error", "warning"):
@@ -421,6 +461,7 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
     # ---- 迴圈 → 掃描軸 ----
     swept_refs = set()
     names_seen: Dict[str, str] = {}
+    steps: List[Dict[str, Any]] = []             # 1.0.45：人工步驟
     for b in chain:
         t = cat.target(b.target)
         if t is None:
@@ -471,12 +512,17 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
         if t.limits and (ax.values.min() < t.limits[0] - 1e-15 or ax.values.max() > t.limits[1] + 1e-15):
             err(f"範圍超出 {t.short} 的安全上下限 [{t.limits[0] * ax.display_scale:g}, "
                 f"{t.limits[1] * ax.display_scale:g}] {ax.display_unit}", b)
-        name = b.axis_name or default_axis_name(t)
+        name = step_name(b) if t.group == "manual" else b.axis_name or default_axis_name(t)
         if name in names_seen:
             err(f"資料軸名稱重複：{name}", b)
         names_seen[name] = b.id
         settle = float(b.settle or 0) + sum(float(c.seconds or 0) for c in b.children if c.kind == "wait")
-        swept_refs.add(t.ref)
+        if t.group == "manual":
+            k = len(res.loops)
+            steps.append({"id": b.id, "name": name, "unit": b.unit, "prompt": b.prompt, "depth": k + 1, "axis": k,
+                          "channel": f"{name}（實際）" if k else "", "settle": settle})
+        else:
+            swept_refs.add(t.ref)
         res.loops.append(LoopInfo(b, t, name, ax.values, ax.display_unit, ax.display_scale, settle))
     delay = _seconds(scheme.run.get("point_delay"))
     if delay and res.loops:   # Labber「Delay between step and measure」：最內圈每一點至少等這麼久
@@ -493,6 +539,17 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
             continue
         if t.group == "repeat":
             err("「重複 N 次」要當迴圈用：把要重複的方塊接在它後面、包進括號", b)
+            continue
+        if t.group == "manual":
+            depth, name = len(scheme.ancestors(b.id)), step_name(b)
+            if name and name in names_seen:
+                err(f"資料軸名稱重複：{name}", b)
+            names_seen[name] = b.id
+            if measures and order[b.id] > max(order[m.id] for m in measures):
+                warn("人工步驟放在量測後面：會改成在量測之前停下來。要在量測前調整，把它接到量測方塊前面", b)
+            steps.append({"id": b.id, "name": name, "unit": b.unit, "value": b.value, "prompt": b.prompt,
+                          "depth": depth, "axis": None, "channel": name if depth else "",
+                          "settle": float(b.settle or 0)})
             continue
         if b.value is None:
             err("請填設定值", b)
@@ -604,6 +661,11 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
                 resets.append((lp, span / rate, outer - 1))
     res.est_breakdown = {"量測": t_meas, "等待": t_settle + settle_first, "內圈回到起點（斜坡）": t_reset}
     res.est_seconds = sum(res.est_breakdown.values())
+    if steps:
+        _check_steps(res, steps, {t for m in measures for t in m.traces})
+        # 每一筆量測夠快才邊等邊量（調的人看得到曲線）；太慢的話按「繼續」要等很久
+        quick = t_meas / max(res.total_points, 1) <= STEP_PREVIEW_S
+        steps = [{**s, "preview": quick} for s in sorted(steps, key=lambda s: s["depth"])]
     for lp, each, count in resets:
         if each * count > 0.2 * max(res.est_seconds, 1e-9):
             info(f"{lp.axis_name}每圈結束要斜坡回起點約 {each:.0f} s（共 {count} 次，約 {format_duration(each * count)}）；"
@@ -629,6 +691,8 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
             continue
         d = _axis_dict(lp.block, lp.target)
         d.update(name=lp.axis_name, settle=lp.settle)
+        if lp.target.group == "manual":
+            d["target"] = ""                     # 不設定儀器：Runner 停下來等人調
         sweep.append(d)
     park = {}
     for lp in res.loops:     # Labber「After last step」：每一軸各自設定
@@ -678,10 +742,35 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
         run["settle_first"] = settle_first
     if any(v != "start" for v in park.values()):
         run["park"] = park
+    if steps:
+        run["steps"] = steps
     res.config = {"name": scheme.name, "procedure": {"type": "trace_sweep", "readouts": readouts},
                   "setup": setup, "sweep": sweep, "snake": scheme.snake, "run": run,
                   "hooks": list(scheme.hooks), "output": output, "scheme": scheme.to_dict()}
+    manual = manual_values(scheme.manual, {s["name"] for s in steps})
+    if manual:
+        res.config["manual"] = manual
     return res
+
+
+#: 等人調的時候邊等邊量：一筆預估超過這麼多秒就不量（s）
+STEP_PREVIEW_S = 15.0
+
+
+def _check_steps(res: CompileResult, steps: List[Dict[str, Any]], traces: set) -> None:
+    """人工步驟：名稱不能跟量測通道撞在一起；算出總共要停幾次。"""
+    ns = [lp.n for lp in res.loops]
+    total = 0
+    for s in steps:
+        if s["name"] in traces:
+            res.issues.append(Issue("error", f"人工步驟的名稱 {s['name']} 跟量測通道一樣，請換一個", s["id"]))
+        count = int(np.prod(ns[:s["depth"]])) if s["depth"] else 1
+        total += count
+        k = s["axis"]
+        if k:
+            res.issues.append(Issue("warning", f"{s['name']}要人調，卻不在最外圈：外圈每走一步都要從頭調一次，"
+                                               f"共 {count} 次。放到最外圈只要調 {ns[k]} 次", s["id"]))
+    res.issues.append(Issue("info", f"量測中會停下來 {total} 次等人調整；預估時間不含這些等待"))
 
 
 def _check_waveforms(measures, cat, loops, setup, err, warn) -> None:

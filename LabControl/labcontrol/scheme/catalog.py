@@ -20,6 +20,8 @@ from ..settings import setting
 
 #: 「重複 N 次」方塊的目標（set 方塊 + sweep 模式；points = 次數）
 REPEAT = "__repeat__"
+#: 1.0.45：人工步驟（set 方塊）：fixed = 停下來等人調好再繼續；sweep = 手動掃描軸，每一步停下來等人調到那個值
+MANUAL = "__manual__"
 
 
 @dataclass
@@ -27,7 +29,7 @@ class Target:
     ref: str
     label: str
     short: str
-    group: str                      # magnet | source | param | repeat
+    group: str                      # magnet | source | param | manual | repeat
     unit: str                       # 預設顯示單位
     kind_label: str                 # 流程圖方塊標題
     limits: Optional[Tuple[float, float]] = None   # SI
@@ -151,6 +153,8 @@ def build_catalog(station: Station) -> Catalog:
                                           dict(inst.TRACE_LABELS), list(inst.POWER_TRACES)))
     # 1.0.31：「重複 N 次」——不設定任何儀器的迴圈（資料多一個「重複」軸：第 1…N 次）
     cat.targets.append(Target(REPEAT, "重複 N 次", "重複", "repeat", "", "重複"))
-    order = {"magnet": 0, "source": 1, "param": 2, "repeat": 3}
+    # 1.0.45：人工步驟——儀器調不到的參數（YIG 高度、相移器…）停下來等人調
+    cat.targets.append(Target(MANUAL, "人工步驟（停下來等人調）", "人工步驟", "manual", "", "人工步驟"))
+    order = {"magnet": 0, "source": 1, "param": 2, "manual": 3, "repeat": 4}
     cat.targets.sort(key=lambda t: order[t.group])
     return cat

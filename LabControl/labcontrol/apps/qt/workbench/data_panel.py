@@ -21,7 +21,7 @@ from ....data.dataset import AxisSpec
 from ....measure.experiment import split_name
 from ....measure.segments import segment_label
 from ....scheme import background as bgmod
-from ....scheme.compile import norm_formats, split_stages
+from ....scheme.compile import loop_name, norm_formats, split_stages
 from ....settings import setting
 from .doc import WorkbenchDoc
 
@@ -174,10 +174,10 @@ class DataPanel(QtWidgets.QWidget):
         role, depth, name = self.role_of(b)
         loops = self.doc.result.loops[:depth] if role != "background" else []
         if role == "main":
-            what = ("每次" + "、".join(lp.target.short for lp in loops) + "走一步存一個檔") if loops else "整個量測存成一個檔"
+            what = ("每次" + "、".join(loop_name(lp) for lp in loops) + "走一步存一個檔") if loops else "整個量測存成一個檔"
             text = f"主要 Data：{what}。檔名與格式在「檔案」分頁。"
         elif role == "extra":
-            text = "額外的 Data：" + (("每次" + "、".join(lp.target.short for lp in loops) + "走一步存一個檔")
+            text = "額外的 Data：" + (("每次" + "、".join(loop_name(lp) for lp in loops) + "走一步存一個檔")
                                      if loops else "整個量測再存一個檔")
         else:
             text = "背景 Data：主量測完成後量一次背景，存成一個檔（去背用）。"

@@ -104,6 +104,10 @@ class HDF5Writer(Writer):
                 self._resize(self._f, len(dataset))
                 for i, r in enumerate(dataset.records):
                     self._f["selected"][i] = r.selected if r.selected >= 0 else len(r.shots) + r.selected
+                if dataset.metadata.get("manual_steps"):       # 1.0.45：人工步驟填的實際值是量測中才知道的
+                    for k, a in enumerate(dataset.axes):
+                        self._f["axes"][str(k)][...] = np.asarray(a.values, dtype=float)
+                    self._f.attrs["metadata"] = dumps(dataset.metadata)
             self._f.attrs["complete"] = status == "finished"
             self._f.attrs["status"] = status
         finally:

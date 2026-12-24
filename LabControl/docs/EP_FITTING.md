@@ -11,7 +11,9 @@
 > （`test_vendored_copy_matches_lablogviewer` 會檢查兩邊一致）。不要直接改 `analysis/ep/cpaep/` 裡的檔案。
 >
 > 1.0.37–1.0.39 的 |S|² = A·|f − f0|ⁿ + C 擬合（`power.fit_power`）留著給測試與離線比較，畫面不再用。
-> 下面的完整零點 / pole 核心（M1）留在 `labcontrol/analysis/ep/` 並有測試，但還沒接上畫面。
+> 下面的完整零點 / pole 核心（M1）在 `labcontrol/analysis/ep/`。1.0.45 起，自由 2/2 與 1/1 擬合（FIT-01）經
+> `labcontrol/analysis/zeros.py` 接上 VNA 即時圖的「零點擬合」與整批分析：用算式微分（`exact=True`），一條約 0.05 秒；
+> 循環器漏訊先由 `labcontrol/analysis/leak.py` 扣掉。`analyze_frame()` 的狀態判定、完整校驗還沒接上畫面。
 
 依《VNA 即時複數擬合與手動 YIG 高度調參 技術報告 v1.0（2026-12-09）》實作。這份文件說明程式在哪、怎麼用、
 跟報告與現有 driver / schema 的差異，以及驗收結果與未完成項目。

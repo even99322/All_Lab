@@ -189,6 +189,7 @@ def is_shfqc(info: Dict[str, Any]) -> bool:
 class VNAPanel(QtWidgets.QWidget):
     message = pyqtSignal(str)
     mode_changed = pyqtSignal()              # 換了儀器種類或「S21 | 時域 | 頻譜」（標題旁的說明跟著換）
+    shown: Optional[Dict[str, Any]] = None   # 圖上畫的（VNA：扣掉漏訊的）；last 是儀器讀到的
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -433,12 +434,20 @@ class VNAPanel(QtWidgets.QWidget):
         self.refs = WaveReference(self._redraw, self.message.emit, self)
         self.pulse_read = PulseRead(self.refs, self)
         self.comb = CombRead(self.plots, self._setting, self)
+        from .ep_tools import FourTool, LeakTool, ZeroRead
+
+        self.leak = LeakTool(lambda sp, n, ok, fail: self.measure_background([], sp, n, ok, fail), self.trace, self.message.emit, self)
+        self.leak.changed.connect(self._leak_changed)
+        self.zero = ZeroRead(self.plots, self._zero_source, lambda: self.current_provider() if self.current_provider else [], self)
+        self.four = FourTool(lambda: list((self.port_info.get(self.name or "") or {}).get("sparams") or SPARAMS),
+                             lambda: self.read_trace() if not self.cont.isChecked() else None, self)
         self._sig_keys: List[str] = []                   # 每讀一條時域波形一起讀的設定（參考、脈衝判讀要用）
         self._now: Dict[str, Any] = {}                   # 最近一條量的時候的設定（SI）
         self.refs.button.hide()
         for tool in (self.decay, self.pulse_read, self.comb):
             tool.set_available(False)
-        for b in (self.comb.button, self.decay.button, self.pulse_read.button, self.refs.button):
+        for b in (self.four.button, self.leak.button, self.zero.button,
+                  self.comb.button, self.decay.button, self.pulse_read.button, self.refs.button):
             fit_row.insertWidget(self.b_fit_slot, b)
         self.points = QtWidgets.QCheckBox("數據點")
         self.points.setToolTip("在曲線上加畫每個量測點")
@@ -447,6 +456,7 @@ class VNAPanel(QtWidgets.QWidget):
         row.addWidget(self.points)
         row.addStretch(1)
         bl.addWidget(self.view_bar)
+        bl.addWidget(self.zero.row)
         bl.addWidget(self.pulse_read.row)
         bl.addWidget(self.decay.row)
         bl.addWidget(self.comb.row)
@@ -583,6 +593,8 @@ class VNAPanel(QtWidgets.QWidget):
             self.params_box.show()
         self.b_tools.setVisible(on)
         self.rf_state.setVisible(on)
+        self.interval_label.setVisible(not on)           # 這一排按鈕多，省一點寬度
+        self.b_plotwin.setText("⧉" if on else "⧉ 曲線視窗")
         self.speed_hint.setVisible(not on)
         self._tools_visible()
         self._cols = 0
@@ -653,7 +665,7 @@ class VNAPanel(QtWidgets.QWidget):
         self.cont.setChecked(False)
         self._user_off = False
         self._auto_error = ""
-        self.params, self.rf_param, self.over_param, self.last = {}, None, None, None
+        self.params, self.rf_param, self.over_param, self.last, self.shown = {}, None, None, None, None
         self._show_overload("")
         self._build_form()
         saved = self.ui.load()
@@ -672,6 +684,9 @@ class VNAPanel(QtWidgets.QWidget):
         self.pulse_read.set_available(self.is_wave)
         self.decay.set_available(self.is_wave)
         self.comb.set_available(self.is_spec)
+        self.zero.set_available(kind == "vna" or mode == S21)
+        self.leak.button.setVisible(kind == "vna" or mode == S21)
+        self.four.button.setVisible(kind == "vna")
         self._now = {}
         for name, e in (("x_expr", self.x_expr), ("y_expr", self.y_expr)):    # 軸運算：頻率用的算式不能套到時間
             e.setText(str(saved.get(self._k(name)) or ""))
@@ -979,7 +994,8 @@ class VNAPanel(QtWidgets.QWidget):
             self._ports_bus = st.bus                  # 1.0.10：連線時的掃描 / 伺服器改顯示 → 按鈕跟著變
             self._ports_bridge = QtEventBridge(st.bus, "vna.ports", parent=self)
             self._ports_bridge.on("vna.ports", self._on_ports)
-        self.params, self.last = {}, None
+        self.params, self.last, self.shown = {}, None, None
+        self.leak.forget()
         self.port_info.clear()
         self._detecting.clear()
         self.cont.setChecked(False)
@@ -1033,6 +1049,7 @@ class VNAPanel(QtWidgets.QWidget):
                 self._switch(self.kind, S21)
                 return
         self._apply_ports(name)
+        self.leak.select(name)
         if self.kind == "vna" and name not in self.port_info:   # 自動偵測（每台 VNA 一次；之後按「偵測 port」重新偵測）
             self.detect_ports(quiet=True)
 
@@ -1393,7 +1410,7 @@ class VNAPanel(QtWidgets.QWidget):
         """目前曲線 |S| 最小處的頻率（Hz）；沒有曲線 → None。"""
         if not self.last:
             return None
-        x, data = np.asarray(self.last[1], dtype=float), self.last[2]
+        x, data = np.asarray(self.last[1], dtype=float), self.last[2] if self.shown is None else self.shown
         if isinstance(data, dict):
             k = getattr(getattr(self, "plots", None), "active", "") or ""
             z = data.get(key_src(k)) if k else None
@@ -1467,6 +1484,7 @@ class VNAPanel(QtWidgets.QWidget):
             return
         srcs = self.plots.sources_used() or [self.trace()]
         tr = ", ".join(srcs)
+        srcs = srcs + [n for n in self.four.extra if n not in srcs]
         self._reading = True
         self.b_read.setEnabled(False)
         t0 = time.monotonic()
@@ -1481,7 +1499,7 @@ class VNAPanel(QtWidgets.QWidget):
 
         def ok(res):
             done()
-            if gen != self._gen:
+            if gen != self._gen or self.busy:            # 讀到一半開始量測：之後畫的是量測讀到的曲線
                 return
             dt = time.monotonic() - t0
             (x, data, unit), rf_on, over, now = res
@@ -1557,7 +1575,7 @@ class VNAPanel(QtWidgets.QWidget):
         run_bg(work, ok, fail)
 
     def _redraw(self) -> None:
-        """畫目前的資料：時域波形先減參考，再更新衰減擬合、脈衝判讀、找梳齒。"""
+        """畫目前的資料：S 參數先扣漏訊、時域波形先減參考，再更新零點擬合、衰減擬合、脈衝判讀、找梳齒。"""
         if self.last is None:
             return
         tr, x, data, unit = self.last
@@ -1565,10 +1583,42 @@ class VNAPanel(QtWidgets.QWidget):
         if self.is_wave and unit == "s" and src and self._now:
             sig = tuple(self._now.get(k) for k in SIG_KEYS)
             data = {**data, src: self.refs.apply(sig, x, data[src])}
+        if unit == "Hz" and not self.is_spec and isinstance(data, dict):
+            self.four.take(x, data)
+            data = self.leak.apply(x, data)
+        self.shown = data
         self.plots.update_data(tr, x, data, unit)
+        self.zero.refresh()
         self.decay.refresh()
         self.pulse_read.refresh()
         self.comb.refresh()
+
+    def _leak_changed(self) -> None:
+        self._redraw()
+        from .ep_window import active_window
+
+        ep = active_window()
+        if ep is not None:
+            ep._changed()
+
+    def _zero_source(self) -> Optional[tuple]:
+        """零點擬合用哪一條：目前的 trace 的 S 參數。"""
+        if self.last is None or self.last[3] != "Hz" or self.is_spec or not isinstance(self.shown, dict):
+            return None
+        k = self.plots.active
+        name = key_src(k) if k and key_src(k) in self.shown else next(iter(self.shown), "")
+        x, z = np.asarray(self.last[1], float), np.asarray(self.shown.get(name))
+        return (name, x, z, self.leak.covers(name)) if np.iscomplexobj(z) and z.shape == x.shape else None
+
+    def show_shot(self, x: Any, data: Dict[str, Any], unit: str) -> None:
+        """量測中（這裡暫停讀取）：畫量測剛讀到的這一條，零點擬合、四個 S 參數照樣更新。"""
+        need = self.plots.sources_used()
+        if not self.busy or self.is_wave or self.is_spec or unit != "Hz" or not need \
+                or not all(np.shape(data.get(n)) == np.shape(x) for n in need):
+            return
+        self.last = (", ".join(need), x, data, unit)
+        self.rate.setText("量測中的曲線")
+        self._redraw()
 
     def _setting(self, k: str) -> Optional[float]:
         """表單上這個設定的值（SI）；看不懂 → None。"""
@@ -1595,6 +1645,9 @@ class VNAPanel(QtWidgets.QWidget):
         be, name = self.backend, self.name
         if be is None or not name:
             fail("還沒有連上 VNA")
+            return
+        if self.busy:
+            fail("正在量測，等量完再量")
             return
         missing = [k for k, _v in todo if k not in self.params or not self.params[k].get("settable")]
         if missing:

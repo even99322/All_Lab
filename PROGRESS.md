@@ -9,7 +9,7 @@
 | --- | --- |
 | Hub | 1.0.82 |
 | 實驗室網站（QELWebsite） | 0.2.5 |
-| Lab Control | 1.0.44 |
+| Lab Control | 1.0.45 |
 | LabLogViewer | 1.1.2 |
 | HFSS 自動化工具 | 3.9.6 |
 | QEL 流量監看 | 1.0.13（最後一版：裝了桌面版的電腦自己移除） |
@@ -21,6 +21,7 @@
 
 ## 最近完成
 
+- [Lab Control] 1.0.45：VNA 即時零點擬合、循環器漏訊校正、四個 S 參數；手動參數（YIG 高度）跟著檔案、流程圖「✋ 手動掃描 / 人工步驟」；待上機驗證 — @even99322 — claude/project-thread-j98kam
 - [Hub 1.0.82 / QELApp 0.3.12 / HFSS 工具 3.9.6] 每台量測電腦自己的 token、回報要核准、控制代理專用密鑰、電腦瀏覽器改用桌面版、PR 自動跑 Hub 測試 — @even99322 — PR #65；待 NAS 更新
 - [Lab Control] 1.0.44：主視窗新版面、頻域 / 時域開關、SHFQC+ 時域波形與頻譜、SG 同步脈衝、衰減與零點判讀、整批分析、新手教學；修正 SHFQC+ 合成器步進為 200 MHz；待上機驗證 — @even99322 — PR #63
 - [Lab Control] 1.0.43：SHFQC+ 實機 driver（像 VNA 一樣量 S21、SG 通道連續波），新增 zhinst 25.4.0；待上機驗證 — @even99322

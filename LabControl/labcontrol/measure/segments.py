@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import threading
 from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple
 
@@ -90,7 +91,8 @@ def segment_label(axes: Sequence[AxisSpec], split_by: List[str], key: Key, by_in
         if vals.size > 1 and float(np.ptp(vals)) == 0.0:
             parts.append(f"p{i + 1}")
         else:
-            parts.append(f"{format_value(v * a.display_scale, style)}{a.display_unit}")
+            unit = re.sub(r'[\\/:*?"<>|\s]+', "", a.display_unit)       # 手動軸的單位是自己打的，可能有不能當檔名的字
+            parts.append(f"{format_value(v * a.display_scale, style)}{unit}")
     return index, "_".join(parts)
 
 

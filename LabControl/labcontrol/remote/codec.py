@@ -16,7 +16,8 @@ FORWARD = ("run.state", "run.progress", "run.started", "point.shot", "point.comm
            "manual.shots", "run.finished", "run.ramp", "run.hook", "log",
            # 1.0.36：條件觸發（觸發後切到手動步進要讓遠端的監控畫面也勾上）
            "run.manual", "manual.waiting", "manual.loop",
-           "run.trigger", "trigger.eval", "trigger.end", "trigger.config")
+           "run.trigger", "trigger.eval", "trigger.end", "trigger.config",
+           "manual.step")                        # 1.0.45：人工步驟（停下來等人調）
 
 
 def enc_array(a: Any) -> Any:
@@ -80,7 +81,8 @@ def encode_event(topic: str, p: Dict[str, Any], runner=None) -> Optional[Dict[st
                              for c in ds.channels]}
     if topic == "point.shot":
         return {"t": topic, "index": p["index"], "setpoints": p.get("setpoints", {}),
-                "shot": {k: enc_array(v) for k, v in p["shot"].items()}}
+                "shot": {k: enc_array(v) for k, v in p["shot"].items()},
+                **({"preview": True} if p.get("preview") else {})}
     if topic == "point.committed":
         rec = p.get("record")
         return {"t": topic, "index": getattr(rec, "index", p.get("index"))}
@@ -132,6 +134,11 @@ def decode_event(ev: Dict[str, Any], ds: Optional[RemoteDataset]) -> tuple:
         return t, {"run_id": ev.get("run_id"), "dataset": ds}, ds
     if t == "point.shot":
         p["shot"] = {k: dec_array(v) for k, v in ev["shot"].items()}
+    elif t == "manual.step":
+        k, j, v = ev.get("axis"), ev.get("step"), ev.get("value")
+        if ds is not None and k is not None and j is not None and v is not None:
+            for axes in (ds.axes, ds.plan.axes):           # 最外圈調到的實際值，跟節點上的軸一致
+                axes[k].values[j] = v / ds.axes[k].display_scale
     elif t == "run.finished":
         if ds is not None:
             ds._n, ds._summary = ev.get("n", 0), ev.get("summary", "")

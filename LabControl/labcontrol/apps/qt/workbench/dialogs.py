@@ -13,6 +13,7 @@ from PyQt6.QtCore import Qt
 
 from ....core.units import parse_quantity, split_unit
 from ....scheme import Block
+from ....scheme.catalog import MANUAL, REPEAT
 from ....scheme.compile import default_axis_name
 from ....settings import setting
 from .. import theme
@@ -52,10 +53,10 @@ def ispin(lo: int = 0, hi: int = 10_000_000) -> QtWidgets.QSpinBox:
 
 
 def edit_block(parent: QtWidgets.QWidget, doc: WorkbenchDoc, b: Block) -> Optional[Block]:
-    from ....scheme.catalog import REPEAT
-
     if b.kind == "set" and b.target == REPEAT:
         dlg: QtWidgets.QDialog = RepeatDialog(parent, b)
+    elif b.kind == "set" and b.target == MANUAL:
+        dlg = ManualDialog(parent, b)
     elif b.kind == "set":
         dlg = StepDialog(parent, doc, b)
     elif b.kind == "measure":
@@ -155,7 +156,8 @@ class StepDialog(QtWidgets.QDialog):
         f0 = QtWidgets.QFormLayout(g0)
         self.target = QtWidgets.QComboBox()
         for t in doc.catalog.targets:
-            self.target.addItem(t.label, t.ref)
+            if t.ref not in (REPEAT, MANUAL):        # 這兩種有自己的設定視窗
+                self.target.addItem(t.label, t.ref)
         self.target.setCurrentIndex(max(0, self.target.findData(b.target)))
         self.axis_name = QtWidgets.QLineEdit(b.axis_name)
         self.axis_name.setPlaceholderText(default_axis_name(self.t) if self.t else "")
@@ -893,6 +895,131 @@ class RepeatDialog(QtWidgets.QDialog):
         self.b.settle = float(self.settle.value())
         self.b.axis_name = self.name.text().strip()
         return self.b
+
+
+#: 手動參數常用的名稱（可以自己打）與單位
+MANUAL_NAMES = ("YIG 高度", "相位", "角度", "間距", "位置")
+MANUAL_UNITS = ("", "mm", "µm", "deg", "圈")
+
+
+def number_text(v: Any) -> str:
+    return "" if v is None else f"{float(v):.9g}"
+
+
+def read_number(text: str) -> Optional[float]:
+    try:
+        v = float(text.strip())
+    except ValueError:
+        return None
+    return v if np.isfinite(v) else None
+
+
+class ManualDialog(QtWidgets.QDialog):
+    """1.0.45：人工步驟——儀器調不到的東西（YIG 高度、相移器、換樣品），量到那裡停下來等人。
+
+    停一次：迴圈每走到這裡停一次；手動掃描：自己是一個迴圈，每個值停下來等人調到那裡。
+    停下來時量測監控會跳出提示，邊調邊看得到曲線；實際調到多少填進去，跟數據一起存。"""
+
+    def __init__(self, parent, b: Block) -> None:
+        super().__init__(parent)
+        self.b = copy.deepcopy(b)
+        self.setWindowTitle("人工步驟")
+        self.setMinimumWidth(430)
+        lay = QtWidgets.QVBoxLayout(self)
+        self.r_once = QtWidgets.QRadioButton("停下來等人（每走到這裡停一次）")
+        self.r_loop = QtWidgets.QRadioButton("手動掃描（一個一個值調，每個值停一次）")
+        self.r_loop.setObjectName("manualLoop")
+        for w in (self.r_once, self.r_loop):
+            lay.addWidget(w)
+        self.form = form = QtWidgets.QFormLayout()
+        self.name = QtWidgets.QComboBox()
+        self.name.setObjectName("manualName")
+        self.name.setEditable(True)
+        self.name.addItems(MANUAL_NAMES)
+        self.name.setCurrentText(b.axis_name)
+        self.unit = QtWidgets.QComboBox()
+        self.unit.setEditable(True)
+        self.unit.addItems(MANUAL_UNITS)
+        self.unit.setCurrentText(b.unit)
+        self.value = QtWidgets.QLineEdit(number_text(b.value))
+        self.value.setPlaceholderText("可以空白，停下來再填")
+        self.start = QtWidgets.QLineEdit(number_text(b.start))
+        self.stop = QtWidgets.QLineEdit(number_text(b.stop))
+        for w, key in ((self.value, "manualValue"), (self.start, "manualStart"), (self.stop, "manualStop")):
+            w.setObjectName(key)
+        self.points = ispin(1, 100_000)
+        self.points.setValue(b.sweep_values_count() or 5)
+        self.prompt = QtWidgets.QLineEdit(b.prompt)
+        self.prompt.setObjectName("manualPrompt")
+        self.prompt.setPlaceholderText("例如：轉千分尺，調好後手離開桌面")
+        self.settle = dspin(0, 1e6, 3, "s")
+        self.settle.setValue(float(b.settle or 0.0))
+        form.addRow("調什麼", self.name)
+        form.addRow("單位", self.unit)
+        form.addRow("建議值", self.value)
+        form.addRow("起點", self.start)
+        form.addRow("終點", self.stop)
+        form.addRow("幾個值", self.points)
+        form.addRow("提示文字", self.prompt)
+        form.addRow("調好後再等", self.settle)
+        lay.addLayout(form)
+        self.info = QtWidgets.QLabel()
+        self.info.setWordWrap(True)
+        self.info.setProperty("role", "muted")
+        lay.addWidget(self.info)
+        self.bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                             | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addWidget(self.bb)
+        (self.r_loop if b.is_loop else self.r_once).setChecked(True)
+        self.r_loop.toggled.connect(self._changed)
+        self.name.currentTextChanged.connect(self._changed)
+        self.unit.currentTextChanged.connect(self._changed)
+        for w in (self.value, self.start, self.stop):
+            w.textChanged.connect(self._changed)
+        self.points.valueChanged.connect(self._changed)
+        self._changed()
+
+    def _changed(self, *_a) -> None:
+        loop = self.r_loop.isChecked()
+        for w in (self.start, self.stop, self.points):
+            self.form.setRowVisible(w, loop)
+        self.form.setRowVisible(self.value, not loop)
+        name, unit = self.name.currentText().strip(), self.unit.currentText().strip()
+        bad = ""
+        if loop:
+            a, z, n = read_number(self.start.text()), read_number(self.stop.text()), self.points.value()
+            if not name:
+                bad = "請填要調什麼（資料軸的名稱）"
+            elif a is None or z is None:
+                bad = "起點和終點請填數字"
+            else:
+                vals = np.linspace(a, z, n)
+                shown = "、".join(f"{v:.6g}" for v in (vals if n <= 6 else vals[:3])) + \
+                    (f"…{vals[-1]:.6g}" if n > 6 else "")
+                text = (f"{name}：{shown} {unit}，共停 {n} 次。停下來時可以改填實際調到的值，檔案裡的軸就是實際值。"
+                        "放在最外圈最省事。")
+        elif self.value.text().strip() and read_number(self.value.text()) is None:
+            bad = "建議值請填數字，或留空白"
+        elif name:
+            text = f"停下來時填 {name} 實際調到多少，跟數據一起存。"
+        else:
+            text = "只停下來等人，不記錄數值。要記錄的話填「調什麼」。"
+        self.info.setText(theme.span(bad, "err") if bad else text)
+        self.bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setEnabled(not bad)
+
+    def result_block(self) -> Block:
+        b = self.b
+        b.axis_name, b.unit = self.name.currentText().strip(), self.unit.currentText().strip()
+        b.prompt, b.settle = self.prompt.text().strip(), float(self.settle.value())
+        if self.r_loop.isChecked():
+            b.mode, b.value = "sweep", None
+            b.start, b.stop = read_number(self.start.text()), read_number(self.stop.text())
+            b.points, b.step, b.interp = self.points.value(), None, "linear"
+        else:
+            b.mode, b.value = "fixed", read_number(self.value.text())
+        return b
 
 
 class WaitDialog(QtWidgets.QDialog):

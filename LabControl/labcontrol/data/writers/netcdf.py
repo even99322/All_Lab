@@ -15,6 +15,8 @@
 - 變數：每個量測通道一個，維度 = (掃描軸…, x 軸)；複數直接存成複數（需要 ``engine="h5netcdf"``）。
   沒量到的點是 NaN。另外 ``timestamp``（每點時間，Unix 秒）、``retained``（手動保留點）。
 - 點不在格子上（非規則掃描）時，改成一維 ``point`` 維度，各軸的實際設定值當成沿 ``point`` 的座標。
+- 手動參數（YIG 高度、樣品…，1.0.45）：``manual``（一行文字）與 ``manual_<名稱>``（數字或文字，單位在
+  ``manual_<名稱>_units``）。
 - 全域屬性：``schema``、``name``、``created``、``user``、``tags``（逗號分隔）、``project``（論文庫專案名稱）、
   ``project_id``、``comment``、``complete``，以及 ``labcontrol``（JSON：完整量測方案與儀器設定，
   拖回量測模塊可以套用同樣的設定）。
@@ -32,15 +34,24 @@ import numpy as np
 
 from ...core.registry import register_writer
 from ..dataset import Dataset
+from ..manual import manual_items, manual_text
 from .base import Writer
 from .hdf5_native import dumps
 
 SCHEMA = "labcontrol-nc/1"
 
 
+#: 手動參數的名稱多半是中文，變數名只能用英數：常用的換成英文，其他照舊去掉（原本的名稱在 long_name）
+_WORDS = {"手動參數": "manual", "高度": "height", "相位": "phase", "樣品": "sample", "角度": "angle", "位置": "position",
+          "間距": "gap", "距離": "distance", "溫度": "temperature", "實際": "actual"}
+
+
 def var_name(name: str, used: Optional[set] = None) -> str:
     """通道 / 軸名稱 → xarray 變數名（英數與底線；重複時加 _2、_3）。"""
-    n = re.sub(r"[^0-9A-Za-z_]+", "_", str(name or "")).strip("_") or "var"
+    n = str(name or "")
+    for word, en in _WORDS.items():
+        n = n.replace(word, f" {en} ")
+    n = re.sub(r"[^0-9A-Za-z_]+", "_", n).strip("_") or "var"
     if n[0].isdigit():
         n = "v_" + n
     if used is not None:
@@ -161,6 +172,15 @@ class NetCDFWriter(Writer):
                  "complete": int(n >= ds.planned_points),
                  "layout": "grid" if grid is not None else "point",
                  "labcontrol": dumps(md)}
+        manual = manual_items(md)
+        if manual:                               # 1.0.45：ds.attrs["manual_YIG_height"] 直接拿得到數字
+            attrs["manual"] = manual_text(manual)
+            names: set = set()
+            for m in manual:
+                key = "manual_" + var_name(m["name"], names)
+                attrs[key] = m["value"]
+                if m.get("unit"):
+                    attrs[f"{key}_units"] = m["unit"]
         return xr.Dataset(data_vars=data_vars, coords=out_coords, attrs=attrs)
 
     def export(self, dataset: Dataset, path: str | Path) -> Path:

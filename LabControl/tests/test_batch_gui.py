@@ -62,7 +62,8 @@ def test_zeros_over_two_axes(win, tmp_path):  # noqa: F811
     assert "起點 終點 單位" in w.text.text() and not w.busy
     w.band.setText("5.0175 5.0225 GHz")
     w.follow.setText("2 MHz")
-    assert w.options() == {"model": "auto", "band": (pytest.approx(5.0175e9), pytest.approx(5.0225e9)), "follow": pytest.approx(2e6)}
+    assert w.options() == {"model": "auto", "band": (pytest.approx(5.0175e9), pytest.approx(5.0225e9)), "leak": None,
+                           "follow": pytest.approx(2e6)}
     w.run()
     assert pump(lambda: not w.busy) and w.group.count() == 2 and w.group.itemText(1) == "功率 = -10 dBm"
     w.view.setCurrentIndex(1)

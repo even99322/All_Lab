@@ -36,6 +36,7 @@ from ....analysis.ep import MeasurementFrame
 from ....analysis.ep.background import Background, _same_grid, interpolate
 from ....analysis.ep import cpaep_live as cpaep
 from ....analysis.ep.power import deembed
+from ....analysis.leak import LeakCal, LeakError
 from ....paths import lab_path
 
 MAX_FRAMES = 5000
@@ -94,6 +95,17 @@ def load_background_file(path: Path, channel: str = "S21", average: bool = True)
                       note=bg.note), {"file": path.name, "traces": len(frames)}
 
 
+def _without_leak(f: np.ndarray, S: np.ndarray, bg: Background, cal: LeakCal, method: str):
+    """資料與背景都先扣掉循環器漏訊：|S/S_bg| 的底才會到 0（沒扣時谷底被漏訊墊高，n 會偏小）。"""
+    order = np.argsort(f, kind="stable")
+    f, S = f[order], S[order]
+    if f[0] < bg.frequency_Hz[0] or f[-1] > bg.frequency_Hz[-1]:
+        return f, S, bg                                  # 背景範圍不夠：後面會說明原因
+    L = cal.leak(f)
+    b = np.array(bg.S_bg) if _same_grid(f, bg.frequency_Hz) else interpolate(bg, f, method)
+    return f, S - L, Background(f, b - L, source=bg.source, note=bg.note)
+
+
 def analyze(fr: MeasurementFrame, bg: Optional[Background], pre: bool, prm: Dict[str, Any]) -> Dict[str, Any]:
     r: Dict[str, Any] = {"frame_id": fr.frame_id, "I_A": fr.I_node_A, "acquired_at": fr.acquired_at,
                          "input_hash": fr.input_hash(), "params": dict(prm), "fit": None}
@@ -105,6 +117,12 @@ def analyze(fr: MeasurementFrame, bg: Optional[Background], pre: bool, prm: Dict
     if bg is None and not pre:
         r["error"] = "還沒有背景：先「📏 量背景」或從「背景…」選一個（擬合前要去背）"
         return r
+    if prm.get("leak") is not None and bg is not None:
+        try:
+            f, S, bg = _without_leak(f, S, bg, prm["leak"], prm["method"])
+            r["leak"] = True
+        except LeakError as e:
+            r["leak_note"] = f"沒有扣漏訊：{e}"
     ff, Sn, info = deembed(f, S, bg, prm["method"])
     r["bg_info"] = {k: v for k, v in info.items() if k != "flags"}
     if Sn is None:
@@ -538,8 +556,13 @@ class EPWindow(QtWidgets.QMainWindow):
         return None if lo is None and hi is None else (lo, hi)
 
     def _params(self) -> Dict[str, Any]:
-        return {"cfg": self.cfg, "band_Hz": self._band(),
+        return {"cfg": self.cfg, "band_Hz": self._band(), "leak": self._leak(),
                 "method": "polar" if self.interp.currentIndex() == 1 else "cartesian"}
+
+    def _leak(self) -> Optional[LeakCal]:
+        """即時圖上套用中的漏訊校正（校正的是這個通道才用）。"""
+        cal = getattr(getattr(self.vna, "leak", None), "active", None)
+        return cal if cal is not None and cal.parameter == self.channel.currentText() else None
 
     def take_trace(self, name: str, x: Any, data: Dict[str, Any], unit: str = "Hz",
                    then: Optional[Callable[[str], None]] = None) -> bool:
@@ -557,7 +580,7 @@ class EPWindow(QtWidgets.QMainWindow):
             busy = self._busy_fit
             if not busy:
                 self._busy_fit = True
-            bg, pre, prm = self.bg, self.pre_debg, dict(self._prm)
+            bg, pre, prm = self.bg, self.pre_debg, {**self._prm, "leak": self._leak()}
         if busy:                               # 還在擬合上一條（不同步模式才會發生）：這條跳過擬合
             self.skipped += 1
             return False
@@ -654,7 +677,7 @@ class EPWindow(QtWidgets.QMainWindow):
         cur = f"　{self.cur.currentText()} {r['I_A'] * 1e3:.4f} mA" if r.get("I_A") is not None else ""
         bi = r.get("bg_info") or {}
         interp = ""
-        warns = [fit["warning"]] if fit.get("warning") else []
+        warns = ([fit["warning"]] if fit.get("warning") else []) + ([r["leak_note"]] if r.get("leak_note") else [])
         if bi.get("interpolated"):
             ie = bi.get("interp_err")
             interp = (f"（插值：背景間隔 {bi.get('bg_step_Hz', 0) / 1e3:.3g} kHz → 數據 {(bi.get('data_step_Hz') or 0) / 1e3:.3g} kHz"
@@ -676,7 +699,7 @@ class EPWindow(QtWidgets.QMainWindow):
             f"f0 = {fit['f0_Hz'] / 1e9:.6f} GHz　Γ = {fit['Gamma_Hz'] / 1e3:.4g} kHz　s = {fit['sr_Hz'] / 1e3:.4g} kHz"
             f" + i·{fit['q']:.2f}Γ　χ²_red {fit['chi2_red']:.2f}　起點一致 {fit.get('starts', '')}"
             f"　窗口 ±{fit['window_Hz'] / 1e3:.4g} kHz（k = {fit['k']:g}，{fit['points']} 點，間隔 {fit['grid_Hz'] / 1e3:.3g} kHz）"
-            f"　谷底 {fit['min_dB']:.1f} dB　去背{interp}　<span style='color:{theme.ink('#868e96')}'>CPA-EP {fit.get('config_version', '')}"
+            f"　谷底 {fit['min_dB']:.1f} dB　去背{interp}{'　已扣漏訊' if r.get('leak') else ''}　<span style='color:{theme.ink('#868e96')}'>CPA-EP {fit.get('config_version', '')}"
             f"·{cfg_t}　跳過 {self.skipped}</span>{warn}")
 
     def _render(self) -> None:

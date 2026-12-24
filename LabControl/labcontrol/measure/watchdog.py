@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional
 
 log = logging.getLogger(__name__)
 ACTIVITY = ("run.progress", "run.ramp", "point.shot", "point.committed", "run.state", "run.hook", "manual.shots",
-            "manual.waiting", "run.manual")
+            "manual.waiting", "run.manual", "manual.step")
 
 
 def dump_threads(path: Path, title: str = "") -> Path:

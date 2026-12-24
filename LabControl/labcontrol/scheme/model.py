@@ -60,6 +60,7 @@ class Block:
     after: str = "start"                     # 掃完後：start（回第一點）| stay（停在最後）| value（到指定值）
     after_value: Optional[float] = None      # after = value 時的值（顯示單位）
     interleave: bool = False                 # 電流異步（兩台交錯的電磁鐵組）：step = 每台步進，平均每點走 step/2
+    prompt: str = ""                         # 1.0.45：人工步驟停下來時給操作者看的話
     # ---- measure ----
     instrument: str = ""                     # "VNA1"、"SHFQC1"
     traces: List[str] = field(default_factory=list)
@@ -94,7 +95,7 @@ class Block:
 
     _FIELDS = {
         "set": ("target", "mode", "value", "start", "stop", "step", "points", "unit", "settle", "axis_name",
-                "range_mode", "interp", "alternate", "after", "after_value", "interleave"),
+                "range_mode", "interp", "alternate", "after", "after_value", "interleave", "prompt"),
         "measure": ("instrument", "traces", "settings"),
         "save": ("file_name", "formats", "collision", "name_pattern", "label_style"),
         "wait": ("seconds",),
@@ -157,6 +158,8 @@ class Scheme:
     # 1.0.6：「背景＋去背」開關（scheme/background.py）：enabled、sets[{target, value, unit}]、settle、file_name、
     # dest、suffix；主量測完成後把勾選的電源設到背景電流，用主量測相同的儀器設定量一條背景，再去背
     background: Dict[str, Any] = field(default_factory=dict)
+    # 1.0.45：儀器讀不到、手動填的參數（YIG 高度、相位、哪顆樣品…）：[{name, value, unit, note}]，跟著每個檔存
+    manual: List[Dict[str, Any]] = field(default_factory=list)
 
     def sync_from_graph(self) -> None:
         """由節點圖重建方塊樹（編輯器每次修改後呼叫）。"""
@@ -310,7 +313,7 @@ class Scheme:
         return self.wrap(ids, loop)
 
     _SET_FIELDS = ("title", "target", "mode", "value", "start", "stop", "step", "points", "unit", "settle",
-                   "axis_name", "id")
+                   "axis_name", "prompt", "id")
 
     def swap_with_inner(self, bid: str) -> bool:
         """迴圈與它裡面的第一個子迴圈交換巢狀順序（Labber 表格的上下移）。"""
@@ -347,6 +350,8 @@ class Scheme:
             d["template_rev"] = int(self.template_rev)
         if self.background:
             d["background"] = copy.deepcopy(self.background)
+        if self.manual:
+            d["manual"] = copy.deepcopy(self.manual)
         return d
 
     @classmethod
@@ -366,7 +371,8 @@ class Scheme:
                    quick={str(k): int(v) for k, v in (d.get("quick") or {}).items()
                           if isinstance(v, (int, float))},
                    template_rev=int(d.get("template_rev") or 0) if str(d.get("template_rev") or 0).isdigit() else 0,
-                   background=copy.deepcopy(d["background"]) if isinstance(d.get("background"), dict) else {})
+                   background=copy.deepcopy(d["background"]) if isinstance(d.get("background"), dict) else {},
+                   manual=[dict(m) for m in d.get("manual") or [] if isinstance(m, dict)])
 
     def save(self, path: str | Path) -> None:
         import yaml

@@ -591,6 +591,11 @@ class NodeService:
         self._runner().accept(bool(retain))
         return {}
 
+    def cmd_step_done(self, sender, value: Optional[float] = None, step: str = "") -> Dict[str, Any]:
+        """1.0.45：人工步驟調好了。"""
+        self._runner().step_done(value, step)
+        return {}
+
     def cmd_triggers(self, sender, config: Any = None) -> Dict[str, Any]:
         """1.0.36：量測中更換條件觸發（None = 關閉）。"""
         self._runner().set_triggers(config)

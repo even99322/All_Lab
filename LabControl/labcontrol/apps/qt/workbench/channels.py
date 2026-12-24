@@ -15,7 +15,7 @@ from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
 from ....core.station import Station
 from ....core.units import parse_quantity, split_unit
-from ....scheme.catalog import REPEAT
+from ....scheme.catalog import MANUAL, REPEAT
 from ....scheme.compile import target_param_ref
 from ....settings import setting
 from .doc import WorkbenchDoc
@@ -220,6 +220,12 @@ class ChannelPanel(QtWidgets.QWidget):
         g = group("流程", "不屬於任何儀器的流程方塊")
         row(g, "🔁 重複 N 次", "迴圈", {"ref": None, "common": True,
                                      "spec": {"kind": "set", "target": REPEAT, "mode": "sweep"}},
+            kind_color("param").name())
+        row(g, "✋ 人工步驟（停下來等人調）", "停一下", {"ref": None, "common": True,
+                                            "spec": {"kind": "set", "target": MANUAL, "mode": "fixed"}},
+            kind_color("param").name())
+        row(g, "✋ 手動掃描（YIG 高度…）", "迴圈", {"ref": None, "common": True,
+                                          "spec": {"kind": "set", "target": MANUAL, "mode": "sweep"}},
             kind_color("param").name())
         g.setExpanded(True)
         # 配進電磁鐵組的電源：平時（只顯示常用）只看到電磁鐵組；取消「只顯示常用」仍可單獨設定
