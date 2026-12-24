@@ -1,4 +1,4 @@
-"""0.3.8：3D 列印機代連（328 的 P200）；0.3.12：遠端操作與攝影機。
+"""0.3.8：3D 列印機代連（328 的 P200）；0.3.13：遠端操作與攝影機。
 
 P200 用 Wi-Fi 的 UDP 3000 埠收純文字 G-code 指令，一次只讓一台裝置連線（別台在連時回「connected by IP: …」）。
 Hub 設定好「代連電腦」之後，那台電腦的桌面版：
@@ -17,7 +17,7 @@ Hub 設定好「代連電腦」之後，那台電腦的桌面版：
     M28 <檔名>        開新檔 → 一塊一塊送（資料 ＋ 位移 <I ＋ XOR 檢查碼 ＋ 0x83），每塊回 ok 或要求從某個位移重送；M29 結束
     M6030 '<檔名>'    列印；M25 暫停、M24 繼續、M33 停止、M30 <檔名> 刪除、M112 緊急停止
 
-0.3.12 起可以遠端操作（一般 G-code，印表機沒在列印時才能移動）::
+0.3.13 起可以遠端操作（一般 G-code，印表機沒在列印時才能移動）::
 
     G28               歸零（delta 三軸一起回到頂端）
     G90 / G1 X Y Z F  移動：一律換算成絕對座標再送，逾時重送也不會多走，而且每次都檢查範圍
@@ -104,7 +104,7 @@ def parse_status(text: str) -> Dict[str, Any]:
     s.update(done=done, total=total, printing=bool(total and done),
              progress=int(done * 100 / total) if total else 0,
              elapsed_min=int(int(t.group(1)) / 60) if t else 0,
-             # 0.3.12：有檔案在印（含剛開始加熱、還沒有進度的時候）→ 不能移動
+             # 0.3.13：有檔案在印（含剛開始加熱、還沒有進度的時候）→ 不能移動
              active=bool(total and done < total))
     return {k: v for k, v in s.items() if v is not None}
 
@@ -395,7 +395,7 @@ class P200:
         with self.lock:
             self.send("M112")                      # 不等回覆
 
-    # ---- 0.3.12 遠端操作 -------------------------------------------------------------------------
+    # ---- 0.3.13 遠端操作 -------------------------------------------------------------------------
     def home(self, tick: Optional[Callable[[], bool]] = None, timeout: float = 60.0) -> Dict[str, Any]:
         """G28，等到位置不再變。有的韌體馬上回 ok、有的做完才回，兩種都要等。回傳歸零後的狀態。"""
         t0 = time.monotonic()
@@ -854,7 +854,7 @@ class PrinterBridge:
                 mo.forget(homed=True)
                 msg += "；" + c.print_file(name)
             return msg
-        # ---- 0.3.12 遠端操作
+        # ---- 0.3.13 遠端操作
         if op == "home":
             self._idle(c, "歸零")
             mo.forget()

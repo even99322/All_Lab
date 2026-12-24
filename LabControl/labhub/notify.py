@@ -48,7 +48,7 @@ CATS = {
     "netalert": {"label": "流量異常", "desc": "實驗室對外流量超過門檻時（附上當時誰在用；站長）", "default": True},
     # 1.0.70：實驗室網站外面連不到 / 恢復、網域可續約與快到期（只有站長能開）
     "website": {"label": "實驗室網站", "desc": "網站外面連不到、恢復，網域可以續約或快到期時（站長）", "default": True},
-    # 1.0.82：只送給從平台按下列印的那個人
+    # 1.0.83：只送給從平台按下列印的那個人
     "printer": {"label": "3D 列印", "desc": "你從平台開始的列印印完或中途結束時", "default": True},
 }
 OWNER_CATS = ("netalert", "website")
@@ -560,6 +560,9 @@ def _hfss_event(h: Handler) -> None:
         raise HubHTTPError(400, "JSON 格式錯誤") from None
     if not isinstance(b, dict) or not _s(b.get("host"), 64):
         raise HubHTTPError(400, "缺少 host")
+    from .device_routes import check_report                      # 1.0.82：回報憑證
+
+    check_report(h, b, "hfss")
     from .hfss_usage import UsageStore, store as usage_store
 
     host, user = _s(b.get("host"), 64), _s(b.get("user"), 64)

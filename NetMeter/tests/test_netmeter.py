@@ -151,10 +151,11 @@ def test_latest_from_hub_info(monkeypatch):
 
 
 def test_report_tries_hubs_in_order(monkeypatch):
-    calls = []
+    calls, keys = [], set()
 
-    def fake(url, body=None, timeout=8.0):
+    def fake(url, body=None, timeout=8.0, key=""):
         calls.append(url)
+        keys.add(key)
         if "bad" in url:
             raise OSError("refused")
         return {"ok": True}
@@ -163,6 +164,7 @@ def test_report_tries_hubs_in_order(monkeypatch):
     assert used == "http://good:8765" and calls == ["http://bad:1/api/netusage/report", "http://good:8765/api/netusage/report"]
     with pytest.raises(ConnectionError):
         hub.report(["http://bad:1"], {})
+    assert len(keys) == 1 and keys.pop().startswith("r_")          # 每次都帶同一組回報憑證
 
 
 def test_self_test_runs(monkeypatch, capsys):

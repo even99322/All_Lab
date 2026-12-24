@@ -10,7 +10,7 @@ P200 一次只讓一台裝置連線（Wi-Fi，UDP 3000），所以平台由「�
     POST /api/printer/<id>/lease           {take: true|false, force?}（拿 / 放使用權；站長 force 可以搶）
     POST /api/printer/<id>/cmd             {op: refresh|print|pause|resume|stop|delete|estop, name?}
                                            （estop 緊急停止誰都可以按；其他要有使用權）
-                                           1.0.82 遠端操作（代連電腦要桌面版 0.3.12）：home、jog {x?,y?,z?,abs?}、extrude {mm}、
+                                           1.0.83 遠端操作（代連電腦要桌面版 0.3.13）：home、jog {x?,y?,z?,abs?}、extrude {mm}、
                                            temp {nozzle?,bed?}、fan / speed / flow {value}、motors_off、cancel_upload、
                                            gcode {line}（站長）
     PUT  /api/printer/<id>/frame           代連電腦送攝影機畫面（JPEG，只留最新一張在記憶體）
@@ -45,7 +45,7 @@ MAX_FILES = 30
 ANALYZE_MAX = 40 * 1024 * 1024
 FILE_KEEP_S = 3 * 86400
 OPS = ("refresh", "print", "pause", "resume", "stop", "delete", "estop")
-# 1.0.82：遠端操作（P200：噴頭最高 270°C、熱床 100°C、成型 Ø200 × 200 mm）。位置相關的限制由代連電腦依當下狀態檢查
+# 1.0.83：遠端操作（P200：噴頭最高 270°C、熱床 100°C、成型 Ø200 × 200 mm）。位置相關的限制由代連電腦依當下狀態檢查
 REMOTE_OPS = ("home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload")
 LIMITS = {"nozzle": 270, "bed": 100, "radius": 100, "z": 200, "extrude": 50, "extrude_min_temp": 170}
 FRONT_OPS = ("estop", "cancel_upload")     # 插到最前面
@@ -81,7 +81,7 @@ def _number(b: Dict[str, Any], key: str, lo: float, hi: float, what: str) -> flo
 
 
 def remote_args(op: str, b: Dict[str, Any], owner: bool) -> Dict[str, Any]:
-    """1.0.82：檢查遠端操作的參數，只留用得到的。"""
+    """1.0.83：檢查遠端操作的參數，只留用得到的。"""
     L = LIMITS
     if op == "jog":
         out: Dict[str, Any] = {k: _number(b, k, -L["z"], L["z"], "移動距離") for k in ("x", "y", "z") if b.get(k) is not None}
@@ -139,7 +139,7 @@ class PrinterStore:
         self.bridge_seen: Dict[str, float] = {}
         self.temps: Dict[str, List[Any]] = {}           # 1.0.81：最近的溫度（算加熱還要多久）
         self.analyze_tried: Dict[str, float] = {}
-        # 1.0.82
+        # 1.0.83
         self.jobs: Dict[str, Dict[str, Any]] = dict(d.get("jobs") or {})           # 正在印的那一件
         self.history: Dict[str, List[Dict[str, Any]]] = dict(d.get("history") or {})
         self.caps: Dict[str, List[str]] = {}
@@ -280,7 +280,7 @@ class PrinterStore:
         if op != "estop":
             self.need_lease(pid, user, now)
         if op in REMOTE_OPS and op not in self.caps.get(pid, []):
-            raise HubHTTPError(409, "代連電腦還沒連上，或桌面版太舊（遠端操作要 0.3.12 以上）")
+            raise HubHTTPError(409, "代連電腦還沒連上，或桌面版太舊（遠端操作要 0.3.13 以上）")
         c = {"cid": secrets.token_hex(6), "op": op, "by": _s(user.get("display_name") or user.get("username"), 60),
              "user": _s(user.get("username"), 64), "t": now, **{k: v for k, v in args.items() if v is not None}}
         with self.lock:
@@ -461,7 +461,7 @@ class PrinterStore:
                     q.append({"cid": secrets.token_hex(6), "op": "temp", "by": "自動（沒人操作）", "user": "", "t": now,
                               "nozzle": 0, "bed": 0, "auto": True})
                 watched = now < self.wanted.get(pid, 0)
-                # 1.0.82：平台上開始的列印、開著的加熱，沒人看也要繼續顧（印完通知、逾時關加熱）
+                # 1.0.83：平台上開始的列印、開著的加熱，沒人看也要繼續顧（印完通知、逾時關加熱）
                 caring = pid in self.jobs and bool(self.jobs[pid].get("user")) or pid in self.heat_on
                 want = watched or bool(ls) or bool(q) or caring
                 out.append({"id": pid, "ip": p["ip"], "name": p["name"], "want": want,
@@ -764,7 +764,7 @@ def _bridge(h: Handler) -> None:
     b = h._json_body() or {}
     st = store(h)
     out = st.bridge(str(b.get("host") or ""), b, time.time(), h.ip)
-    while st.events:                                   # 1.0.82：印完通知開始列印的那個人
+    while st.events:                                   # 1.0.83：印完通知開始列印的那個人
         e = st.events.pop(0)
         try:
             from .notify import notifier

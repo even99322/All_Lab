@@ -32,7 +32,7 @@ _MOVE = re.compile(rb"^G[01]\b")
 _ZWORD = re.compile(rb"\bZ(-?[\d.]+)")
 _EWORD = re.compile(rb"\bE(-?[\d.]+)")
 MAX_PTS = 4000
-_THUMB = re.compile(rb"^;\s*thumbnail(?:_JPG)?\s+(begin|end)\b")          # 1.0.82：切片軟體放的預覽圖
+_THUMB = re.compile(rb"^;\s*thumbnail(?:_JPG)?\s+(begin|end)\b")          # 1.0.83：切片軟體放的預覽圖
 _FIL_G = re.compile(rb"^;\s*(?:total )?filament used \[g\]\s*[=:]\s*([\d.]+)", re.I)
 _FIL_MM = re.compile(rb"^;\s*(?:total )?filament used \[mm\]\s*[=:]\s*([\d.]+)", re.I)
 _FIL_M = re.compile(rb"^;\s*Filament used:\s*([\d.]+)\s*m\b", re.I)        # Cura

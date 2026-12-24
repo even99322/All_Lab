@@ -10,7 +10,7 @@
 3. 工作進度（``GET /api/platform/console/jobs/<工作>``）→ 轉問控制代理。Hub 自己更新時會重新啟動一下，
    網頁會等它回來再繼續問。
 
-Hub 用自己的裝置 token 呼叫控制代理（兩者是同一個 ``LABHUB_TOKEN``），站長不需要知道它。
+Hub 用 ``data/agent_key`` 的密鑰呼叫控制代理（1.0.82；控制代理還是舊版時用共用的 ``LABHUB_TOKEN``），站長不需要知道它。
 """
 from __future__ import annotations
 
@@ -39,20 +39,47 @@ class ConsoleError(PlatformError):
 
 
 class AgentLink:
-    """Hub → 控制代理（標準函式庫）。"""
+    """Hub → 控制代理（標準函式庫）。
 
-    def __init__(self, url: str, token: Optional[str]) -> None:
+    1.0.82：用 data/agent_key 的密鑰；先用 /api/ping 問控制代理認不認得，不認得（更新途中還是舊版）才用共用 token。"""
+    RETRY_S = 20.0
+
+    def __init__(self, url: str, token: Optional[str], data_dir: Any = None) -> None:
         self.url = (url or "").rstrip("/")
         self.token = token or ""
+        self.data_dir = data_dir
+        self.mode = ""                                      # "key" / "shared"；"" = 還沒連過
+        self._checked = 0.0
+
+    def _headers(self) -> Dict[str, str]:
+        from .devices import agent_key
+
+        key = agent_key(self.data_dir) if self.data_dir is not None else ""
+        if key and self.mode != "key" and time.time() - self._checked > self.RETRY_S:
+            try:
+                p = self._send("GET", "/api/ping", None, 5, {"Authorization": "Bearer " + key, "X-LabHub-From": "hub"})
+                self.mode = "key" if p.get("auth") else "shared"
+                self._checked = time.time()
+            except ConsoleError:
+                pass                                        # 連不到：等一下真正的要求會回報錯誤
+        if key and self.mode == "key":
+            return {"Authorization": "Bearer " + key, "X-LabHub-From": "hub"}
+        return {"Authorization": "Bearer " + self.token} if self.token else {}
 
     def _req(self, method: str, path: str, data: Optional[bytes] = None, timeout: float = 15) -> Any:
         if not self.url:
             raise ConsoleError(503, "沒有設定控制代理網址（LABHUB_AGENT_URL）")
-        req = urllib.request.Request(self.url + path, data=data, method=method)
+        try:
+            return self._send(method, path, data, timeout, self._headers())
+        except ConsoleError as e:
+            if "回應 401" in str(e):                         # 控制代理換過版本 / 密鑰：下次重新確認
+                self.mode, self._checked = "", 0.0
+            raise
+
+    def _send(self, method: str, path: str, data: Optional[bytes], timeout: float, headers: Dict[str, str]) -> Any:
+        req = urllib.request.Request(self.url + path, data=data, method=method, headers=headers)
         if data is not None:
             req.add_header("Content-Type", "application/zip")
-        if self.token:
-            req.add_header("Authorization", "Bearer " + self.token)
         try:
             with _OPENER.open(req, timeout=timeout) as r:
                 return json.loads(r.read().decode("utf-8"))
@@ -82,7 +109,7 @@ class Console:
         self.dir = Path(hub.cfg.data_dir) / "staging"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
-        self.agent = AgentLink(getattr(hub.cfg, "agent_url", ""), hub.cfg.token)
+        self.agent = AgentLink(getattr(hub.cfg, "agent_url", ""), hub.cfg.token, hub.cfg.data_dir)
         try:                                         # 1.0.13：自動從 GitHub 更新 → Hub 啟動時就開始
             if json.loads((self.dir.parent / "github_sync.json").read_text(encoding="utf-8")).get("auto"):
                 _ = self.github

@@ -2,7 +2,7 @@
 #
 #   paperlib               論文庫網站            http://<NAS>:8080
 #   labcontrol-hub         Hub（平台入口、量測中繼、手機看量測 /m）http://<NAS>:8765
-#   labcontrol-hub-agent   控制代理（更新 Hub 與論文庫，Monitor「發佈中心」用）  :8766
+#   labcontrol-hub-agent   控制代理（更新 Hub 與論文庫，平台控制台用；1.0.82 起用 data/agent_key 的密鑰）  :8766
 #   qel-indexer            數據索引（1.0.4）：先算好數據集散地每個檔的資訊與預覽，讀檔程式隔著 VPN 也馬上打開
 #   qel-web                實驗室網站（1.0.67）：對外只開這個  http://<NAS>:8780
 #
@@ -48,7 +48,7 @@ services:
     environment:
       LABHUB_DATA: /data
       LABHUB_RELEASES: /releases
-      LABHUB_TOKEN: "CHANGE_ME"                       # 量測電腦用的裝置 token（各電腦 settings.yaml remote.token 相同）
+      LABHUB_TOKEN: "CHANGE_ME"                       # 共用的裝置 token；1.0.82 起控制台可替每台電腦建立自己的 token，全部換好後在控制台關掉這組
       LABHUB_PAPERLIB_URL: "http://paperlib:8080"     # Hub 連論文庫：同一個專案，用容器名稱
       LABHUB_AGENT_URL: "http://labcontrol-hub-agent:8766"   # 網頁控制台用它更新 Hub 與論文庫（不寫也是這個）
       LABHUB_PAPERLIB_PUBLIC: "http://192.168.50.2:8080,http://100.114.33.20:8080"   # 給瀏覽器開論文（內網、VPN）

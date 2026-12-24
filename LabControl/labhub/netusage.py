@@ -1227,7 +1227,8 @@ class NetUsage:
             self._dirty = True
 
     # ---- 各台裝置（流量監看程式回報）----
-    def report_device(self, b: Dict[str, Any], ip: str = "") -> Dict[str, Any]:
+    def report_device(self, b: Dict[str, Any], ip: str = "", trusted: bool = False) -> Dict[str, Any]:
+        """trusted：站長核准可以代讀路由器的電腦（1.0.82）；其他的只記用量。"""
         did = str(b.get("id") or "")
         if not _ID.match(did):
             raise ValueError("裝置 id 格式錯誤")
@@ -1295,7 +1296,7 @@ class NetUsage:
             self._dirty = True
         from . import netsites                          # 1.0.43：所在實驗室、另一間實驗室的路由器代讀
 
-        extra = netsites.on_report(self, did, b, ip)
+        extra = netsites.on_report(self, did, b, ip, trusted)
         self.save()
         return {"ok": True, "time": now, "today": today.isoformat(), **extra}
 
@@ -1572,7 +1573,7 @@ def _split(days: Dict[str, Any], want) -> Optional[Dict[str, Any]]:
 
 @route("POST", r"/api/netusage/report", auth=False)
 def _report(h: Handler) -> None:
-    """流量監看程式回報（不用登入；只收固定欄位、有長度上限）。"""
+    """流量監看程式回報（不用登入；只收固定欄位、有長度上限）。1.0.82：回報憑證見 devices.py。"""
     try:
         b = json.loads(h._body_bytes(64 * 1024).decode("utf-8") or "{}")
     except ValueError:
@@ -1583,7 +1584,11 @@ def _report(h: Handler) -> None:
         from . import netsites
 
         st = store(h.hub)
-        out = st.report_device(b, netsites.real_ip(h))
+        from .device_routes import check_report
+
+        cred = check_report(h, b, "net")
+        out = st.report_device(b, netsites.real_ip(h), trusted=cred["collector"])
+        out["credential"] = cred["state"]
         try:                                       # 1.0.48：固定 IP 後立刻換（量測中的等量完）
             from . import netreg
 

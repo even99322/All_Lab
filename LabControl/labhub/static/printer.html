@@ -213,7 +213,7 @@ function update(sec, p) {
   put(sec, "exnote", hot ? "換線前先退料，裝好新線再進料。" : `噴頭要先加熱到 ${D.limits.extrude_min_temp}°C 以上。`);
   // 能不能按
   const why = !live ? "印表機沒有連線，先不能操作。" : !p.mine ? (p.lease ? `${esc(p.lease.name || p.lease.user)} 正在使用，現在只能看。` : "按上面的「我要使用」就可以操作。")
-    : old ? "代連電腦的桌面版要更新到 0.3.12 以上，才能移動、控溫。" : active ? "列印中：移動和進退料先鎖住，溫度、風扇、速度可以調。" : !s.homed ? "移動之前請先按「歸零」。噴頭會升到頂端，請確認周圍沒有東西擋住。" : "";
+    : old ? "代連電腦的桌面版要更新到 0.3.13 以上，才能移動、控溫。" : active ? "列印中：移動和進退料先鎖住，溫度、風扇、速度可以調。" : !s.homed ? "移動之前請先按「歸零」。噴頭會升到頂端，請確認周圍沒有東西擋住。" : "";
   put(sec, "lock", why); $('[data-k="lock"]', sec).hidden = !why;
   const can = live && p.mine;
   $$("[data-need]", sec).forEach((e) => {
@@ -233,7 +233,7 @@ function update(sec, p) {
   files(sec, p, st, can, active);
   put(sec, "history", p.history.length ? `<table><thead><tr><th>檔案</th><th>誰</th><th>開始</th><th>花了</th><th>結果</th></tr></thead><tbody>${p.history.map((h) =>
     `<tr><td class="name">${esc(h.file || "（檔名未知）")}</td><td>${esc(h.by || "印表機面板或 PingWifi")}</td><td>${clock(h.t)}</td><td>${hm(h.end - h.t)}</td><td>${RES[h.result] || esc(h.result)}${h.result !== "done" ? "（" + h.progress + "%）" : ""}</td></tr>`).join("")}</tbody></table>`
-    : `<p class="muted">還沒有紀錄。從 Hub 1.0.82 起，印完或停止的列印會記在這裡。</p>`);
+    : `<p class="muted">還沒有紀錄。從 Hub 1.0.83 起，印完或停止的列印會記在這裡。</p>`);
   const arg = (c) => esc(c.name || c.line || (c.op === "jog" ? ["x", "y", "z"].filter((k) => c[k] != null).map((k) => k.toUpperCase() + (c.abs ? "=" : c[k] > 0 ? "+" : "") + c[k]).join(" ") : c.mm != null ? c.mm + " mm" : c.value != null ? c.value + "%" : c.op === "temp" ? [c.nozzle != null ? "噴頭 " + c.nozzle : "", c.bed != null ? "熱床 " + c.bed : ""].filter(Boolean).join("、") : ""));
   put(sec, "cmds", `<table><tbody>${p.queue.map((c) => `<tr><td>等待中　${OPN[c.op] || esc(c.op)} ${arg(c)}</td><td>${esc(c.by)}</td><td></td></tr>`).join("")}${p.results.map((c) =>
     `<tr><td>${c.ok ? "完成" : '<span class="errt">失敗</span>'}　${OPN[c.op] || esc(c.op)} ${arg(c)}</td><td>${esc(c.by)}</td><td class="small ${c.ok ? "muted" : "errt"}">${clock(c.done)}　${esc(c.msg || "")}</td></tr>`).join("") || (p.queue.length ? "" : '<tr><td class="muted">還沒有指令</td></tr>')}</tbody></table>`);

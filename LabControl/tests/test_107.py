@@ -217,7 +217,7 @@ def test_web_pages_need_login_and_share_the_nav(hubsrv):
             return e.headers.get("Location")
 
     assert location("/").startswith("/login")                      # 一律先登入
-    assert location("/get").startswith("/login?next=/get")
+    assert location("/get") is None                                # 1.0.82：下載頁不用登入
     assert location("/data").startswith("/login") and location("/setup").startswith("/login")
     assert _get(base + "/get/info")[0] == 200                       # 程式用的照舊不用登入
     cookie = f"labhub_token={TOKEN}"

@@ -199,6 +199,9 @@ class HubState:
         from .platform import Platform
 
         self.platform = Platform(cfg.data_dir, self.files_dir, cfg.paperlib_url, cfg.paperlib_public)
+        from .devices import DeviceStore                 # 1.0.82：每台電腦自己的憑證
+
+        self.creds = DeviceStore(cfg.data_dir)
         from .console import Console
 
         self.console = Console(self)
@@ -237,6 +240,7 @@ class HubState:
             self.nodes[name] = n
 
     def save(self, force: bool = False) -> None:
+        self.creds.save(force)
         with self.cond:
             if not (self._dirty or force):
                 return
@@ -746,6 +750,7 @@ class Handler(BaseHTTPRequestHandler):
     hub: HubState = None  # type: ignore[assignment]   # 由 make_server 設定
     routes: List[Route] = []
     _principal: Any = False
+    _deny = ""                             # 1.0.82：principal() 是 None 時的原因（給人看的）
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: D401 - 改用 logging
         log.debug("%s %s", self.address_string(), fmt % args)
@@ -898,25 +903,40 @@ class Handler(BaseHTTPRequestHandler):
         c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
         if COOKIE in c:
             return urllib.parse.unquote(c[COOKIE].value)
-        return self._query().get("token", "")
+        q = self._query().get("token", "")
+        return "" if q.startswith(("u_", "d_")) else q     # 1.0.82：個人登入與單機 token 不能放在網址（會留在紀錄裡）
 
     def principal(self) -> Optional[Dict[str, Any]]:
-        """誰在呼叫：{"kind": "device"}（量測電腦的裝置 token）、{"kind": "user", "user":…, "pl_session":…}
-        （用論文庫帳號登入的使用者）或 None。"""
+        """誰在呼叫：{"kind": "device", "device": {id, name} 或 None（共用 token）}、
+        {"kind": "user", "user":…, "pl_session":…}（用論文庫帳號登入的使用者）或 None（原因在 self._deny）。"""
         if self._principal is not False:
             return self._principal
         tok = self.hub.cfg.token
         given = self._given_token()
         p: Optional[Dict[str, Any]] = None
-        plat = getattr(self.hub, "platform", None)          # 控制代理（agent）沒有平台功能
-        if given.startswith("u_") and plat is not None:
+        self._deny = ""
+        plat, creds = self.hub.platform, self.hub.creds
+        if given.startswith("u_"):
             sess = plat.session(given)
             if sess is not None:
                 p = dict(sess, kind="user")
+            else:
+                self._deny = "登入已失效，請重新登入"
         elif self.headers.get("X-QEL-Gate"):
             p = None                                        # 1.0.67：外網入口只認使用者登入，不認裝置 token
         elif tok is None or (given and hmac.compare_digest(given.encode(), tok.encode())):
-            p = {"kind": "device", "user": {"username": "", "owner": False}}
+            if tok is None or creds.shared_ok(self.ip, urllib.parse.urlsplit(self.path).path):
+                p = {"kind": "device", "device": None, "user": {"username": "", "owner": False}}
+            else:
+                self._deny = "共用 token 已停用：請向站長要這台電腦自己的 token，填進 settings.yaml 的 remote.token"
+        elif given.startswith("d_"):                        # 1.0.82：每台量測電腦自己的 token
+            dev, self._deny = creds.check_token(given, self.ip)
+            if dev is not None:
+                p = {"kind": "device", "device": dev, "user": {"username": "", "owner": False}}
+        elif given:
+            self._deny = "token 跟 Hub 的不一樣：量測電腦請檢查 settings.yaml 的 remote.token"
+        else:
+            self._deny = "沒有登入，也沒有帶 token（使用者請登入；量測電腦請設定 settings.yaml 的 remote.token）"
         self._principal = p
         return p
 
@@ -936,12 +956,12 @@ class Handler(BaseHTTPRequestHandler):
         """檢查權限；通過 → None，否則回傳錯誤訊息。
 
         level：True = 量測相關（裝置 token，或有「量測模塊 / 量測節點」權限的使用者）；"any" = 任何登入；
-        "user" = 必須是使用者登入；"owner" = 站長；"admin" = 裝置 token 或站長（Hub 更新 / 重啟）；
-        "module:<id>" = 有該模塊權限的使用者（或裝置 token）。
+        "user" = 必須是使用者登入；"owner" = 站長；"module:<id>" = 有該模塊權限的使用者（或裝置 token）。
+        1.0.82：一台量測電腦自己的 token 在 "any"、"module:…" 只能用 devices.DEVICE_PATHS 的網址。
         """
         p = self.principal()
         if p is None:
-            return "未登入或登入已失效"
+            return self._deny or "未登入或登入已失效"
         is_user = p["kind"] == "user"
         u = p.get("user") or {}
         plat = getattr(self.hub, "platform", None)
@@ -956,15 +976,23 @@ class Handler(BaseHTTPRequestHandler):
         elif level == "owner":
             if not (is_user and u.get("owner")):
                 return "只有站長可以這麼做"
-        elif level == "admin":
-            if is_user and not u.get("owner"):
-                return "只有站長可以這麼做"
         elif isinstance(level, str) and level.startswith("module:"):
             if is_user and not plat.allowed(u, level[7:]):
                 return "站長沒有開放你使用這個模塊"
+        if level not in (True, "user", "owner") and p.get("device"):
+            from .devices import DEVICE_PATHS
+
+            if not urllib.parse.urlsplit(self.path).path.startswith(DEVICE_PATHS):
+                return "量測電腦的 token 只能用在量測，請用帳號登入"
         return None
 
     # ---- 分派 ------------------------------------------------------------
+    def _page_moved(self, path: str) -> bool:
+        """1.0.82：電腦瀏覽器開功能頁 → 請改用桌面版（webui.py）。"""
+        from . import webui
+
+        return webui.intercept(self, path)
+
     def _dispatch(self, method: str) -> None:
         from .platform import PlatformError
 
@@ -988,6 +1016,8 @@ class Handler(BaseHTTPRequestHandler):
                 msg = meter.tr.blocked(meter.cat, meter.cls, path)
                 if msg:
                     raise HubHTTPError(429, msg)
+            if method == "GET" and self._page_moved(path):
+                return
             for m, rx, fn, auth in self.routes:
                 if m != method:
                     continue
@@ -1000,7 +1030,7 @@ class Handler(BaseHTTPRequestHandler):
                         if self.principal() is not None:
                             raise HubHTTPError(403, err)
                         if path.startswith("/api/"):
-                            raise HubHTTPError(401, "登入已失效或沒有 token（使用者請重新登入；量測電腦請檢查 settings.yaml remote.token）")
+                            raise HubHTTPError(401, err)
                         self._redirect("/login?next=" + urllib.parse.quote(path))
                         return
                 fn(self, *[urllib.parse.unquote(g) for g in mt.groups()])
@@ -1062,7 +1092,7 @@ def _safe_next(nxt: str) -> str:
 @route("GET", r"/", auth=False)
 def _index(h: Handler) -> None:
     tok = h._query().get("token")
-    if tok and h.hub.cfg.token is not None:        # http://NAS:8765/?token=... → 記住 token 後去掉網址上的 token
+    if tok and h.hub.cfg.token is not None and h.hub.creds.shared["enabled"]:   # /?token=... → 記住後去掉網址上的 token
         h._redirect("/nodes", {"Set-Cookie": _cookie(tok)})
         return
     # 1.0.7：http://<NAS>:8765 一律先登入，進去是平台（模塊下載、數據查看、量測查看、量測設置）
@@ -1116,9 +1146,17 @@ def _login(h: Handler) -> None:
         h._redirect(nxt, {"Set-Cookie": _cookie(res["token"], 30 * 86400)})
         return
     tok = form.get("token", "").strip()
-    if cfg.token is None or (tok and hmac.compare_digest(tok.encode(), cfg.token.encode())):
+    creds = h.hub.creds                                    # 1.0.82：試錯太多次暫時不比對；共用 token 停用後不能登入
+    mins = creds.guard.locked(h.ip) if cfg.token is not None else 0
+    if mins:
+        _login_page(h, f"試錯太多次，請 {mins} 分鐘後再試")
+    elif cfg.token is not None and not creds.shared["enabled"]:
+        _login_page(h, "共用 token 已停用，請用帳號登入")
+    elif cfg.token is None or (tok and hmac.compare_digest(tok.encode(), cfg.token.encode())):
+        creds.guard.ok(h.ip)
         h._redirect("/nodes" if nxt == "/portal" else nxt, {"Set-Cookie": _cookie(tok)})
     else:
+        creds.guard.fail(h.ip)
         _login_page(h, "token 不正確")
 
 
@@ -1137,7 +1175,8 @@ def _ping(h: Handler) -> None:
     h._json({"ok": True, "server": "labhub", "version": __version__, "time": time.time(),
              "auth": p is not None, "kind": p["kind"] if p else None,
              "user": (p.get("user") or {}).get("username") if p else None,
-             "platform": True, "paperlib": h.hub.platform.paperlib is not None})
+             "platform": True, "paperlib": h.hub.platform.paperlib is not None,
+             "why": "" if p else h._deny})                 # 1.0.82：token 為什麼不能用
 
 
 @route("GET", r"/api/state")
@@ -1351,21 +1390,21 @@ def _hub_info(h: Handler) -> None:
     h._json(h.hub.hub_info())
 
 
-@route("POST", r"/api/hub/update", auth="admin")
+@route("POST", r"/api/hub/update", auth="owner")
 def _hub_update(h: Handler) -> None:
     v = h.hub.update_from_release(h._json_body().get("version"))
     h._json({"ok": True, "installed": v, "restarting": True})
     _restart(h)
 
 
-@route("POST", r"/api/hub/install", auth="admin")
+@route("POST", r"/api/hub/install", auth="owner")
 def _hub_install(h: Handler) -> None:
     v = h.hub.install_zip(h._body_bytes(64 * 1024 * 1024))
     h._json({"ok": True, "installed": v, "restarting": True})
     _restart(h)
 
 
-@route("POST", r"/api/hub/restart", auth="admin")
+@route("POST", r"/api/hub/restart", auth="owner")
 def _hub_restart(h: Handler) -> None:
     h._json({"ok": True, "restarting": True})
     _restart(h)
@@ -1389,6 +1428,8 @@ from . import netanalysis  # noqa: E402,F401  （1.0.46 流量分析）
 from . import publish_routes  # noqa: E402,F401  （1.0.50 發佈程式：指定帳號上傳、程式登記）
 from . import printer  # noqa: E402,F401  （1.0.68 3D 列印機：/printer、/api/printer）
 from . import website  # noqa: E402,F401  （1.0.70 實驗室網站狀態：/website、/api/website）
+from . import device_routes  # noqa: E402,F401  （1.0.82 每台電腦的憑證：/api/platform/console/devices）
+from . import webui  # noqa: E402,F401  （1.0.82 電腦瀏覽器改用桌面版：/web/open）
 
 
 # ---------------------------------------------------------------------------

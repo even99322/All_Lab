@@ -336,6 +336,33 @@ class Agent:
         self._logs: Dict[str, Tuple[float, str, List[str]]] = {}      # 1.0.70：容器紀錄快取（不要每次都讀）
         self.heal: Dict[str, Dict[str, Any]] = {}                       # 1.0.70：自動重新啟動的紀錄
         self._tunnel_mt: Any = "unset"                                  # 1.0.72：Tunnel token 檔上次的修改時間
+        from .devices import Guard
+
+        self.guard = Guard()                                            # 1.0.82：試錯次數限制
+
+    # ---- 1.0.82：密鑰（跟 Hub 共用 data/agent_key）------------------------------
+    def key(self) -> str:
+        from .devices import agent_key
+
+        return agent_key(self.cfg.hub_dir / "data")
+
+    @property
+    def _key_used(self) -> Path:
+        from .devices import AGENT_KEY_USED
+
+        return self.cfg.hub_dir / "data" / AGENT_KEY_USED
+
+    def key_works(self) -> None:
+        """Hub 已經用密鑰連上：從現在起不接受共用 token（重新啟動也一樣）。"""
+        if not self._key_used.exists():
+            try:
+                self._key_used.write_text("有這個檔案時，控制代理不接受共用 token。要暫時恢復就刪掉它。\n", encoding="utf-8")
+                log.info("Hub 已改用專用密鑰，控制代理不再接受共用 token")
+            except OSError as e:
+                log.warning("寫不進 %s：%s", self._key_used, e)
+
+    def shared_ok(self) -> bool:
+        return not self._key_used.exists()
 
     # ---- 路徑 ------------------------------------------------------------
     @property
@@ -906,6 +933,11 @@ class Agent:
                 shutil.copytree(p, dst / p.name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             else:
                 shutil.copy2(p, dst / p.name)
+        if not (pkg / "devices.py").exists():                               # 換回 1.0.81 以前：那版 Hub 只會用共用 token
+            try:
+                self._key_used.unlink()
+            except OSError:
+                pass
         stale = self.cfg.hub_dir / "data" / "hub_app" / "current.json"      # 0.0.8 的網頁內更新不再使用
         if stale.exists():
             stale.rename(stale.with_name("current.disabled.json"))
@@ -1537,6 +1569,40 @@ class AgentHandler(Handler):
     server_version = f"LabControlHubAgent/{__version__}"
     agent: Agent = None  # type: ignore[assignment]
 
+    def _page_moved(self, path: str) -> bool:                # 這裡只有救援用的控制台網頁
+        return False
+
+    def principal(self) -> Optional[Dict[str, Any]]:
+        """1.0.82：只認 data/agent_key 的密鑰。Hub 還沒用密鑰連成功以前（更新途中），共用 token 也可以。"""
+        if self._principal is not False:
+            return self._principal
+        import hmac
+
+        p, tok, given, self._deny = None, self.hub.cfg.token, self._given_token(), ""
+        device = {"kind": "device", "device": None, "user": {"username": "", "owner": False}}
+        key = self.agent.key() if given else ""
+        if tok is None:
+            p = device
+        elif key and hmac.compare_digest(given.encode(), key.encode()):
+            p = device
+            if self.headers.get("X-LabHub-From") == "hub":
+                self.agent.key_works()
+        elif not given:
+            self._deny = "沒有帶密鑰"
+        elif self.agent.guard.locked(self.ip):
+            self._deny = f"試錯太多次，請 {self.agent.guard.locked(self.ip)} 分鐘後再試"
+        elif self.agent.shared_ok() and hmac.compare_digest(given.encode(), tok.encode()):
+            self.agent.guard.ok(self.ip)
+            p = device
+        else:
+            self.agent.guard.fail(self.ip)
+            self._deny = "密鑰不正確（在 NAS 的 LabControlHub/data/agent_key；共用 token 不能操作控制代理）"
+        self._principal = p
+        return p
+
+    def check(self, level: Any) -> Optional[str]:
+        return None if self.principal() is not None else self._deny
+
 
 A = AgentHandler
 
@@ -1559,16 +1625,15 @@ def _a_login_page(h: AgentHandler, error: str = "") -> None:
 
 @route("POST", r"/login", auth=False, handler=A)
 def _a_login(h: AgentHandler) -> None:
-    import hmac
-
     form = urllib.parse.parse_qs(h._body_bytes(65536).decode("utf-8"))
     tok = (form.get("token") or [""])[-1].strip()
-    t = h.hub.cfg.token
-    if t is None or hmac.compare_digest(tok.encode(), t.encode()):
+    h._given_token = lambda: tok                      # type: ignore[method-assign]   # 用表單填的那個檢查
+    h._principal = False
+    if h.authorized():
         c = f"labhub_token={urllib.parse.quote(tok)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
         h._redirect("/", {"Set-Cookie": c})
     else:
-        _a_login_page(h, "token 不正確")
+        _a_login_page(h, h._deny)
 
 
 @route("GET", r"/logout", auth=False, handler=A)

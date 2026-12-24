@@ -7,9 +7,9 @@
 * 0.3.0：背景監控網路用量與 HFSS 授權（monitor.py；取代單獨的流量監看）。
 * 從 Hub 自動更新（程式代號 qelapp，GitHub 標籤 qelapp-v<版本>）。
 
-網頁 Hub 照舊保留；這個程式只是另一個用戶端，不需要改 Hub。
+Hub 1.0.82 起電腦瀏覽器改用這個程式（手機瀏覽器照舊）；這裡顯示的仍是 Hub 的網頁。
 """
-__version__ = "0.3.12"
+__version__ = "0.3.13"
 APP_ID = "qelapp"                 # Hub「發佈程式」登記的代號
 APP_NAME = "量子工程平台"
 FILE_PREFIX = "QELApp"            # 安裝檔檔名前綴：QELApp_v<版本>_windows-setup.exe

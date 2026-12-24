@@ -494,27 +494,9 @@ def _console_status(h: Handler) -> None:
     h._json(h.hub.console.status())
 
 
-@route("POST", C + r"/measure-pc", auth="owner")
-def _console_measure_pc(h: Handler) -> None:
-    """站長把某台電腦設成量測電腦：給啟動器裝置 token（長期有效、不跟著個人登入過期）。"""
-    b = h._json_body()
-    import re as _re
-
-    name = str((b or {}).get("name") or "").strip()
-    if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}", name):
-        raise HubHTTPError(400, "量測電腦名稱請用英文、數字、- 或 _（例如 LAB-A）：會用在資料夾名稱與網址")
-    if h.hub.cfg.token is None:
-        raise HubHTTPError(400, "這個 Hub 沒有設定裝置 token")
-    _plat(h).audit(_by(h), "measure-pc", f"{name} @ {h.ip}")
-    h._json({"ok": True, "name": name, "token": h.hub.cfg.token})
-
-
-# ---- 下載頁：1.0.7 起要登入（程式用的 /get/info、/get/feed、安裝檔下載照舊不用登入）----------------------
+# ---- 下載頁：1.0.82 起不用登入（檔案本來就不用；電腦瀏覽器現在只剩這一頁）------------------------------
 @route("GET", r"/get", auth=False)
 def _get_page(h: Handler) -> None:
-    if not h.authorized():
-        h._redirect("/login?next=/get")
-        return
     from .web_nav import with_head
 
     h._html(with_head((STATIC / "get.html").read_text(encoding="utf-8")))

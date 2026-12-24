@@ -101,9 +101,9 @@ def test_public_download_page_and_measure_pc_token(hub):
     state.platform.add_release("labcontrol", "0.0.26", "LabControl_v0.0.26.zip", b"LC", "boss")
     state.platform.add_release("lablogviewer", "2.1.1", "LabLogViewer-Windows-setup.exe", b"MZSETUP", "boss")
     state.platform.add_release("launcher", "0.0.18", "QELLauncher_v0.0.18_macos-arm64.dmg", b"OLD", "boss")
-    # 1.0.7：下載頁要登入（程式用的 /get/info、安裝檔下載照舊不用登入）
+    # 1.0.82：下載頁不用登入
     code, page = _call(url + "/get")
-    assert code == 200 and "登入".encode() in page and "不常下載".encode() not in page
+    assert code == 200 and "第一次安裝".encode() in page
     code, info = _call(url + "/get/info")
     apps = {a["id"]: a for a in info["apps"]}
     assert list(apps) == ["qelapp", "labcontrol", "lablogviewer", "hfss"] and info["downloads"] == []   # 1.0.58 流量監看併進桌面版
@@ -129,10 +129,11 @@ def test_public_download_page_and_measure_pc_token(hub):
     except urllib.error.HTTPError as e:
         loc = e.headers.get("Location")
     assert loc == "/login?next=/portal"
-    # 量測電腦：只有站長拿得到裝置 token
+    # 量測電腦：只有站長可以建立 token；1.0.82 起每台一組，不是共用的那組
     assert _call(url + "/api/platform/console/measure-pc", "POST", {"name": "LAB-A"}, token=alice.token)[0] == 403
     code, r = _call(url + "/api/platform/console/measure-pc", "POST", {"name": "LAB-A"}, token=owner.token)
-    assert code == 200 and r["token"] == TOKEN
+    assert code == 200 and r["token"].startswith("d_") and r["token"] != TOKEN
+    assert _call(url + "/api/state", token=r["token"])[0] == 200
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

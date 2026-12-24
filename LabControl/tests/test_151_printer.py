@@ -154,7 +154,7 @@ def test_sd_card_entries_are_classified():
     assert [(f["name"], f["kind"]) for f in out] == [("D", "dir"), ("New folder", "dir")]
 
 
-# ---------------------------------------------------------------------------------------------- 1.0.82 遠端操作
+# ---------------------------------------------------------------------------------------------- 1.0.83 遠端操作
 ALL = ["home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload", "camera"]
 ALICE = {"username": "alice", "display_name": "Alice"}
 
@@ -196,7 +196,7 @@ def test_remote_needs_lease_and_new_bridge(hub):
     assert _call(cmd, "POST", {"op": "home"}, alice)[0] == 403                      # 沒有使用權
     _call(u + "/api/printer/p200/lease", "POST", {"take": True}, alice)
     code, r = _call(cmd, "POST", {"op": "home"}, alice)                             # 舊桌面版不會做
-    assert code == 409 and "0.3.12" in r["error"]
+    assert code == 409 and "0.3.13" in r["error"]
     _call(u + "/api/printer/bridge", "POST", {"host": "PC-328", "caps": ALL}, alice)
     assert _call(cmd, "POST", {"op": "home"}, alice)[0] == 200
     assert _call(cmd, "POST", {"op": "temp", "nozzle": 300}, alice)[0] == 400

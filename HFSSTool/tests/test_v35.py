@@ -39,8 +39,12 @@ def test_find_lmutil_override(tmp_path, monkeypatch):
 
 
 def test_due_runs_lmstat_and_posts(monkeypatch):
+    import updater
     import usage
-    got = []
+    conf = {}
+    monkeypatch.setattr(updater, "load_conf", lambda: dict(conf))
+    monkeypatch.setattr(updater, "save_conf", lambda **kw: conf.update(kw))
+    got, keys = [], set()
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -49,6 +53,7 @@ def test_due_runs_lmstat_and_posts(monkeypatch):
         def do_POST(self):  # noqa: N802
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             got.append((self.path, body))
+            keys.add(self.headers.get("X-QEL-Device-Key"))
             out = json.dumps({"ok": True, "lmstat": {"server": "1055@a;1055@b", "due": True}}
                              if self.path == "/api/hfss/usage" else {"ok": True, "features": 1}).encode()
             self.send_response(200)
@@ -71,5 +76,6 @@ def test_due_runs_lmstat_and_posts(monkeypatch):
         assert path == "/api/hfss/lmstat" and body["host"] == "PC" and body["text"] == SAMPLE
         usage.send_lmstat(hub, ident, "1055@a", runner=lambda s: {"error": "找不到 lmutil"})
         assert got[-1][1]["error"] == "找不到 lmutil"
+        assert keys == {conf["device_key"]} and conf["device_key"].startswith("r_")     # v3.9.6：每次都帶同一組
     finally:
         srv.shutdown()
