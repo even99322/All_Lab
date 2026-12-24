@@ -321,10 +321,10 @@ class MainWindow(QMainWindow):
                         return
                     self.apply_login(dict(saved, user=me.get("user") or saved.get("user"), modules=me.get("modules") or [],
                                           paperlib_url=me.get("paperlib_url") or "", hub=me.get("hub", "")))
-                run_bg(self.client.me, ok)
+                self._bg(self.client.me, ok)
             else:
                 self.ask_login()
-        run_bg(self.cm.start, done)
+        self._bg(self.cm.start, done)
 
     def ask_login(self, message: str = "", username: Optional[str] = None) -> bool:
         self.show_front()
@@ -380,7 +380,7 @@ class MainWindow(QMainWindow):
                 self._build_nav()
                 self._render_status()
         if self.client.base:
-            run_bg(self.client.me, ok)
+            self._bg(self.client.me, ok)
 
     def _set_cookies(self) -> None:
         tok = self.login.get("token") or ""
@@ -411,7 +411,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "登出", f"登出 {name}？（這台電腦不再記住這個帳號）") != QMessageBox.StandardButton.Yes:
             return
         cl = HubClient(self.client.base, self.client.token)
-        run_bg(cl.logout, lambda *_: None)
+        self._bg(cl.logout, lambda *_: None)
         self.store.clear()
         self._reset_session()
         self._render_status()
@@ -441,7 +441,7 @@ class MainWindow(QMainWindow):
             self.apply_login(dict(saved, user=me.get("user") or saved.get("user"), modules=me.get("modules") or [],
                                   paperlib_url=me.get("paperlib_url") or "", hub=me.get("hub", "")))
             self.toast(f"已切換到 {(me.get('user') or {}).get('display_name') or username}", 3000)
-        run_bg(cl.me, ok)
+        self._bg(cl.me, ok)
 
     def add_account(self) -> None:
         self.ask_login("登入另一個帳號（目前的帳號會記住，之後可以直接切回來）", "")
@@ -621,7 +621,7 @@ class MainWindow(QMainWindow):
         self._title_changed(key)
         if url.path() == "/login" and self.is_ours(url) and self.login:
             # Hub 的登入頁跑出來 = token 失效
-            QTimer.singleShot(0, lambda: self.ask_login("登入已過期，請重新登入"))
+            QTimer.singleShot(0, lambda: self._quitting or self.ask_login("登入已過期，請重新登入"))
 
     def _load_progress(self, key: str, n: int) -> None:
         if key != self.current_key:
@@ -635,11 +635,11 @@ class MainWindow(QMainWindow):
     def _repaint(self, v: View) -> None:
         """0.2.1：Windows 上 QtWebEngine 從 QStackedWidget 的隱藏頁換回來，有時只畫出一片空白，要尺寸變一下才會重畫。
         換頁後讓網頁的高度先少 1 像素再還原，逼它重新合成一張畫面（看不出來）。"""
-        if v is not self.stack.currentWidget():
+        if self._quitting or v is not self.stack.currentWidget():
             return
         sz = self.stack.size()
         v.resize(sz.width(), max(1, sz.height() - 1))
-        QTimer.singleShot(30, lambda: v is self.stack.currentWidget() and v.resize(self.stack.size()))
+        QTimer.singleShot(30, lambda: not self._quitting and v is self.stack.currentWidget() and v.resize(self.stack.size()))
 
     def _render_died(self, key: str, status, code: int) -> None:
         """網頁的處理程序當掉（記憶體不夠、顯示卡驅動）：不要留一片空白，自動重新載入。"""
@@ -666,6 +666,10 @@ class MainWindow(QMainWindow):
         return out
 
     # ---- 通道 ------------------------------------------------------------------------------
+    def _bg(self, fn, cb) -> None:
+        """背景執行 fn，完成後在畫面執行緒呼叫 cb；程式已經在結束就丟掉結果（畫面刪掉了，碰到 PyQt 會中止程式）。"""
+        run_bg(fn, lambda r, e: None if self._quitting else cb(r, e))
+
     def _check_channels(self) -> None:
         if self._checking:
             return
@@ -676,7 +680,7 @@ class MainWindow(QMainWindow):
             if ch is not None and ch.new != ch.old:
                 self._channel_changed(ch)
             self._render_status()
-        run_bg(self.cm.check, done)
+        self._bg(self.cm.check, done)
 
     def _channel_changed(self, ch: Change) -> None:
         self.s["last_channel"] = ch.new or self.s["last_channel"]
@@ -821,7 +825,7 @@ class MainWindow(QMainWindow):
             self.s.save()
         if self.desk_sub and self.client.base:
             cl, sid = HubClient(self.client.base, self.client.token), self.desk_sub
-            run_bg(lambda: cl.notify_set(sid, enabled=on), lambda r, e: None)
+            self._bg(lambda: cl.notify_set(sid, enabled=on), lambda r, e: None)
 
     def _setup_notify(self) -> None:
         """0.3.1：Hub 的「通知」也給桌面版：沒有這台的訂閱就建一個（照設定開 / 關）；舊的 Hub 沒有 → 自己比對量測。"""
@@ -842,7 +846,7 @@ class MainWindow(QMainWindow):
                 self.feed_after = -1
             self.desk_sub = sub["id"]
             self._sync_notify(bool(sub.get("enabled")))
-        run_bg(work, done)
+        self._bg(work, done)
 
     def _sync_notify(self, on: bool) -> None:
         """Hub「通知」頁開關了這台 → 系統匣的勾跟著變。"""
@@ -872,7 +876,7 @@ class MainWindow(QMainWindow):
                         self.notify(dict(ev, feed=True))
                 self.feed_after = max(seq, after) if after >= 0 and seq >= after else seq
                 self._sync_notify(bool(r.get("enabled")))
-            run_bg(lambda: cl.notify_feed(sid, after), got)
+            self._bg(lambda: cl.notify_feed(sid, after), got)
             return
 
         def done(r, e) -> None:
@@ -882,7 +886,7 @@ class MainWindow(QMainWindow):
                 return
             for ev in self.watcher.feed(r):
                 self.notify(ev)
-        run_bg(cl.measurements, done)
+        self._bg(cl.measurements, done)
 
     def notify(self, ev: Dict[str, Any]) -> None:
         if not ev.get("feed") and not self.s["notify_measure"]:   # Hub 的 feed 已經照「通知」頁的設定篩過
@@ -924,7 +928,7 @@ class MainWindow(QMainWindow):
                                           QSystemTrayIcon.MessageIcon.Information, 8000)
             else:
                 self.b_update.hide()
-        run_bg(lambda: upd.check_detail(cl), done)
+        self._bg(lambda: upd.check_detail(cl), done)
 
     def check_update_now(self) -> None:
         """0.3.7：手動檢查更新（帳號選單、系統匣）——有新版開更新視窗，沒有就說為什麼。"""
@@ -944,7 +948,7 @@ class MainWindow(QMainWindow):
             else:
                 self.b_update.hide()
                 QMessageBox.information(self, "檢查更新", why)
-        run_bg(lambda: upd.check_detail(cl), done)
+        self._bg(lambda: upd.check_detail(cl), done)
 
     def _update_dialog(self) -> None:
         info = self.update_info
@@ -978,7 +982,7 @@ class MainWindow(QMainWindow):
                 return
             upd.run_installer(path)
             self.quit()
-        run_bg(work, done)
+        self._bg(work, done)
 
     # ---- 其他 ------------------------------------------------------------------------------
     def _monitor_hubs(self) -> List[str]:
