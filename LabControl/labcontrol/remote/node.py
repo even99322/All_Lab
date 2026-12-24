@@ -480,7 +480,7 @@ class NodeService:
             ds = p.get("dataset")
             if ds is not None and len(ds):
                 threading.Thread(target=self._export, args=(exp, ds, out, runner.run_id, root_dir),
-                                 daemon=True).start()
+                                 name="remote-export", daemon=True).start()
         tok = self.station.bus.subscribe("run.finished", finished)
         self.station.bus.log(f"🛰 {by} 從遠端開始量測「{sch.name}」")
         self._last_runner = runner

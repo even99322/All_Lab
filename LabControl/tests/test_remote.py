@@ -58,6 +58,8 @@ def hub(hubsrv):
 def node(station, hub):
     n = NodeService(station, hub, name="QEL-PC").start()
     yield n
+    # 量完後還在背景寫檔：等它寫完，不然測試結束時 h5py 會當掉
+    assert _wait(lambda: not any(t.name == "remote-export" for t in threading.enumerate()), 30)
     n.stop()
 
 
@@ -192,7 +194,7 @@ def test_late_joiner_and_hub_restart_reset(node, hub, tmp_path):
 
 def test_remote_stop(node, hub, station, tmp_path):
     rn = RemoteNode(hub, "QEL-PC")
-    sch = _scheme(stop=159.00)                           # 801 點：夠長（0.0.28 沒有 _raw，量得更快）
+    sch = _scheme(stop=178.60)                           # 40001 點：模擬量 801 點只要 0.2 秒，電腦忙的時候會來不及看到量測中
     sch.output["root"] = str(tmp_path / "data")
     rn.call("run_scheme", scheme=sch.to_dict())
     with pytest.raises(Exception):
@@ -200,6 +202,7 @@ def test_remote_stop(node, hub, station, tmp_path):
     assert _wait(lambda: (rn.status() or {}).get("state") == "running", 10)
     rn.call("stop")
     assert _wait(lambda: (rn.status() or {}).get("state") in ("aborted", "finished", "idle"), 20)
+    assert _wait(lambda: node.run.get("status") == "aborted", 5)                       # 是被停下來的，不是自己量完
 
 
 def test_update_via_hub(node, hubsrv, tmp_path, monkeypatch):
