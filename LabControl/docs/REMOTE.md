@@ -252,7 +252,7 @@ instruments:
 - **Hub 控制台**：更新 / 重建 / 重新啟動 NAS 上的 Hub 網站（見下方）。
 
 第一次開啟會讀這台電腦的 `LAB\settings.yaml` 取得 Hub 網址與 token（預設 `<token>`）；在「⚙ 連線設定」可以修改。設定存在 `%APPDATA%\LabControlMonitor\config.json`。
-Lab Control 主視窗「設定 ▾ → Lab Control Monitor…」也可以直接開同一個畫面。
+Lab Control 主視窗「工具 ▾ → Lab Control Monitor…」也可以直接開同一個畫面。
 還是需要單一 exe 時，`deploy\monitor\build_exe.bat` 仍然可以用。
 
 **Hub 控制台（更新 Hub）**：NAS 上的控制代理（`labcontrol-hub-agent`，port 8766）執行，Monitor 或瀏覽器 `http://NAS:8766/` 都能操作。

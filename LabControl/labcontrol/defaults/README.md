@@ -13,5 +13,5 @@
 | `logs/` | 錯誤記錄。 |
 
 - 想恢復某個預設檔：把它刪掉（或改名），重新開啟 Lab Control 就會補回預設版本。
-- 改 `settings.yaml` 後可在編輯器「設定 ▾ → 重新載入設定」；改 `instruments.yaml` 需重新開啟程式。
+- 改 `settings.yaml` 後可在編輯器「設定 ▾ → 設定檔 → 重新載入設定」；改 `instruments.yaml` 需重新開啟程式。
 - 新增儀器的寫法：程式資料夾內 `docs/DRIVER_GUIDE.md`，或參考 `plugins/_driver_template.py`。

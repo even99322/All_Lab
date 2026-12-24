@@ -17,6 +17,7 @@
 
 ## 進行中
 
+- [Lab Control] 照實際量測流程整理介面：即時面板調好的設定帶進方案、輸出沒開先問、量完停在主數據並給下一步、工具列收成一列、對話框中文按鈕；隨下一版發佈 — @even99322 — claude/project-thread-j98kam
 - [QELApp] 結束程式時，還沒回來的背景結果不再碰已經刪掉的畫面（偶爾中止）；隨下一版發佈 — @even99322 — claude/project-thread-kntb3y
 
 ## 最近完成
