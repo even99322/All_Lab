@@ -52,6 +52,7 @@ class ParamSpec:
     snapshot: bool = True                   # 寫入資料檔的儀器設定
     on_off: Tuple[str, str] = ("ON", "OFF")  # bool 寫入時用的字
     doc: str = ""
+    traces: Optional[List[str]] = None      # 只有量這幾種通道時才用得到（例如時域波形的脈衝長度）；None = 都用
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:

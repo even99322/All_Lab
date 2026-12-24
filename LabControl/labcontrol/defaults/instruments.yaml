@@ -82,7 +82,7 @@ instruments:
     labber_name: VNA
 
   SHFQC1:
-    driver: zi.shfqc           # SHFQC+：量 S21（跟 VNA 一樣）＋ SG 通道連續波（1.0.43，未實機驗證）
+    driver: zi.shfqc           # SHFQC+：S21 掃頻（跟 VNA 一樣）、WAVE 時域波形、SG 通道連續波（未實機驗證）
     node: [LAB-1, LAB-2]
     label: SHFQC
     labber_name: SHFQC

@@ -19,12 +19,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from ..core import waveform
 from ..core.errors import LabControlError
 from ..core.units import parse_quantity, split_unit
 from ..measure.sweep import Axis
@@ -139,7 +140,7 @@ def norm_formats(formats: List[str]) -> List[str]:
 
 
 def file_settings(scheme: Scheme, save: Optional[Block] = None) -> Dict[str, Any]:
-    """檔案設定：方案的 output（右下「檔案設置」）> Data 節點（舊格式）> settings.yaml。"""
+    """檔案設定：方案的 output（「檔案設置」面板）> Data 節點（舊格式）> settings.yaml。"""
     o = scheme.output
     if "formats" in o:
         formats = list(o.get("formats") or [])
@@ -199,6 +200,28 @@ def _fmt(v: Any) -> str:
     return str(v)
 
 
+def _wave_time(s: Dict[str, Any], coef: Dict[str, Any]) -> float:
+    try:
+        v = {k: parse_quantity(s[k], "s") for k in ("pulse_length", "record_length", "record_start", "time_step", "period")}
+        pulse = v["pulse_length"]
+        if s.get("waveform"):
+            pulse = waveform.compile_waveform(s["waveform"], pulse, 1 << 20).size / waveform.FS
+        need = max(v["record_start"] + v["record_length"], pulse)      # 週期不夠長時 driver 會加長
+        return float(s["shots"]) * max(v["period"], need) + float(coef.get("fixed_s", 0.0))
+    except Exception:  # noqa: BLE001
+        return 0.1
+
+
+def _spec_time(s: Dict[str, Any], coef: Dict[str, Any]) -> float:
+    """頻譜：每半個 RBW 一點，每點積分 1 ÷ RBW，再乘平均次數。"""
+    try:
+        span, rbw = parse_quantity(s["spec_span"], "Hz"), parse_quantity(s["rbw"], "Hz")
+        return (2 * span / rbw + 1) * float(s["spec_averages"]) / rbw * float(coef.get("overhead", 1.0)) + \
+            float(coef.get("fixed_s", 0.0))
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
 def _measure_time(b: Block, cat: Catalog) -> float:
     """每點量測時間估計；係數在 settings.yaml estimate.<MEASURE_KIND>。
     有 integration_time → 點數 × 平均 × 積分時間；有 if_bw → 點數 / IF BW × 平均。"""
@@ -206,6 +229,10 @@ def _measure_time(b: Block, cat: Catalog) -> float:
     est = setting("estimate", {}) or {}
     coef = est.get(m.kind if m else "", {}) or {}
     s = {**(m.defaults if m else {}), **(b.settings or {})}
+    for special, fn in ((m.time_traces if m else (), _wave_time), (m.power_traces if m else (), _spec_time)):
+        if any(t in special for t in b.traces):  # 時域波形、頻譜的算法不同；同一個方塊也量 S21 就再加上掃頻
+            rest = [t for t in b.traces if t not in special]
+            return fn(s, coef) + (_measure_time(replace(b, traces=rest), cat) if rest else 0.0)
     try:
         pts = float(s.get("points", 1))
         avg = max(1.0, float(s.get("averages", 1) or 1))
@@ -350,7 +377,7 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
     for nid in scheme.loose_ids:
         warn("這個節點沒有接到流程上（從「開始」連不到），不會執行", scheme.graph.nodes[nid])
     if not flat:
-        err("方案是空的：從左下的儀器參數列表把電源、量測拖進流程圖，並從「開始」連線")
+        err("方案是空的：按流程圖的「＋ 新增節點」（或從「🎛 儀器參數」拖進來）加入電源與量測，並從「開始」連線")
         return res
     for b in flat:
         if b.kind == "debg":
@@ -582,6 +609,7 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
             info(f"{lp.axis_name}每圈結束要斜坡回起點約 {each:.0f} s（共 {count} 次，約 {format_duration(each * count)}）；"
                  f"在這個掃描節點勾選「來回掃」可省下這段時間", lp.block)
 
+    _check_waveforms(measures, cat, res.loops, setup, err, warn)
     _check_triggers(scheme, measures, err, warn)
 
     if not res.ok:
@@ -654,6 +682,28 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
                   "setup": setup, "sweep": sweep, "snake": scheme.snake, "run": run,
                   "hooks": list(scheme.hooks), "output": output, "scheme": scheme.to_dict()}
     return res
+
+
+def _check_waveforms(measures, cat, loops, setup, err, warn) -> None:
+    """自己編的脈衝波形：寫錯、超過 4096 點或振幅超過 1，開始量之前就要知道（掃脈衝長度時最短與最長都看）。"""
+    for m in measures:
+        mm = cat.measurer(m.instrument)
+        if mm is None or mm.field("waveform") is None or not set(m.traces) & set(mm.time_traces):
+            continue
+        s = {**mm.defaults, **(m.settings or {})}
+        text, ref = s.get("waveform"), f"{m.instrument}.pulse_length"
+        swept = next((lp.values for lp in loops if lp.target.ref == ref), None)
+        try:
+            lengths = [float(swept.min()), float(swept.max())] if swept is not None else \
+                [parse_quantity(setup.get(ref, s["pulse_length"]), "s")]
+            segs = waveform.parse(text)
+            limit = 1 << 20 if waveform.is_plain_square(segs) else waveform.MAX_POINTS     # 沒編輯過的方波可以更長（driver 檢查）
+            sizes = [waveform.compile_waveform(text, v, limit).size for v in lengths]
+        except LabControlError as e:
+            err(str(e), m)
+            continue
+        if swept is not None and sizes[0] == sizes[-1] and not waveform.uses_length(segs):
+            warn("正在掃描脈衝長度，但脈衝波形裡沒有用到 L：每一點送的波形都一樣", m)
 
 
 def _check_triggers(scheme, measures, err, warn) -> None:

@@ -22,18 +22,43 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
 
 from ....core.units import parse_quantity, split_unit
+from ....core.waveform import FS
 from ....paths import lab_path
 from ....settings import setting
 from .. import theme
+from ..segmented import Segmented
 from ..worker import run_bg
+from .wave_editor import WaveField, seconds
+from .wave_tools import SIG_KEYS, CombRead, PulseRead, WaveReference
 from .traces import (DROP_AFTER, DROP_BEFORE, DROP_CENTER, FORMATS, MAX_TRACES, PLOT_MIME, FormatBar,  # noqa: F401
                      PlotCell, TracePlots, can_overlay, cell_id, grid_positions, key_fmt, key_src, layout_positions,
                      migrate, normalize_groups, overlay_sides, tkey, trace_label, valid_key, view_data)
 
 SPARAMS = ["S11", "S12", "S21", "S22"]
-#: 即時監控顯示的 VNA 參數（依序；驅動沒有的略過）
-PREFERRED = ["start_freq", "stop_freq", "center_freq", "span", "points", "power", "if_bw", "averages",
-             "sweep_time", "sweep_time_auto"]
+#: 即時監控顯示的 VNA / SHFQC 參數（依序；驅動沒有的略過）
+PREFERRED = ["start_freq", "stop_freq", "center_freq", "span", "points", "power", "if_bw", "input_range",
+             "integration_time", "averages", "average_mode", "waveform", "pulse_length", "record_length", "record_start",
+             "time_step", "shots", "period", "trigger", "trigger_level", "spec_span", "rbw", "spec_averages", "sweep_time",
+             "sweep_time_auto"]
+#: 頻域介面看 VNA、時域介面看 SHFQC+：種類 → (名稱, 輸出開關的名稱)
+KINDS = {"vna": ("VNA", "RF"), "shfqc": ("SHFQC+", "QA 輸出")}
+#: SHFQC+ 的即時圖右上角「S21 | 時域 | 頻譜」：掃頻 / 脈衝之後的時域波形 / 只收不送的功率頻譜
+S21, WAVE, SPEC = "s21", "time", "spec"
+_MODE_TIP = "\n只換這裡看的；量測要存哪一種，在流程圖量測方塊的「量測通道」勾選"
+MODES = ((S21, "S21", "掃頻量 S21（跟 VNA 一樣），橫軸是頻率" + _MODE_TIP),
+         (WAVE, "時域", "在中心頻率送一個脈衝，記錄收到的波形，橫軸是時間：\n看得到上升、穩態與脈衝結束後的衰減" + _MODE_TIP),
+         (SPEC, "頻譜", "QA 不送訊號，只看收到的功率在每個頻率有多少（像頻譜分析儀）：\n"
+                      "看泵浦時長出來的頻率梳。泵浦用 SG 通道或外部訊號源" + _MODE_TIP))
+#: 模式 → 這個模式的設定檔名稱後面加的字、預設的通道
+_MODE_KEY = {S21: "", WAVE: ".time", SPEC: ".spec"}
+_MODE_TRACE = {S21: "S21", WAVE: "WAVE", SPEC: "SPEC"}
+#: 時域第一次打開時畫的：振幅、I、Q 疊在一張
+WAVE_GROUPS = [["WAVE:amp", "WAVE:i", "WAVE:q"]]
+#: 主視窗的即時圖讀失敗後多久再試（毫秒）、多久確認一次 RF 開關（秒）
+AUTO_RETRY_MS = 5000
+#: 主視窗的即時圖間隔選「最短」時，兩次讀取至少隔這麼久（秒）：掃得很快時不必一直重畫，留時間給其他操作
+AUTO_MIN_S = 0.1
+RF_CHECK_S = 3.0
 #: 相容：格式 key → (按鈕文字, y 軸標題)
 VIEWS = {k: (v[0], v[1]) for k, v in FORMATS.items()}
 
@@ -99,6 +124,12 @@ class PlotWindow(QtWidgets.QMainWindow):
 
 #: 1.0.12：常用設定（快速切換）存的參數——起訖頻率（不存中心 / 頻寬，免得互相蓋掉）、點數、功率、IF、平均、掃描時間
 PRESET_KEYS = ["start_freq", "stop_freq", "points", "power", "if_bw", "averages", "sweep_time_auto", "sweep_time"]
+#: SHFQC 沒有起訖頻率：存中心與頻寬
+PRESET_KEYS_SHFQC = ["center_freq", "span", "points", "power", "input_range", "integration_time", "averages",
+                     "average_mode"]
+PRESET_KEYS_WAVE = ["center_freq", "power", "input_range", "waveform", "pulse_length", "record_length", "record_start",
+                    "time_step", "shots", "period", "trigger", "trigger_level"]
+PRESET_KEYS_SPEC = ["center_freq", "input_range", "spec_span", "rbw", "spec_averages"]
 MAX_PRESETS = 12
 DEFAULT_AVG = 10
 
@@ -149,8 +180,15 @@ class AvgEdit(QtWidgets.QWidget):
         self.count.setEnabled(n >= 1)
 
 
+def is_shfqc(info: Dict[str, Any]) -> bool:
+    """vnas() 的一筆是不是 SHFQC（舊版節點沒有 kind：看名稱）。"""
+    kind = str(info.get("kind") or "").lower()
+    return kind == "shfqc" if kind else "shfqc" in str(info.get("name") or "").lower()
+
+
 class VNAPanel(QtWidgets.QWidget):
     message = pyqtSignal(str)
+    mode_changed = pyqtSignal()              # 換了儀器種類或「S21 | 時域 | 頻譜」（標題旁的說明跟著換）
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -167,8 +205,21 @@ class VNAPanel(QtWidgets.QWidget):
         self._cols = 0
         self.last: Optional[tuple] = None
         self.plot_window: Optional[PlotWindow] = None
+        self.kind = "vna"                                # 看哪一種儀器（頻域介面 VNA、時域介面 SHFQC）
+        self._traces: Dict[str, List[str]] = {}          # 每台可以量的通道（SHFQC：S21、WAVE）
+        self._time_traces: Dict[str, List[str]] = {}     # 其中橫軸是時間的（WAVE）；舊版節點沒有 → 空的
+        self._power_traces: Dict[str, List[str]] = {}    # 其中量功率的（SPEC）
+        self.detached = False                            # 參數放在別的地方（主視窗右下角）
+        self._auto = False                               # 主視窗的即時圖：連上就一直讀
+        self._user_off = False                           # 使用者自己取消「循環」→ 不再自動打開
+        self._auto_error = ""
+        self._rf_time = 0.0
+        self._retry = QtCore.QTimer(self)
+        self._retry.setSingleShot(True)
+        self._retry.timeout.connect(self._auto_start)
         self.ui = _UIState()
         saved = self.ui.load()
+        self.mode = saved.get("shfqc_mode") if saved.get("shfqc_mode") in _MODE_KEY else S21     # SHFQC 看哪一種（VNA 用不到）
 
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -190,6 +241,7 @@ class VNAPanel(QtWidgets.QWidget):
         row.addWidget(self.vna)
         self.rf = QtWidgets.QCheckBox("RF 輸出")
         self.rf.clicked.connect(self.set_rf)
+        self.rf.toggled.connect(lambda _on: self._show_rf())
         row.addWidget(self.rf)
         row.addSpacing(6)
         self.b_ports = QtWidgets.QPushButton("掃描 port")
@@ -200,8 +252,8 @@ class VNAPanel(QtWidgets.QWidget):
         row.addWidget(self.b_ports)
         self.ports_label = QtWidgets.QLabel("")
         self.ports_label.setProperty("role", "muted")
-        row.addWidget(self.ports_label)
-        row.addStretch(1)
+        self.ports_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        row.addWidget(self.ports_label, 1)
         tl.addLayout(row)
         self.sgroup = QtWidgets.QButtonGroup(self)
         self.sgroup.setExclusive(True)
@@ -255,8 +307,9 @@ class VNAPanel(QtWidgets.QWidget):
         self.b_apply.clicked.connect(self.apply)
         self.b_readp = QtWidgets.QPushButton("讀取設定")
         self.b_readp.clicked.connect(self.read_params)
-        hint = QtWidgets.QLabel("掃描速度：掃描時間 / 自動、點數、IF 頻寬")
+        self.speed_hint = hint = QtWidgets.QLabel("掃描速度：掃描時間 / 自動、點數、IF 頻寬")
         hint.setProperty("role", "muted")
+        hint.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         self.b_center = QtWidgets.QPushButton("⌖ 最低點置中")
         self.b_center.setObjectName("vnaCenterOnMin")
         self.b_center.setToolTip("把目前曲線的最低點（|S| 最小）的頻率設成中心頻率，頻寬不變（1.0.2）")
@@ -271,7 +324,17 @@ class VNAPanel(QtWidgets.QWidget):
         self.top_scroll.setWidgetResizable(True)
         self.top_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self.top_scroll.setWidget(top)
-        self.split.addWidget(self.top_scroll)
+        self.top_scroll.installEventFilter(self)         # 參數單獨放時，欄數跟著它的寬度
+        self.params_box = QtWidgets.QWidget()
+        pl = QtWidgets.QVBoxLayout(self.params_box)
+        pl.setContentsMargins(0, 0, 0, 0)
+        self.params_empty = QtWidgets.QLabel()
+        self.params_empty.setProperty("role", "muted")
+        self.params_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.params_empty.setWordWrap(True)
+        pl.addWidget(self.params_empty)
+        pl.addWidget(self.top_scroll)
+        self.split.addWidget(self.params_box)
 
         # ---- 下半部：曲線 ----
         bot = QtWidgets.QWidget()
@@ -286,6 +349,7 @@ class VNAPanel(QtWidgets.QWidget):
         self.cont = QtWidgets.QCheckBox("循環")
         self.cont.setToolTip("一直重複量測（間隔見右邊）")
         self.cont.toggled.connect(self._cont_toggled)
+        self.cont.clicked.connect(self._cont_clicked)
         self.interval = QtWidgets.QDoubleSpinBox()
         self.interval.setRange(0.0, 600.0)
         self.interval.setDecimals(1)
@@ -298,13 +362,30 @@ class VNAPanel(QtWidgets.QWidget):
         self.interval.setFixedWidth(88)
         self.rate = QtWidgets.QLabel("")
         self.rate.setProperty("role", "muted")
+        self.rate.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         row.addWidget(self.b_read)
         row.addWidget(self.cont)
         self.interval_label = QtWidgets.QLabel("間隔")
         self.interval_label.setProperty("role", "muted")
         row.addWidget(self.interval_label)
         row.addWidget(self.interval)
+        self.rf_state = QtWidgets.QLabel("")             # 參數不在旁邊時，這裡看得到 RF 開或關
+        self.rf_state.setObjectName("vnaRfState")
+        row.addWidget(self.rf_state)
+        self.over_param: Optional[Dict[str, Any]] = None        # SHFQC：輸入 / 輸出過載（每讀一次看一次）
+        self.over_label = QtWidgets.QLabel("")
+        self.over_label.setObjectName("overloadWarning")
+        self.over_label.hide()
+        row.addWidget(self.over_label)
         row.addWidget(self.rate, 1)
+        self.b_tools = QtWidgets.QPushButton("圖表工具")
+        self.b_tools.setObjectName("vnaPlotTools")
+        self.b_tools.setCheckable(True)
+        self.b_tools.setToolTip("顯示 / 收起：疊圖、排列、自動範圍、Marker、軸運算")
+        self.b_tools.setChecked(bool(saved.get("plot_tools", False)))
+        self.b_tools.toggled.connect(self._tools_toggled)
+        self.b_tools.hide()
+        row.addWidget(self.b_tools)
         self.b_plotwin = QtWidgets.QPushButton("⧉ 曲線視窗")
         self.b_plotwin.setToolTip("把曲線拿出來單獨一個視窗")
         self.b_plotwin.clicked.connect(self.popout_plots)
@@ -316,6 +397,12 @@ class VNAPanel(QtWidgets.QWidget):
                              "循環時量一筆擬合一筆")
         self.b_ep.clicked.connect(self.open_ep)
         row.addWidget(self.b_ep)
+        self.b_fit_slot = row.count()                    # SHFQC：這裡放「參考」「脈衝判讀」「τ 衰減擬合」「找梳齒」（下面建圖之後才有）
+        fit_row = row
+        self.mode_switch = Segmented(MODES, self.mode, "liveModeSwitch")     # SHFQC：S21 | 時域 | 頻譜
+        self.mode_switch.chosen.connect(self.set_mode)
+        self.mode_switch.hide()
+        row.addWidget(self.mode_switch)
         #: LivePanel 設定：回傳 [(電源群組名稱, 目前值 A)]，EP 視窗記錄每一筆的電流
         self.current_provider = None
         bl.addLayout(row)
@@ -340,6 +427,19 @@ class VNAPanel(QtWidgets.QWidget):
         self.vbtn = self.view_bar.buttons
         row = self.view_bar.layout()
         row.addSpacing(8)
+        from .decay_fit import DecayFit
+
+        self.decay = DecayFit(self.plots, self._pulse_end, self._carrier, self)
+        self.refs = WaveReference(self._redraw, self.message.emit, self)
+        self.pulse_read = PulseRead(self.refs, self)
+        self.comb = CombRead(self.plots, self._setting, self)
+        self._sig_keys: List[str] = []                   # 每讀一條時域波形一起讀的設定（參考、脈衝判讀要用）
+        self._now: Dict[str, Any] = {}                   # 最近一條量的時候的設定（SI）
+        self.refs.button.hide()
+        for tool in (self.decay, self.pulse_read, self.comb):
+            tool.set_available(False)
+        for b in (self.comb.button, self.decay.button, self.pulse_read.button, self.refs.button):
+            fit_row.insertWidget(self.b_fit_slot, b)
         self.points = QtWidgets.QCheckBox("數據點")
         self.points.setToolTip("在曲線上加畫每個量測點")
         self.points.setChecked(bool(saved.get("points", False)))
@@ -347,6 +447,9 @@ class VNAPanel(QtWidgets.QWidget):
         row.addWidget(self.points)
         row.addStretch(1)
         bl.addWidget(self.view_bar)
+        bl.addWidget(self.pulse_read.row)
+        bl.addWidget(self.decay.row)
+        bl.addWidget(self.comb.row)
         self.tool_bar = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(self.tool_bar)
         row.setContentsMargins(0, 0, 0, 0)
@@ -451,15 +554,174 @@ class VNAPanel(QtWidgets.QWidget):
         self.split.setStretchFactor(1, 1)
         self.split.setSizes([200, 500])
 
-        self.empty = QtWidgets.QLabel("沒有已連線的 VNA")
+        self.empty = QtWidgets.QLabel()
         self.empty.setProperty("role", "muted")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.empty)
         self._show(False)
 
     def _show(self, has: bool) -> None:
+        what = KINDS.get(self.kind, KINDS["vna"])[0]
+        self.empty.setText(f"沒有已連線的 {what}\n連線後會自動開始讀取" if self._auto else f"沒有已連線的 {what}")
+        self.params_empty.setText(f"沒有已連線的 {what}")
         self.split.setVisible(has)
         self.empty.setVisible(not has)
+        self.top_scroll.setVisible(has and not self.compact)
+        self.params_empty.setVisible(not has)
+
+    # ---- 主視窗：曲線在右上、參數在右下 ----------------------------------------------------------
+    def set_detached(self, on: bool) -> None:
+        """參數（params_box）拿到別的地方放：這裡只剩曲線，圖表工具收成一個按鈕、顯示 RF 狀態。
+        on=False：把參數收回曲線上面。"""
+        self.detached = bool(on)
+        if not on and self.split.indexOf(self.params_box) < 0:
+            self.split.insertWidget(0, self.params_box)
+            self.split.setCollapsible(1, False)
+            self.split.setStretchFactor(0, 0)
+            self.split.setStretchFactor(1, 1)
+            self.split.setSizes([200, 500])
+            self.params_box.show()
+        self.b_tools.setVisible(on)
+        self.rf_state.setVisible(on)
+        self.speed_hint.setVisible(not on)
+        self._tools_visible()
+        self._cols = 0
+        self._layout_form()
+
+    def _tools_toggled(self, on: bool) -> None:
+        self.ui.save(plot_tools=bool(on))
+        self._tools_visible()
+
+    def _tools_visible(self) -> None:
+        show = not self.compact and (not self.detached or self.b_tools.isChecked())
+        self.tool_bar.setVisible(show)
+        self.math_bar.setVisible(show)
+
+    def _show_rf(self) -> None:
+        what = KINDS.get(self.kind, KINDS["vna"])[1]
+        on = self.rf.isChecked()
+        self.rf_state.setText(f"{what} 開" if on else f"{what} 關（照樣讀取）")
+        self.rf_state.setStyleSheet(f"color:{theme.c('ok' if on else 'muted')};")
+
+    def _show_overload(self, what: str) -> None:
+        self.over_label.setText(f"⚠ {what}過載" if what else "")
+        self.over_label.setStyleSheet(f"color:{theme.c('err')}; font-weight:700;")
+        self.over_label.setToolTip("訊號超過「輸入範圍」：波形會失真，也可能損壞儀器。\n把功率調低，或把輸入範圍調高"
+                                   if "輸入" in what else
+                                   "輸出超過範圍，送出的波形會失真：把功率調低，或用平頂高斯代替方波（方波會過衝）")
+        self.over_label.setVisible(bool(what))
+
+    # ---- 頻域（VNA）/ 時域（SHFQC+）-------------------------------------------------------------
+    def _k(self, key: str) -> str:
+        """每種儀器（SHFQC 的 S21、時域）各記各的畫面設定（VNA 用原本的名稱）。"""
+        return key if self.kind == "vna" else f"{key}@{self.kind}{_MODE_KEY[self.mode]}"
+
+    @property
+    def is_wave(self) -> bool:
+        """正在看 SHFQC 的時域波形（橫軸是時間）。"""
+        return self.kind == "shfqc" and self.mode == WAVE
+
+    @property
+    def is_spec(self) -> bool:
+        """正在看 SHFQC 的頻譜（只收不送）。"""
+        return self.kind == "shfqc" and self.mode == SPEC
+
+    def note(self) -> str:
+        """標題旁的說明。"""
+        if self.kind == "vna":
+            return "連上就一直讀，RF 開或關都讀"
+        return {WAVE: "送一個脈衝，記錄收到的波形", SPEC: "只收不送，看每個頻率收到多少功率"}.get(
+            self.mode, "掃頻量 S21，輸出開或關都讀")
+
+    def set_kind(self, kind: str) -> None:
+        """換成看 VNA 或 SHFQC+：儀器清單只列那一種，trace、常用設定各記各的。"""
+        if kind != self.kind:
+            self._switch(kind, self.mode)
+
+    def set_mode(self, mode: str) -> None:
+        """SHFQC 的即時圖：S21 掃頻 / 時域波形 / 頻譜。只換這裡看的，不改量測方案。"""
+        self.mode_switch.set_current(mode)
+        if mode != self.mode:
+            self._switch(self.kind, mode)
+            self.ui.save(shfqc_mode=mode)
+
+    def _switch(self, kind: str, mode: str) -> None:
+        self._save_groups()
+        same = kind == self.kind
+        self.kind, self.mode = kind, mode
+        self._gen += 1
+        self.cont.setChecked(False)
+        self._user_off = False
+        self._auto_error = ""
+        self.params, self.rf_param, self.over_param, self.last = {}, None, None, None
+        self._show_overload("")
+        self._build_form()
+        saved = self.ui.load()
+        own = "S21" if kind == "vna" else _MODE_TRACE[mode]
+        self._want_sparam = saved.get(self._k("sparam")) or own
+        tg = saved.get(self._k("tgroups"))
+        groups = normalize_groups([g for g in tg if isinstance(g, list)]) if isinstance(tg, list) else []
+        self.groups = groups or ([list(g) for g in WAVE_GROUPS] if self.is_wave else [[tkey(self._want_sparam, "dbm" if self.is_spec else "db")]])
+        self.order = [k for g in self.groups for k in g]
+        self.plots.clear()
+        if not self.compact:
+            self.plots.set_groups(self.groups)
+            self.groups = [list(g) for g in self.plots.groups]       # 格式不合這個領域的已經換掉
+            self.order = [k for g in self.groups for k in g]
+        self.refs.button.setVisible(self.is_wave)
+        self.pulse_read.set_available(self.is_wave)
+        self.decay.set_available(self.is_wave)
+        self.comb.set_available(self.is_spec)
+        self._now = {}
+        for name, e in (("x_expr", self.x_expr), ("y_expr", self.y_expr)):    # 軸運算：頻率用的算式不能套到時間
+            e.setText(str(saved.get(self._k(name)) or ""))
+        self._math_changed()
+        self._build_sbuttons(self._default_sparams(None), {})
+        vna = kind == "vna"
+        for w in (self.b_ports, self.ports_label, self.b_ep, self.sbox):      # port、EP 擬合只有 VNA 有
+            w.setVisible(vna)
+        self.mode_switch.setVisible(not vna)
+        self.mode_switch.set_current(self.mode)
+        self.b_center.setVisible(vna or self.mode == S21)
+        self.rf.setText("RF 輸出" if vna else KINDS[kind][1])
+        self._show_rf()
+        self._rebuild_presets()
+        if not same:                                   # 只換 S21 / 時域：同一台儀器，清單不變
+            self.vna.blockSignals(True)
+            self.vna.clear()
+            self.vna.blockSignals(False)
+            self._show(False)
+        self.mode_changed.emit()
+        self.reload()
+
+    def _default_sparams(self, name: Optional[str]) -> List[str]:
+        """這個畫面可以選的通道：SHFQC 依「S21 | 時域 | 頻譜」分開。"""
+        if self.kind == "vna":
+            return SPARAMS
+        time_ones, power_ones = (d.get(name or "") or [t] for d, t in ((self._time_traces, "WAVE"), (self._power_traces, "SPEC")))
+        if self.mode != S21:
+            return time_ones if self.is_wave else power_ones
+        return [t for t in self._traces.get(name or "", []) if t not in time_ones + power_ones] or ["S21"]
+
+    # ---- 一直讀（主視窗的即時圖）-----------------------------------------------------------------
+    def set_auto(self, on: bool) -> None:
+        """連上儀器就自動循環讀取，量測結束後自動恢復（RF 開或關都讀，不改輸出）。
+
+        使用者自己取消「循環」後不再自動打開；遠端節點不自動讀（每一條都要經過 Hub，一直讀很吃流量），要看自己勾「循環」。"""
+        self._auto = bool(on)
+        self._show(self.vna.count() > 0)
+        self._auto_start()
+
+    def _auto_start(self) -> None:
+        if (self._auto and not self._user_off and not self.busy and self.name and self.params
+                and not getattr(self.backend, "remote", False) and not self.cont.isChecked()):
+            self.cont.setChecked(True)
+
+    def _cont_clicked(self, on: bool) -> None:
+        self._user_off = not on
+
+    def _on_screen(self) -> bool:
+        return any(w.isVisible() and not w.window().isMinimized() for w in (self, self.plots))
 
     # ---- 曲線種類 / 視窗 -------------------------------------------------------------
     def selected_views(self) -> List[str]:
@@ -470,7 +732,8 @@ class VNAPanel(QtWidgets.QWidget):
         """指定 trace（"S21:db"；只寫格式 = 目前的 S 參數）：每條一張（「全部疊圖」勾著 → 一張）。"""
         sp = self.trace()
         views = [k if ":" in k else tkey(sp, k) for k in dict.fromkeys(views)]
-        views = [k for k in views if valid_key(k)][:MAX_TRACES] or [tkey(sp, "db")]
+        views = [self.plots.fit_domain(k) for k in views if valid_key(k)][:MAX_TRACES] or \
+            [self.plots.fit_domain(tkey(sp, "db"))]
         self.groups = normalize_groups([views] if self.overlay.isChecked() else [[k] for k in views])
         self.order = [k for g in self.groups for k in g]
         if not getattr(self, "compact", False):
@@ -478,7 +741,7 @@ class VNAPanel(QtWidgets.QWidget):
         self._save_groups()
 
     def _save_groups(self) -> None:
-        self.ui.save(tgroups=self.groups, sparam=self.trace())
+        self.ui.save(**{self._k("tgroups"): self.groups, self._k("sparam"): self.trace()})
 
     def _mode_changed(self, on: bool) -> None:
         self.groups = normalize_groups([list(self.order)] if on else [[k] for k in self.order])
@@ -527,8 +790,9 @@ class VNAPanel(QtWidgets.QWidget):
         """嵌在主視窗時只顯示目前 S 參數的 dB 曲線與「量測 / 循環」；其餘在獨立視窗。"""
         self.compact = bool(on)
         self.top_scroll.setVisible(not on)
-        for w in (self.view_bar, self.tool_bar, self.math_bar, self.b_plotwin, self.interval, self.interval_label):
+        for w in (self.view_bar, self.b_plotwin, self.interval, self.interval_label):
             w.setVisible(not on)
+        self._tools_visible()
         if on:
             if self.plot_window is not None:
                 self.plot_window.close()
@@ -548,7 +812,7 @@ class VNAPanel(QtWidgets.QWidget):
         self._math_last = (x, y)
         err = getattr(self.plots.math, "error", "")
         self.math_err.setText(f"⚠ {err}" if err else "")
-        self.ui.save(x_expr=x, y_expr=y)
+        self.ui.save(**{self._k("x_expr"): x, self._k("y_expr"): y})
         if self.plots.math.active:
             self.message.emit(f"軸運算：{self.plots.math_text()}")
 
@@ -568,7 +832,7 @@ class VNAPanel(QtWidgets.QWidget):
             self.plots.set_groups([[tkey(sp, "db")]])
         elif k and key_src(k) != sp:
             self.plots.retype(k, src=sp)
-        self.ui.save(sparam=sp)
+        self.ui.save(**{self._k("sparam"): sp})
         if not self.cont.isChecked():
             self.read_trace()
 
@@ -638,7 +902,7 @@ class VNAPanel(QtWidgets.QWidget):
                                            if lv else "")
                                         + ("\n其他的在「儀器伺服器 → 右鍵 VNA → S 參數顯示…」打開" if hidden else ""))
         else:
-            self._build_sbuttons(SPARAMS, {})
+            self._build_sbuttons(self._default_sparams(name), {})
             self.ports_label.setText("")
 
     def detect_ports(self, quiet: bool = False) -> None:
@@ -730,10 +994,14 @@ class VNAPanel(QtWidgets.QWidget):
         def ok(vnas):
             if gen != self._gen:
                 return
+            vnas = [x for x in vnas or [] if is_shfqc(x) == (self.kind == "shfqc")]
+            self._traces = {x["name"]: list(x.get("traces") or []) for x in vnas}
+            self._time_traces = {x["name"]: list(x.get("time_traces") or []) for x in vnas}
+            self._power_traces = {x["name"]: list(x.get("power_traces") or []) for x in vnas}
             cur = self.vna.currentData()
             self.vna.blockSignals(True)
             self.vna.clear()
-            for x in vnas or []:
+            for x in vnas:
                 self.vna.addItem(x.get("label") or x["name"], x["name"])
                 if x.get("ports"):
                     self.port_info[x["name"]] = dict(x["ports"])
@@ -755,18 +1023,35 @@ class VNAPanel(QtWidgets.QWidget):
         be, name, gen = self.backend, self.name, self._gen
         if be is None or not name:
             return
+        if self.kind == "shfqc":                       # 節點的 Lab Control 太舊：沒有時域波形、頻譜可以讀
+            has = {WAVE: bool(self._time_traces.get(name)), SPEC: bool(self._power_traces.get(name))}
+            for mode, ok_ in has.items():
+                self.mode_switch.buttons[mode].setEnabled(ok_)
+            if not has.get(self.mode, True):
+                what = "時域波形" if self.is_wave else "頻譜"
+                self.message.emit(f"{name} 那台電腦的 Lab Control 還沒有{what}，先更新那台；改看 S21")
+                self._switch(self.kind, S21)
+                return
         self._apply_ports(name)
-        if name not in self.port_info:            # 自動偵測（每台 VNA 一次；之後按「偵測 port」重新偵測）
+        if self.kind == "vna" and name not in self.port_info:   # 自動偵測（每台 VNA 一次；之後按「偵測 port」重新偵測）
             self.detect_ports(quiet=True)
 
         def ok(d):
             if gen != self._gen:
                 return
-            allp = {p["name"]: p for g in d.get("groups") or [] for p in g["params"]}
-            self.params = {k: allp[k] for k in PREFERRED if k in allp}
+            allp: Dict[str, Dict[str, Any]] = {}
+            for g in sorted(d.get("groups") or [], key=lambda g: bool(g.get("channel"))):
+                for p in g["params"]:                 # 儀器本身的優先：SHFQC 的 SG 通道也有同名的 output、power
+                    allp.setdefault(p["name"], p)
+            shown = set(self._default_sparams(name))       # 只列這個畫面用得到的（S21：span、點數…；時域：脈衝長度…）
+            self.params = {k: allp[k] for k in PREFERRED
+                           if k in allp and (not allp[k].get("traces") or shown & set(allp[k]["traces"]))}
             self.rf_param = allp.get("output")
+            self.over_param = allp.get("overload") if self.kind == "shfqc" else None
+            self._sig_keys = [k for k in SIG_KEYS if k in self.params] if self.is_wave else []
             self._build_form()
             self.read_params()
+            self._auto_start()
         run_bg(lambda: be.describe(name), ok, lambda m: self.message.emit(f"讀取 {name} 參數失敗：{m}"))
 
     def _build_form(self) -> None:
@@ -792,6 +1077,15 @@ class VNAPanel(QtWidgets.QWidget):
                 e.count.returnPressed.connect(self.apply)
                 lab.setText("平均")
                 lab.setToolTip(lab.toolTip() + "\n勾選 = 開啟平均並用右邊的次數；不勾 = 關閉（次數保留）")
+            elif k == "waveform" and p.get("settable"):          # 脈衝波形：縮圖＋編輯視窗，自己一整列
+                e = WaveField("", self._pulse_seconds)
+                e.edited.connect(lambda k=k: self._mark(k))
+                e.edit.returnPressed.connect(self.apply)
+                e.chosen.connect(self.apply)                     # 編輯視窗按「套用」= 直接寫進儀器
+            elif k == "trigger" and p.get("settable") and p.get("choices"):
+                e = QtWidgets.QComboBox()
+                e.addItems([str(c) for c in p["choices"]])
+                e.activated.connect(lambda _i, k=k: self._mark(k))
             elif p.get("kind") == "bool" and p.get("settable"):
                 e: QtWidgets.QWidget = QtWidgets.QCheckBox()
                 e.clicked.connect(lambda _c, k=k: self._mark(k))
@@ -808,26 +1102,61 @@ class VNAPanel(QtWidgets.QWidget):
             e.setToolTip(lab.toolTip())
             e.setEnabled(not self.busy or isinstance(e, QtWidgets.QLabel))
             self.edits[k], self.labels[k] = e, lab
+        wave, length = self.edits.get("waveform"), self.edits.get("pulse_length")
+        if isinstance(wave, WaveField) and isinstance(length, QtWidgets.QLineEdit):
+            length.textChanged.connect(lambda _t: wave.refresh())      # 縮圖跟著脈衝長度
         self._cols = 0
         self._layout_form()
 
     def _layout_form(self) -> None:
-        cols = 3 if self.width() >= 760 else (2 if self.width() >= 420 else 1)
+        w = self.top_scroll.viewport().width() if self.detached else self.width()
+        cols = 3 if w >= 760 else (2 if w >= 400 else 1)
         if cols == self._cols or not self.edits:
             return
         self._cols = cols
         while self.form.count():
             self.form.takeAt(0)
-        for i, k in enumerate(self.edits):
-            r, c = divmod(i, cols)
+        cell = 0
+        for k, e in self.edits.items():
+            if isinstance(e, WaveField):                 # 自己一整列
+                r = -(-cell // cols)
+                self.form.addWidget(self.labels[k], r, 0, Qt.AlignmentFlag.AlignTop)
+                self.form.addWidget(e, r, 1, 1, cols * 2 - 1)
+                cell = (r + 1) * cols
+                continue
+            r, c = divmod(cell, cols)
             self.form.addWidget(self.labels[k], r, c * 2)
-            self.form.addWidget(self.edits[k], r, c * 2 + 1)
+            self.form.addWidget(e, r, c * 2 + 1)
+            cell += 1
         for c in range(6):
             self.form.setColumnStretch(c, 1 if c % 2 and c < cols * 2 else 0)
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
         self._layout_form()
+
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802
+        if obj is self.top_scroll and ev.type() == QtCore.QEvent.Type.Resize and self.detached:
+            QtCore.QTimer.singleShot(0, self._layout_form)
+        return super().eventFilter(obj, ev)
+
+    def _pulse_seconds(self) -> float:
+        e = self.edits.get("pulse_length")
+        du = self.params.get("pulse_length", {}).get("display_unit") or "s"
+        return seconds(f"{e.text()} {du}") if isinstance(e, QtWidgets.QLineEdit) else 2e-6
+
+    def _pulse_end(self) -> Optional[float]:
+        """送出的波形有多長（秒）。"""
+        e = self.edits.get("waveform")
+        wave = e.preview.wave if isinstance(e, WaveField) else None
+        return wave.size / FS if wave is not None else self._pulse_seconds() if "pulse_length" in self.edits else None
+
+    def _carrier(self) -> float:
+        e = self.edits.get("center_freq")
+        try:
+            return parse_quantity(e.text(), self.params["center_freq"].get("display_unit") or "Hz")
+        except Exception:  # noqa: BLE001 — 還沒讀到設定
+            return 0.0
 
     def _mark(self, k: str) -> None:
         self.dirty.add(k)
@@ -856,6 +1185,8 @@ class VNAPanel(QtWidgets.QWidget):
                         self._remember_avg(e)
                 elif isinstance(e, QtWidgets.QCheckBox):
                     e.setChecked(bool(v))
+                elif isinstance(e, QtWidgets.QComboBox):
+                    e.setCurrentText(str(v or ""))
                 else:
                     e.setText("錯誤" if err else _fmt(v, p))
                 if err:
@@ -873,13 +1204,15 @@ class VNAPanel(QtWidgets.QWidget):
                 continue
             p, e = self.params[k], self.edits[k]
             if isinstance(e, AvgEdit):
-                todo.append((p["ref"], e.value()))
+                lim = p.get("limits") or []             # SHFQC 的平均最少 1 次（沒有「關閉 = 0」）
+                least = int(lim[0]) if lim and lim[0] is not None else 0
+                todo.append((p["ref"], max(e.value(), least)))
                 self._remember_avg(e)
                 continue
             if isinstance(e, QtWidgets.QCheckBox):
                 todo.append((p["ref"], bool(e.isChecked())))
                 continue
-            text = e.text().strip()
+            text = e.currentText() if isinstance(e, QtWidgets.QComboBox) else e.text().strip()
             du = p.get("display_unit") or p.get("unit") or ""
             val = parse_quantity(text, du) if p.get("kind") in ("float", "int") else text
             if p.get("kind") == "int":
@@ -906,7 +1239,7 @@ class VNAPanel(QtWidgets.QWidget):
             for k in list(self.dirty):
                 self.edits[k].setStyleSheet("")
             self.dirty.clear()
-            self.message.emit(f"✔ 已套用 {len(todo)} 項 VNA 設定")
+            self.message.emit(f"✔ 已套用 {len(todo)} 項 {KINDS[self.kind][0]} 設定")
             self.read_params()
             if not self.cont.isChecked():
                 self.read_trace()
@@ -921,16 +1254,17 @@ class VNAPanel(QtWidgets.QWidget):
             self.ui.save(avg_count=dict(self._avg_memory))
 
     def presets(self) -> List[Dict[str, Any]]:
-        return [p for p in (self.ui.load().get("vna_presets") or []) if isinstance(p, dict) and p.get("name")]
+        return [p for p in (self.ui.load().get(self._k("vna_presets")) or []) if isinstance(p, dict) and p.get("name")]
 
     def _save_presets(self, presets: List[Dict[str, Any]]) -> None:
-        self.ui.save(vna_presets=presets[:MAX_PRESETS])
+        self.ui.save(**{self._k("vna_presets"): presets[:MAX_PRESETS]})
         self._rebuild_presets()
 
     def current_settings(self) -> Dict[str, Any]:
         """表單上目前的值（含還沒套用的修改）：{key: 文字 / bool / [平均開, 次數]}，加上 S 參數。"""
         values: Dict[str, Any] = {}
-        for k in PRESET_KEYS:
+        for k in PRESET_KEYS if self.kind == "vna" else {WAVE: PRESET_KEYS_WAVE, SPEC: PRESET_KEYS_SPEC}.get(
+                self.mode, PRESET_KEYS_SHFQC):
             e = self.edits.get(k)
             if e is None or not self.params.get(k, {}).get("settable"):
                 continue
@@ -938,7 +1272,9 @@ class VNAPanel(QtWidgets.QWidget):
                 values[k] = [e.check.isChecked(), e.remembered()]
             elif isinstance(e, QtWidgets.QCheckBox):
                 values[k] = bool(e.isChecked())
-            elif isinstance(e, QtWidgets.QLineEdit) and e.text().strip() and e.text() != "錯誤":
+            elif isinstance(e, QtWidgets.QComboBox):
+                values[k] = e.currentText()
+            elif isinstance(e, (QtWidgets.QLineEdit, WaveField)) and e.text().strip() and e.text() != "錯誤":
                 values[k] = e.text().strip()
         if values.get("sweep_time_auto") is True:
             values.pop("sweep_time", None)
@@ -947,7 +1283,7 @@ class VNAPanel(QtWidgets.QWidget):
     def save_preset(self, name: Optional[str] = None, index: Optional[int] = None) -> Optional[Dict[str, Any]]:
         cur = self.current_settings()
         if not cur["values"]:
-            self.message.emit("還沒有讀到 VNA 的設定：先連線並選 VNA")
+            self.message.emit(f"還沒有讀到設定：先連線 {KINDS[self.kind][0]}")
             return None
         presets = self.presets()
         if index is None and len(presets) >= MAX_PRESETS:
@@ -983,7 +1319,9 @@ class VNAPanel(QtWidgets.QWidget):
                 e.set_value(int(n) if on else 0, int(n) if n else None)
             elif isinstance(e, QtWidgets.QCheckBox):
                 e.setChecked(bool(v))
-            elif isinstance(e, QtWidgets.QLineEdit):
+            elif isinstance(e, QtWidgets.QComboBox):
+                e.setCurrentText(str(v))
+            elif isinstance(e, (QtWidgets.QLineEdit, WaveField)):
                 e.setText(str(v))
             else:
                 continue
@@ -1107,7 +1445,7 @@ class VNAPanel(QtWidgets.QWidget):
 
     def trace(self) -> str:
         b = self.sgroup.checkedButton()
-        return b.text() if b else "S21"
+        return b.text() if b else self._want_sparam
 
     # ---- 讀曲線 / 連續 -----------------------------------------------------------------
     def _cont_toggled(self, on: bool) -> None:
@@ -1146,15 +1484,21 @@ class VNAPanel(QtWidgets.QWidget):
             if gen != self._gen:
                 return
             dt = time.monotonic() - t0
-            x, data, unit = res
+            (x, data, unit), rf_on, over, now = res
+            self._now = now
+            self._show_overload(over)
+            self._auto_error = ""
+            if rf_on is not None and self.rf.isChecked() != rf_on:       # 前面板或別的視窗切了 RF
+                self.rf.setChecked(rf_on)
             self.last = (tr, x, data, unit)
-            self.plots.update_data(tr, x, data, unit)
+            self._redraw()
 
             def schedule(extra: str = "") -> None:
                 total = time.monotonic() - t0
                 txt = f"讀取 {dt:.2f} s{extra}"
                 if cont is not None and cont == self._cont_gen and self.cont.isChecked():
-                    wait = max(0.0, float(self.interval.value()) - total)
+                    every = float(self.interval.value()) or (AUTO_MIN_S if self._auto else 0.0)
+                    wait = max(0.0, every - total)
                     period = total + wait
                     txt += f"　每 {period:.2f} s（{1 / period if period > 0 else 0:.1f} 次/s）"
                     QtCore.QTimer.singleShot(int(wait * 1000), lambda c=cont: self._next(c))
@@ -1178,16 +1522,61 @@ class VNAPanel(QtWidgets.QWidget):
 
         def fail(m):
             done()
+            if gen != self._gen:
+                return
             self.cont.setChecked(False)
+            yielded = "正在量測中使用" in m or "讓出儀器" in m
+            if self._auto and cont is not None:         # 主視窗的即時圖：等一下再試，同一個錯誤只說一次
+                self._retry.start(AUTO_RETRY_MS)
+                self.rate.setText("量測中，暫停讀取" if yielded else f"讀取失敗，{AUTO_RETRY_MS // 1000} 秒後再試")
+                if yielded or m == self._auto_error:
+                    return
+                self._auto_error = m
             self.message.emit(f"❌ 讀取 {name} {tr} 失敗：{m}")
+
+        rf, over = self.rf_param, self.over_param
+        check_rf = rf is not None and cont is not None and time.monotonic() - self._rf_time > RF_CHECK_S
+        if check_rf:
+            self._rf_time = time.monotonic()
+
+        sig = {k: self.params[k]["ref"] for k in self._sig_keys if k in self.params}
+
         def work():
             if hasattr(be, "vna_traces"):
-                return be.vna_traces(name, srcs, True)
-            data, x, unit = {}, None, "Hz"
-            for s in srcs:
-                x, data[s], unit = be.vna_trace(name, s, True)
-            return x, data, unit
+                res = be.vna_traces(name, srcs, True)
+            else:
+                data, x, unit = {}, None, "Hz"
+                for s in srcs:
+                    x, data[s], unit = be.vna_trace(name, s, True)
+                res = (x, data, unit)
+            refs = ([rf["ref"]] if check_rf else []) + ([over["ref"]] if over else []) + list(sig.values())
+            vals = {r: v for r, (v, err) in be.get(refs).items() if not err} if refs else {}
+            on = vals.get(rf["ref"]) if check_rf else None
+            return (res, (None if on is None else bool(on)), str(vals.get(over["ref"]) or "") if over else "",
+                    {k: vals.get(r) for k, r in sig.items()})
         run_bg(work, ok, fail)
+
+    def _redraw(self) -> None:
+        """畫目前的資料：時域波形先減參考，再更新衰減擬合、脈衝判讀、找梳齒。"""
+        if self.last is None:
+            return
+        tr, x, data, unit = self.last
+        src = next((s for s in self._time_traces.get(self.name or "", ()) if isinstance(data, dict) and s in data), None)
+        if self.is_wave and unit == "s" and src and self._now:
+            sig = tuple(self._now.get(k) for k in SIG_KEYS)
+            data = {**data, src: self.refs.apply(sig, x, data[src])}
+        self.plots.update_data(tr, x, data, unit)
+        self.decay.refresh()
+        self.pulse_read.refresh()
+        self.comb.refresh()
+
+    def _setting(self, k: str) -> Optional[float]:
+        """表單上這個設定的值（SI）；看不懂 → None。"""
+        e, p = self.edits.get(k), self.params.get(k, {})
+        try:
+            return parse_quantity(e.text(), p.get("display_unit") or p.get("unit") or "")
+        except Exception:  # noqa: BLE001 — 還沒讀到設定
+            return None
 
     # ---- 1.0.39：EP 視窗 --------------------------------------------------------------------
     def open_ep(self) -> None:
@@ -1278,16 +1667,28 @@ class VNAPanel(QtWidgets.QWidget):
         start()
 
     def _next(self, cont: int) -> None:
-        if cont == self._cont_gen and self.cont.isChecked() and not self.busy:
-            self.read_trace(cont=cont)
+        if cont != self._cont_gen or not self.cont.isChecked() or self.busy:
+            return
+        if self._auto and not self._on_screen() and not self._ep_open():   # 視窗縮到最小：不必一直掃，打開再繼續
+            QtCore.QTimer.singleShot(1000, lambda c=cont: self._next(c))
+            return
+        self.read_trace(cont=cont)
+
+    @staticmethod
+    def _ep_open() -> bool:
+        from .ep_window import active_window
+
+        return active_window() is not None
 
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
         for w in (self.b_apply, self.b_read, self.rf, self.cont, self.b_ports, *self.sbtn.values(),
-                  *self.edits.values(), *getattr(self, "preset_buttons", []), self.b_save_preset):
+                  self.mode_switch, *self.edits.values(), *getattr(self, "preset_buttons", []), self.b_save_preset):
             w.setEnabled(not busy)
         if busy:
             self.cont.setChecked(False)
+        else:
+            self._auto_start()
 
     def close_windows(self) -> None:
         if self.plot_window is not None:

@@ -80,7 +80,8 @@ GS200 / ZNA 的 SCPI 端，讓真驅動在沒有硬體時也能跑完整流程�
 共用網路儀器的歸屬（拉取群組）存在 Hub，`Station.connect_guard` 在連線前檢查。`measure/watchdog.py` 偵測量測卡住並存執行緒堆疊。
 `labmonitor/` 是只依賴 PyQt6 的監控程式（打包成 exe），透過同一組 Hub API 操作；`labhub/selfupdate.py` 讓 Hub 線上更新自己。
 
-主視窗（`labcontrol/apps/qt/workbench/`）：`doc.py`（共用狀態、復原）、`graph_view.py`（流程圖）、`channels.py`（儀器參數）、
+主視窗（`labcontrol/apps/qt/workbench/`）：`doc.py`（共用狀態、復原）、`graph_view.py`（流程圖）、`record_panel.py`（存檔的儀器設定）、
+`domain_switch.py`（頻域 / 時域開關；規則在 `labcontrol/scheme/domain.py`）、`channels.py`（儀器參數）、
 `monitor_panel.py`（即時監控）、`files_panel.py`（檔案設置）、`dialogs.py`（Step / 量測設定視窗）、`window.py`（四格版面）。
 
 Qt 前端共同規則（0.0.6 起）：

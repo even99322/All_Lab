@@ -38,7 +38,10 @@ def test_plans():
     with pytest.raises(ConfigError):
         z.plan_power(12)
     assert z.plan_center(5.0198e9, 5.0298e9) == 5.0e9
-    assert z.plan_center(4.4e9, 5.4e9) == 4.9e9        # 整整 1 GHz：中心要剛好在中間
+    assert z.plan_center(4.3e9, 5.3e9) == 4.8e9        # 整整 1 GHz：中心要剛好在中間
+    assert z.plan_center(5.099e9, 5.101e9) in (5.0e9, 5.2e9)       # 200 MHz 一格（LabOne 24.10 起）
+    with pytest.raises(ConfigError, match="4.8 GHz，或頻寬縮到 800 MHz"):
+        z.plan_center(4.4e9, 5.4e9)
     assert z.plan_center(0.55e9, 0.56e9) == 1.0e9      # QA 合成器最低 1 GHz
     with pytest.raises(ConfigError):
         z.plan_center(4e9, 5.2e9)                       # 超過 1 GHz
@@ -101,6 +104,23 @@ def test_s21_like_a_vna(world):
         d.acquire("S11")
 
 
+def test_live_reading_never_turns_output_on(world):
+    """只是看即時曲線：QA 輸出關著就照關著讀；量測才會自動開。頻率軸跟著新的設定。"""
+    from labcontrol.core import live_reading
+
+    d = _dev()
+    d.connect()
+    writes = world.devices["dev0001"].writes
+    with live_reading():
+        assert np.abs(d.acquire("S21")).max() < 1e-3                  # 沒有輸出 → 只有雜訊，但讀得到
+    assert d.parameters["output"].get() is False and ("qa/output/on", 1) not in writes
+    assert ("qa/input/on", 1) in writes                               # 接收端要開
+    d.parameters["center_freq"].set(5.5e9)
+    assert d.x_axis().values.mean() == pytest.approx(5.5e9)
+    d.acquire("S21")
+    assert d.parameters["output"].get() is True
+
+
 def test_bad_settings_fail_before_measuring(world):
     d = _dev()
     d.connect()
@@ -127,6 +147,27 @@ def test_close_only_turns_off_what_it_turned_on(world):
     assert dev.writes == []                              # 本來就開著的：不關
 
 
+def test_center_frequency_the_instrument_changed_is_an_error(world):
+    """LabOne 自己把中心頻率改成別的值（步進跟程式不同）→ 不能照原本的頻率軸畫下去。"""
+    d = _dev()
+    d.connect()
+    qa = world.devices["dev0001"].qachannels[0]
+    qa.input.rflfpath(0)                                 # 有人在 LabOne 切到 LF path
+    d.configure(center_freq=5.1e9, span=10e6)
+    d.acquire("S21")
+    assert qa.centerfreq() in (5.0e9, 5.2e9) and qa.input.rflfpath() == 1 and qa.output.rflfpath() == 1
+    x = d.x_axis("S21").values
+    assert abs(world.sweeper.runs[-1]["device_center"] + world.sweeper.sweep.start_freq() - x[0]) < 1
+    type(qa.centerfreq).grid, old = 400e6, type(qa.centerfreq).grid
+    try:
+        d.configure(center_freq=5.4e9)
+        with pytest.raises(InstrumentError, match="實際是"):
+            d.acquire("S21")
+    finally:
+        type(qa.centerfreq).grid = old
+    d.acquire("S21")                                     # 之後正常：會重新寫一次中心頻率
+
+
 def test_sg_continuous_wave(world):
     d = _dev()
     d.connect()
@@ -136,7 +177,7 @@ def test_sg_continuous_wave(world):
     sg1.parameters["power"].set(-27)
     sg1.parameters["output"].set(True)
     synth = dev.synthesizers[1].centerfreq()
-    assert synth in (6.0e9, 6.1e9)
+    assert synth in (6.0e9, 6.2e9)
     assert dev.sgchannels[0].oscs[0].freq() == pytest.approx(6.05e9 - synth)
     assert dev.sgchannels[0].output.range() == -25
     s0 = dev.sgchannels[0].sines[0]
@@ -151,10 +192,10 @@ def test_sg_continuous_wave(world):
     assert sg2.parameters["freq"].get() == 6.3e9         # 失敗時不改
     sg1.parameters["output"].set(False)
     sg2.parameters["freq"].set(7.5e9)                    # SG1 關掉之後可以換合成器中心
-    assert dev.synthesizers[1].centerfreq() == 7.5e9
+    assert dev.synthesizers[1].centerfreq() in (7.4e9, 7.6e9)
     # SG3 用另一個合成器，不受影響
     d.channels["sg3"].parameters["freq"].set(3e9)
-    assert dev.synthesizers[2].centerfreq() == 3e9 and dev.synthesizers[1].centerfreq() == 7.5e9
+    assert dev.synthesizers[2].centerfreq() == 3e9 and dev.synthesizers[1].centerfreq() in (7.4e9, 7.6e9)
 
 
 def test_fewer_sg_channels(world):
@@ -175,7 +216,7 @@ def test_labber_settings_and_sim():
     got = {r[0]: r[1] for r in rows}
     assert got["Output range"] == -30 and got["Synthesizer frequency"] == 5e9 and got["S21 - Enabled"] == 1.0
     sim = DRIVERS.get("sim.shfqc")("S", real_driver="zi.shfqc", sim={})
-    assert sim.trace_list() == ["S21"] and sorted(sim.channels) == [f"sg{i}" for i in range(1, 7)]
+    assert sim.trace_list() == ["S21", "WAVE", "SPEC"] and sorted(sim.channels) == [f"sg{i}" for i in range(1, 7)]
     sim.configure(center_freq=5.0248e9, span=10e6, points=11, power=-30)
     assert sim.acquire("QA0").shape == (11,)
     sim.channels["sg2"].parameters["power"].set(-20)
@@ -190,7 +231,7 @@ def test_sg_parameters_in_catalog():
     cat = build_catalog(st)
     refs = {t.ref for t in cat.targets}
     assert {"SHFQC1.sg1.freq", "SHFQC1.sg6.power", "SHFQC1.sg3.output"} & refs >= {"SHFQC1.sg1.freq", "SHFQC1.sg6.power"}
-    assert cat.measurer("SHFQC1").traces == ["S21"]
+    assert cat.measurer("SHFQC1").traces == ["S21", "WAVE", "SPEC"]
 
 
 def test_add_dialog_takes_the_serial():

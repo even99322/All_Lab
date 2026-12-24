@@ -91,6 +91,9 @@ def test_measure_dialog_extra_trace(tmp_path):
     class Doc:
         catalog = build_catalog(_station(tmp_path))            # port 數未知：清單只有預設四個
 
+        def measurers(self):
+            return self.catalog.measurers
+
     b = Block("measure", instrument="VNA1", traces=["S21", "S34"], settings={})
     d = MeasureDialog(None, Doc(), b)
     texts = [d.traces.item(i).text() for i in range(d.traces.count())]
@@ -104,7 +107,7 @@ def test_measure_dialog_extra_trace(tmp_path):
     assert d.result_block().traces == ["S21", "S34", "S13"]
     d.close()
 
-    class Doc4:
+    class Doc4(Doc):
         catalog = build_catalog(_station(tmp_path, ports=4))
     d = MeasureDialog(None, Doc4(), Block("measure", instrument="VNA1", traces=["S21"], settings={}))
     assert d.traces.count() == 16 and "4 port" in d.trace_note.text()

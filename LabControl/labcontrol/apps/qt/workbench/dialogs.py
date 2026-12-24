@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 from PyQt6 import QtWidgets
@@ -63,7 +63,7 @@ def edit_block(parent: QtWidgets.QWidget, doc: WorkbenchDoc, b: Block) -> Option
     elif b.kind == "wait":
         dlg = WaitDialog(parent, b)
     elif b.kind == "debg":
-        doc.select(b.id)                     # 1.0.2：去背在右側「Data 方塊」分頁設定
+        doc.select(b.id)                     # 1.0.2：去背在「檔案設置」的「Data 方塊」分頁設定
         return None
     else:
         saves = getattr(doc.result, "saves", []) or []
@@ -76,7 +76,7 @@ def edit_block(parent: QtWidgets.QWidget, doc: WorkbenchDoc, b: Block) -> Option
 
 # ---------------------------------------------------------------------------
 class SaveDialog(QtWidgets.QDialog):
-    """Data 節點：放的位置決定分檔；可以有多個 Data（各自的檔名 / 格式）。第一個 Data 的檔名在右邊「檔案設置」。"""
+    """Data 節點：放的位置決定分檔；可以有多個 Data（各自的檔名 / 格式）。第一個 Data 的檔名在「檔案設置」。"""
 
     def __init__(self, parent, b: Block, main: bool) -> None:
         super().__init__(parent)
@@ -89,7 +89,7 @@ class SaveDialog(QtWidgets.QDialog):
         note = QtWidgets.QLabel(
             "Data 節點決定「分檔」：接在某個迴圈的「每一點 ⟲」裡 → 那個迴圈每走一個值存一個檔；"
             "接在所有迴圈之後 → 整個量測一個檔。\n可以放多個 Data：例如外圈每個值一個檔，另外再存一個完整的檔。"
-            + ("\n\n這是第一個（主要）Data：檔名、資料夾、格式、標籤在右邊「檔案設置」。" if main else ""))
+            + ("\n\n這是第一個（主要）Data：檔名、資料夾、格式、標籤在左下「檔案設置」。" if main else ""))
         note.setWordWrap(True)
         note.setProperty("role", "muted")
         v.addWidget(note)
@@ -488,7 +488,9 @@ class MeasureDialog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
         self.inst = QtWidgets.QComboBox()
-        for m in doc.catalog.measurers:
+        have = doc.measurers()                       # 頻域只列 VNA、時域只列 SHFQC+；方塊原本的儀器一定列出
+        cur = doc.catalog.measurer(b.instrument)
+        for m in have + ([cur] if cur is not None and cur not in have else []):
             self.inst.addItem(f"{m.head} · {m.label}", m.ref)
         self.inst.setCurrentIndex(max(0, self.inst.findData(b.instrument)))
         form.addRow("儀器", self.inst)
@@ -543,7 +545,9 @@ class MeasureDialog(QtWidgets.QDialog):
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
         self.inst.currentIndexChanged.connect(self._on_inst)
+        self.traces.itemChanged.connect(lambda _it: self._traces_changed())
         self._fields: Dict[str, Any] = {}
+        self._loading = False
         self.freq_mode: Optional[QtWidgets.QComboBox] = None
         st = self.b.settings or {}
         self._mode = "center" if (("center_freq" in st or "span" in st)
@@ -552,10 +556,27 @@ class MeasureDialog(QtWidgets.QDialog):
 
     # ---- 欄位 -------------------------------------------------------------------------
     def _add_trace_item(self, tr: str, checked: bool) -> None:
-        it = QtWidgets.QListWidgetItem(tr)
+        m = self.doc.catalog.measurer(self.b.instrument)
+        note = m.trace_labels.get(tr) if m else ""           # SHFQC：S21（掃頻）、WAVE（時域波形）
+        it = QtWidgets.QListWidgetItem(f"{tr}（{note}）" if note else tr)
+        it.setData(Qt.ItemDataRole.UserRole, tr)
         it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
         it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
         self.traces.addItem(it)
+
+    def checked_traces(self) -> List[str]:
+        """勾選的通道名稱。"""
+        items = [self.traces.item(i) for i in range(self.traces.count())]
+        return [it.data(Qt.ItemDataRole.UserRole) for it in items if it.checkState() == Qt.CheckState.Checked]
+
+    def _traces_changed(self) -> None:
+        """勾選變了：欄位換成這幾個通道用得到的（S21：span、點數…；時域波形：脈衝長度…），填過的值留著。"""
+        m = self.doc.catalog.measurer(self.b.instrument)
+        if self._loading or m is None or not any(f.traces for f in m.fields):
+            return
+        self.b.settings = self._collect()
+        self.b.traces = self.checked_traces()
+        self._build_fields()
 
     @staticmethod
     def _vna_ports(m) -> int:
@@ -584,7 +605,7 @@ class MeasureDialog(QtWidgets.QDialog):
             return
         for i in range(self.traces.count()):
             it = self.traces.item(i)
-            if it.text().upper() == txt:
+            if it.data(Qt.ItemDataRole.UserRole).upper() == txt:
                 it.setCheckState(Qt.CheckState.Checked)
                 break
         else:
@@ -603,24 +624,31 @@ class MeasureDialog(QtWidgets.QDialog):
             m = self.doc.catalog.measurer(ref)
             self.b.instrument = ref
             self.b.traces = [m.traces[0]] if m and m.traces else []
-            self.b.settings = dict(m.defaults) if m else {}
+            self.b.settings = m.defaults_for(self.b.traces) if m else {}
             self._mode = "startstop"
             self._build()
 
     def _build(self) -> None:
         b = self.b
         m = self.doc.catalog.measurer(b.instrument)
+        self._loading = True
         self.traces.clear()
         listed = list(m.traces if m else [])
         listed += [t for t in b.traces if t not in listed]     # 方案裡有、清單沒列的（例如 S34）也顯示
         for tr in listed:
             self._add_trace_item(tr, tr in b.traces)
+        self._loading = False
         is_vna = bool(m and m.kind == "vna")
         self.extra_row.setVisible(is_vna)
         n = self._vna_ports(m)
         self.trace_note.setVisible(is_vna)
         self.trace_note.setText(f"{n} port VNA：可量 S11…S{n}{n}（Sij：i = 接收 port，j = 激發 port）" if n else
                                 "還不知道 VNA 的 port 數（連線一次就會記住）；其他 S 參數可以在上面輸入加入")
+        self._build_fields()
+
+    def _build_fields(self) -> None:
+        b = self.b
+        m = self.doc.catalog.measurer(b.instrument)
         # 1.0.36：不用 removeRow（會立刻刪掉元件）。換「頻率設定」時這裡是在下拉選單自己的訊號裡執行，
         # 立刻刪掉正在發訊號的下拉選單 = 用到已釋放的記憶體 → 閃退。改成先拿出來、藏起來，等這個事件結束再刪。
         while self.sform.rowCount():
@@ -629,7 +657,7 @@ class MeasureDialog(QtWidgets.QDialog):
                 _discard_layout_item(item)
         self._fields = {}
         self.freq_mode = None
-        fields = list(m.fields if m else [])
+        fields = [f for f in (m.fields if m else []) if m.uses(f.key, b.traces)]
         if self._has_freq():
             self.freq_mode = QtWidgets.QComboBox()
             self.freq_mode.setObjectName("freqMode")
@@ -652,6 +680,8 @@ class MeasureDialog(QtWidgets.QDialog):
         is_vna = self._has_freq()
         for f in fields:
             raw = (b.settings or {}).get(f.key)
+            if raw is None and f.traces:                   # 剛勾選的通道：先填預設值
+                raw = m.defaults.get(f.key)
             if f.key == "averages" and is_vna:             # 1.0.12：平均 = 勾選 ＋ 次數（關閉時次數保留）
                 from ..live.vna_panel import DEFAULT_AVG, AvgEdit, _UIState
 
@@ -669,6 +699,11 @@ class MeasureDialog(QtWidgets.QDialog):
                 w = QtWidgets.QComboBox()
                 w.addItems([str(c) for c in f.choices])
                 w.setCurrentText(str(raw) if raw is not None else "")
+            elif f.key == "waveform":
+                from ..live.wave_editor import WaveField
+
+                w = WaveField(str(raw or ""), self._pulse_seconds)
+                w.setObjectName("measureWaveform")
             elif f.kind == "str":
                 w = QtWidgets.QLineEdit("" if raw is None else str(raw))
             elif f.kind == "int" or not f.unit:
@@ -685,6 +720,14 @@ class MeasureDialog(QtWidgets.QDialog):
                     w.setValue(0.0)
             self._fields[f.key] = (f, w)
             self.sform.addRow(f.label, w)
+        if "waveform" in self._fields and "pulse_length" in self._fields:
+            wave = self._fields["waveform"][1]
+            wave.refresh()
+            self._fields["pulse_length"][1].valueChanged.connect(lambda _v: wave.refresh())
+
+    def _pulse_seconds(self) -> float:
+        f, w = self._fields.get("pulse_length", (None, None))
+        return max(w.value() * split_unit(f.unit)[1], 1e-9) if w is not None else 2e-6
 
     def _collect(self) -> Dict[str, Any]:
         s = dict(self.b.settings or {})
@@ -698,7 +741,7 @@ class MeasureDialog(QtWidgets.QDialog):
                 s[key] = w.isChecked()
             elif isinstance(w, QtWidgets.QComboBox):
                 s[key] = w.currentText()
-            elif isinstance(w, QtWidgets.QLineEdit):
+            elif isinstance(w, QtWidgets.QLineEdit) or key == "waveform":
                 s[key] = w.text()
             elif isinstance(w, QtWidgets.QSpinBox):
                 s[key] = int(w.value())
@@ -801,9 +844,9 @@ class MeasureDialog(QtWidgets.QDialog):
 
     def result_block(self) -> Block:
         b = self.b
-        b.traces = [self.traces.item(i).text() for i in range(self.traces.count())
-                    if self.traces.item(i).checkState() == Qt.CheckState.Checked]
-        b.settings = self._collect()
+        b.traces = self.checked_traces()
+        m = self.doc.catalog.measurer(b.instrument)
+        b.settings = {k: v for k, v in self._collect().items() if m is None or m.uses(k, b.traces)}
         return b
 
 

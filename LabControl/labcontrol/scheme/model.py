@@ -152,7 +152,7 @@ class Scheme:
     notes: str = ""
     graph: Optional[Any] = None              # SchemeGraph（節點位置與連線）；None = 舊格式純方塊樹
     template: str = ""                       # 0.0.31：從哪個範本來（02_2d…）；專案範本用它同步
-    quick: Dict[str, int] = field(default_factory=dict)   # 0.0.31：「方塊id.欄位」→ 改過幾次（快速調整面板）
+    quick: Dict[str, int] = field(default_factory=dict)   # 舊版「常改的數值」的紀錄：不再使用，原樣保留給舊版讀
     template_rev: int = 0                    # 1.0.2：內建範本的版本（專案 / LAB 裡比較舊的版本會換成新的）
     # 1.0.6：「背景＋去背」開關（scheme/background.py）：enabled、sets[{target, value, unit}]、settle、file_name、
     # dest、suffix；主量測完成後把勾選的電源設到背景電流，用主量測相同的儀器設定量一條背景，再去背

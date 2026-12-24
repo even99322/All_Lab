@@ -14,6 +14,7 @@ from typing import List, Optional, Tuple
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from . import theme
+from .tour import TITLES
 
 HELP_DIR = Path(__file__).resolve().parents[2] / "help"
 
@@ -69,12 +70,21 @@ class HelpWindow(QtWidgets.QWidget):
         self.toc.currentItemChanged.connect(lambda cur, _prev: self._show(cur))
         self.hits = QtWidgets.QLabel("")
         self.hits.setObjectName("helpHits")
+        self.b_tour = QtWidgets.QPushButton("🎓 在畫面上一步一步教")
+        self.b_tour.setObjectName("helpTour")
+        self.b_tour.setToolTip("新手教學：主視窗變暗，一次標出一個地方說明；不會改任何儀器設定")
+        tours = QtWidgets.QMenu(self.b_tour)
+        for key, title in TITLES.items():
+            tours.addAction(title, lambda key=key: self._start_tour(key))
+        self.b_tour.setMenu(tours)
+        self.b_tour.setVisible(hasattr(parent, "start_tour"))
         left = QtWidgets.QWidget()
         ll = QtWidgets.QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.addWidget(self.search)
         ll.addWidget(self.toc, 1)
         ll.addWidget(self.hits)
+        ll.addWidget(self.b_tour)
 
         self.view = QtWidgets.QTextBrowser()
         self.view.setObjectName("helpView")
@@ -135,6 +145,10 @@ class HelpWindow(QtWidgets.QWidget):
 
     def _restyle(self) -> None:
         self._show(self.toc.currentItem())
+
+    def _start_tour(self, which: str) -> None:
+        self.hide()
+        self.parent().start_tour(which)
 
     # ---- 內容 ---------------------------------------------------------------------
     def current_index(self) -> int:

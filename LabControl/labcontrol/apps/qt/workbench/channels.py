@@ -1,4 +1,4 @@
-"""左下：儀器參數列表（對應 Labber Measurement Editor 左側的 Channels）。
+"""「🎛 儀器參數」視窗：儀器參數列表（對應 Labber Measurement Editor 左側的 Channels）。
 
   * 列出 instruments.yaml 裡所有儀器的可用參數：電磁鐵組、電源電流、儀器參數、量測通道。
   * 拖到流程圖 → 建立節點（電源 / 參數 → Step 節點，量測通道 → 量測節點）；雙擊或「加到流程」也可以。

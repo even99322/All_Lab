@@ -44,7 +44,7 @@ import numpy as np
 
 from ...core.capabilities import TraceAcquirer, XAxis
 from ...core.driverkit import ParamSpec, render
-from ...core.errors import ConfigError, InstrumentError, InstrumentTimeout
+from ...core.errors import ConfigError, InstrumentBusy, InstrumentError, InstrumentTimeout
 from ...core.instrument import Instrument
 from ...core.registry import register_driver
 from ...core import sparams as sp
@@ -416,6 +416,10 @@ class RohdeSchwarzZNA(Instrument, TraceAcquirer):
                     break
             except Exception:  # noqa: BLE001 - 掃描中查詢可能暫時逾時
                 pass
+            if self.taken_by_other():
+                # 主視窗的即時圖一直在讀：量測開始時不必等它這一條掃完（慢掃描可能要一兩分鐘），中止並讓出儀器
+                t.write("ABOR")
+                raise InstrumentBusy(f"[{self.name}] 量測開始，即時曲線先讓出儀器")
             if time.monotonic() - t0 > self.opc_timeout_s:
                 if self.restore_continuous:
                     self._w("INIT{ch}:CONT ON")

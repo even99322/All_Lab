@@ -197,6 +197,28 @@ def test_zna_timeout_raises():
     assert t.writes[-1] == "INIT1:CONT ON"
 
 
+def test_zna_live_read_yields_to_measurement():
+    """主視窗一直在讀的即時圖：量測拿到儀器時中止這一條、讓出儀器；量測自己的掃描不受影響。"""
+    class Leased:
+        holder = None
+
+        def lease_holder(self, _name):
+            return self.holder
+
+    v, t = _zna(opc_timeout_s=5)
+    v.station = Leased()
+    v.acquire("S21")
+    assert "ABOR" not in t.writes
+    t.responses["*ESR?"] = "0"                               # 還在掃
+    v.station.holder = "run-1"
+    with pytest.raises(InstrumentBusy, match="讓出儀器"):
+        v.acquire("S21")
+    assert t.writes[-1] == "ABOR"
+    t.responses["*ESR?"] = "1"
+    with acting_as("run-1"):
+        assert v.acquire("S21").size == 2
+
+
 # ---- Station ---------------------------------------------------------------------------
 def test_lease_blocks_other_writers(station: Station):
     station.connect()
