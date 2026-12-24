@@ -6,6 +6,8 @@
     flattop(L, rise=20)                         平頂高斯：前後各 20 ns 的高斯邊
     square(200, amp=1); square(1500, amp=0.4)   一段接一段；長度都是 ns
     square(1000); zero(200); gauss(200, sigma=40, phase=90)
+    ramp(1500, amp=0, to=1)                     線性上升（t·e^{iωt}）；rise(1500, tau=150) 指數上升（虛擬吸收用）
+    chirp(2000, start=-6, stop=6)               頻率從 −6 掃到 +6 MHz：一發就含整段頻率，換算出整條 S21
     expr(500, f="exp(-t/100)")                  公式：t = 這一段開始後幾 ns，T = 這一段多長
     data(1024, "…")                             匯入的取樣點（壓縮過的 I/Q）
 
@@ -38,6 +40,8 @@ KINDS: Dict[str, Tuple[str, Dict[str, Tuple[str, Any]]]] = {
     "flattop": ("平頂高斯", {"rise": ("上升時間 (ns)", 20.0)}),
     "gauss": ("高斯", {"sigma": ("σ (ns)", "T/6")}),
     "ramp": ("斜坡", {"to": ("結束振幅", 0.0)}),
+    "rise": ("指數上升", {"tau": ("τ (ns)", 100.0)}),
+    "chirp": ("掃頻脈衝", {"start": ("從 (MHz)", -10.0), "stop": ("到 (MHz)", 10.0)}),
     "zero": ("空白", {}),
     "expr": ("公式", {"f": ("公式（t、T：ns）", "exp(-t/100)")}),
     "data": ("匯入的波形", {}),
@@ -235,6 +239,16 @@ def _segment(s: Segment, L: float) -> np.ndarray:
                     y[edge] = _edge(u, rise / 2.5, rise)
         elif s.kind == "ramp":
             y = (s.amp + (_scalar(s.extra.get("to", 0.0)) - s.amp) * t / T).astype(complex)
+        elif s.kind == "rise":
+            tau = _scalar(s.extra.get("tau", 100.0), L=L, T=T)
+            if tau <= 0:
+                raise ConfigError("波形：指數上升的 τ 要大於 0")
+            y = np.exp((t - T) / tau).astype(complex)
+        elif s.kind == "chirp":
+            f0, f1 = (_scalar(s.extra.get(k, d), L=L, T=T) * 1e-3 for k, d in (("start", -10.0), ("stop", 10.0)))   # 每 ns 幾圈
+            edge = max(min(0.05 * T, T / 2), 1e-9)                      # 頭尾各 5% 用餘弦邊，減少頻譜漣漪
+            y = np.sin(np.pi / 2 * np.clip(np.minimum(t, T - t) / edge, 0, 1)) ** 2 * \
+                np.exp(2j * np.pi * (f0 * t + (f1 - f0) * t ** 2 / (2 * T)))
         else:
             y = _formula(s.extra.get("f", "1"), t, T)
     n = y.size
@@ -363,5 +377,8 @@ PRESETS: Tuple[Tuple[str, str, str], ...] = (
     ("快速填滿再放空", "先用大振幅把共振腔填滿，中間維持，最後反相把腔放空",
      "square(200, amp=1); square(1400, amp=0.5); square(200, amp=0.5, phase=180)"),
     ("兩個脈衝", "兩個 300 ns 的方波，中間隔 400 ns", "square(300); zero(400); square(300)"),
-    ("指數上升", "振幅照 exp 上升：匹配共振腔的吸收", 'expr(1500, f="exp((t-T)/300)")'),
+    ("指數上升", "振幅照 exp 上升：過耦合（零點在實軸上方）時也能完全吸收；τ 用 1 ÷ (2π·零點虛部)", "rise(1500, tau=150)"),
+    ("EP 高斯", "平滑的高斯：單零點回波 2 瓣、雙零點 3 瓣；搭配「脈衝判讀」看零點", "gauss(1600, sigma=200)"),
+    ("EP 線性上升", "振幅線性上升：單零點剩固定一截、雙零點歸零", "ramp(1500, amp=0, to=1)"),
+    ("掃頻脈衝", "2 µs 內從 −8 掃到 +8 MHz：一發換算出整條 S21，搭配「脈衝判讀」", "chirp(2000, start=-8, stop=8)"),
 )

@@ -144,3 +144,19 @@ def test_scheme_checks_the_waveform_before_running():
               settings={"waveform": "square(2000)", "period": "1 us", "record_length": "1 us", "shots": 1000})
     assert _measure_time(m, cat) >= 2e-3                                    # 週期至少跟波形一樣長
     st.close()
+
+
+def test_rise_and_chirp():
+    """指數上升：每 τ 變大 e 倍、最後到 1；掃頻脈衝：頭尾在設定的頻率、相位連續。"""
+    r = wf.compile_waveform("rise(1500, tau=150)", 1e-6)
+    assert r.size == 3000 and abs(r[-1]) == pytest.approx(1, abs=0.01)
+    assert abs(r[2000]) / abs(r[1700]) == pytest.approx(np.e, rel=1e-6)
+    c = wf.compile_waveform("chirp(2000, start=-8, stop=8)", 1e-6)
+    f = np.diff(np.unwrap(np.angle(c[50:-50]))) * wf.FS / (2 * np.pi)
+    assert c.size == 4000 and np.abs(c).max() <= 1 + 1e-9 and (np.diff(f) > 0).all()
+    assert f[0] == pytest.approx(-8e6, abs=0.3e6) and f[-1] == pytest.approx(8e6, abs=0.3e6)
+    for text in ("rise(1500, tau=0)", "rise(1500, tau=-5)"):
+        with pytest.raises(ConfigError):
+            wf.compile_waveform(text, 1e-6)
+    for name, _doc, text in wf.PRESETS:
+        assert np.abs(wf.compile_waveform(text, 1e-6)).max() <= 1 + 1e-9, name
