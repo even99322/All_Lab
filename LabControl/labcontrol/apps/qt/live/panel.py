@@ -1,6 +1,7 @@
-"""即時監控分頁：電源群組（左）＋ VNA（右：上參數、下曲線）。本機或「執行於」的量測節點都用同一個畫面。
+"""即時數據：電源群組、VNA 曲線、VNA 參數。本機或「執行於」的量測節點都用同一個畫面。
 
-可以「⧉ 獨立視窗」拿出來單獨看；關閉獨立視窗會放回主視窗分頁。
+平常三塊各放在主視窗的一格（``set_slots`` ＋ ``set_docked(True)``）：右上曲線、右下電源群組與參數。
+「📡 即時數據」把三塊一起拿到獨立視窗（左電源、右 VNA：上參數、下曲線）；關閉獨立視窗會放回主視窗。
 """
 from __future__ import annotations
 
@@ -11,7 +12,41 @@ from PyQt6.QtCore import Qt, pyqtSignal
 
 from ..worker import run_bg
 from .dc_panel import DCGroupsPanel
-from .vna_panel import VNAPanel
+from .vna_panel import KINDS, VNAPanel
+
+
+class DockSlot(QtWidgets.QStackedWidget):
+    """主視窗裡放即時數據其中一塊的位置；那一塊在獨立視窗時顯示「放回這裡」。"""
+
+    back_requested = pyqtSignal()
+
+    def __init__(self, what: str, parent=None) -> None:
+        super().__init__(parent)
+        self._home = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(self._home)
+        lay.setContentsMargins(8, 6, 8, 6)
+        self.addWidget(self._home)
+        away = QtWidgets.QWidget()
+        al = QtWidgets.QVBoxLayout(away)
+        lab = QtWidgets.QLabel(f"{what}在「即時數據」獨立視窗中")
+        lab.setProperty("role", "muted")
+        lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lab.setWordWrap(True)
+        self.b_back = QtWidgets.QPushButton("放回這裡")
+        self.b_back.clicked.connect(self.back_requested.emit)
+        al.addStretch(1)
+        al.addWidget(lab)
+        al.addWidget(self.b_back, 0, Qt.AlignmentFlag.AlignCenter)
+        al.addStretch(1)
+        self.addWidget(away)
+
+    def put(self, w: QtWidgets.QWidget) -> None:
+        self._home.layout().addWidget(w)
+        w.show()
+        self.setCurrentIndex(0)
+
+    def show_away(self) -> None:
+        self.setCurrentIndex(1)
 
 
 class LivePanel(QtWidgets.QWidget):
@@ -55,7 +90,7 @@ class LivePanel(QtWidgets.QWidget):
         vw = QtWidgets.QWidget()
         vl = QtWidgets.QVBoxLayout(vw)
         vl.setContentsMargins(4, 0, 0, 0)
-        t = QtWidgets.QLabel("VNA")
+        t = QtWidgets.QLabel("VNA")                  # 時域介面改成 SHFQC+（set_kind）
         t.setProperty("role", "muted")
         self.vna_title = t
         vl.addWidget(t)
@@ -85,6 +120,36 @@ class LivePanel(QtWidgets.QWidget):
         self.refresh_timer.timeout.connect(self._maybe_reload)
         self.refresh_timer.start(5000)
         self._last_conn: Optional[frozenset] = None
+        self.docked = False
+        self._slots: Optional[tuple] = None
+
+    # ---- 放在主視窗 / 獨立視窗 ----------------------------------------------------------------
+    def set_slots(self, plot: DockSlot, dc: DockSlot, params: DockSlot) -> None:
+        """主視窗的三格：VNA 曲線、電源群組、VNA 參數。"""
+        self._slots = (plot, dc, params)
+
+    def set_docked(self, on: bool) -> None:
+        """on：三塊放進主視窗的三格；off：放回這個面板（在獨立視窗裡看）。"""
+        if self._slots is None or on == self.docked:
+            return
+        self.docked = bool(on)
+        plot, dc, params = self._slots
+        if on:
+            dc.put(self.dc)
+            plot.put(self.vna)
+            params.put(self.vna.params_box)
+            self.vna.set_detached(True)
+        else:
+            self.vna.set_detached(False)
+            self.dcw.layout().addWidget(self.dc, 1)
+            self.vw.layout().addWidget(self.vna, 1)
+            self.dc.show()
+            self.vna.show()
+            for s in self._slots:
+                s.show_away()
+
+    def _on_screen(self) -> bool:
+        return any(w.isVisible() and not w.window().isMinimized() for w in (self, self.dc, self.vna))
 
     # ---- 1.0.36：電源欄的寬度記在這台電腦（LAB/live_prefs.json dc_width，預設 500）-------------------------
     def _saved_dc_width(self) -> int:
@@ -136,6 +201,11 @@ class LivePanel(QtWidgets.QWidget):
         self.vna.set_compact(on)
         self.b_conn.setVisible(not on)
 
+    def set_kind(self, kind: str) -> None:
+        """頻域介面看 VNA、時域介面看 SHFQC+。"""
+        self.vna_title.setText(KINDS[kind][0])
+        self.vna.set_kind(kind)
+
     def _msg(self, m: str) -> None:
         self.msg.setText(m)
         self.message.emit(m)
@@ -154,7 +224,7 @@ class LivePanel(QtWidgets.QWidget):
     def _maybe_reload(self) -> None:
         """儀器連線 / 斷線後自動更新清單（只顯示已連線的電源與 VNA）。"""
         be = self.backend
-        if be is None or not self.isVisible():
+        if be is None or not self._on_screen():
             return
 
         def ok(names):

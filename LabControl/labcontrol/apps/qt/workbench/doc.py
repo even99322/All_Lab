@@ -11,27 +11,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from ....scheme import Block, Catalog, CompileResult, Scheme, compile_scheme
+from ....scheme import Block, Catalog, CompileResult, Measurer, Scheme, compile_scheme
 from ....scheme.catalog import REPEAT
+from ....scheme.domain import FREQ, measurers
 from ....scheme.graph import BODY, NEXT, START, SchemeGraph
 from ....settings import setting
-
-
-#: 0.0.31：快速調整面板記錄的欄位（改過 QUICK_MIN 次以上就列出）
-QUICK_FIELDS = {"set": ("value", "start", "stop", "step", "points", "settle"), "wait": ("seconds",)}
-QUICK_MIN = 2
-
-
-def quick_values(scheme: Scheme) -> Dict[str, Any]:
-    """「方塊id.欄位」→ 值（量測方塊的設定是「方塊id.settings.鍵」）。"""
-    out: Dict[str, Any] = {}
-    for b in scheme.flat():
-        for f in QUICK_FIELDS.get(b.kind, ()):
-            out[f"{b.id}.{f}"] = getattr(b, f, None)
-        if b.kind == "measure":
-            for k, v in (b.settings or {}).items():
-                out[f"{b.id}.settings.{k}"] = v
-    return out
 
 
 from ....scheme.background import BG_ID, enabled as background_enabled  # noqa: E402
@@ -57,6 +41,8 @@ class WorkbenchDoc(QObject):
         self.roles: Dict[str, Dict[str, List[str]]] = {}
         #: 1.0.1：方案在哪台量測電腦執行（本機 = 這台的名稱；遠端 = 選的節點）；None = 不知道
         self.run_node: Optional[str] = None
+        #: 頻域 / 時域介面：「新增節點」與量測設定只列這個領域的儀器（scheme/domain.py）
+        self.domain = FREQ
         self.result: CompileResult = compile_scheme(self.scheme, catalog)
 
     # ---- 讀取 -------------------------------------------------------------
@@ -67,20 +53,33 @@ class WorkbenchDoc(QObject):
     def node(self, nid: Optional[str]) -> Optional[Block]:
         return self.graph.nodes.get(nid) if nid else None
 
+    def measurers(self) -> List[Measurer]:
+        """這個領域（頻域 VNA / 時域 SHFQC+）可以選的量測儀器。"""
+        return measurers(self.catalog, self.domain)
+
+    # ---- 頻域 / 時域各有自己的方案 ------------------------------------------------
+    def state(self) -> Dict[str, Any]:
+        """目前方案的全部狀態（含復原紀錄），切換領域時收起來。"""
+        return {"scheme": self.scheme, "path": self.path, "dirty": self.dirty, "selected": self.selected,
+                "undo": list(self._undo), "redo": list(self._redo)}
+
+    def restore(self, st: Dict[str, Any]) -> None:
+        """放回 state()：方案、路徑、未儲存、復原紀錄都和切走時一樣。"""
+        self.scheme, self.path, self.selected = st["scheme"], st["path"], None
+        self._undo, self._redo = list(st["undo"]), list(st["redo"])
+        self.remap()                             # 切走的期間可能換了執行的電腦
+        self._after_change(None)
+        self.dirty = st["dirty"]
+        self.selected = st["selected"] if self.node(st["selected"]) is not None else None
+        self.selection_changed.emit(self.selected)
+
     # ---- 修改 -------------------------------------------------------------
     def mutate(self, fn: Callable[[Scheme], Any], origin: object = None, select: Any = "keep") -> Any:
         snap = self.scheme.to_dict()
-        before = quick_values(self.scheme)
         out = fn(self.scheme)
         self.scheme.sync_from_graph()
         if self.scheme.to_dict() == snap:
             return out
-        after = quick_values(self.scheme)
-        for k, v in after.items():                     # 0.0.31：記住常改的欄位（快速調整面板）
-            if k in before and before[k] != v and self.scheme.quick.get(k, 0) >= 0:
-                self.scheme.quick[k] = self.scheme.quick.get(k, 0) + 1
-        for k in [k for k in self.scheme.quick if k not in after]:
-            del self.scheme.quick[k]                   # 方塊刪掉了
         self._undo.append(snap)
         del self._undo[:-300]
         self._redo.clear()

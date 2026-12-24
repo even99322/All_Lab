@@ -150,8 +150,9 @@ def test_run_from_window(win, tmp_path):
                output={"formats": ["hdf5"], "file_name": "w.hdf5", "root": str(tmp_path)})
     win.doc.replace_scheme(s)
     assert win.doc.result.ok
-    # 0.0.25：主視窗只有「左：流程（流程圖＋儀器參數）、右：檔案設置」；量測監控是開始後彈出的獨立視窗
-    assert win.flow.isVisible() and win.files.isVisible() and win.chan_stack.isVisible()
+    # 主視窗：左＝流程圖、檔案設置，右＝即時圖、電磁鐵控制、參數；量測監控是開始後彈出的獨立視窗
+    assert win.flow.isVisible() and win.files.isVisible() and win.live.dc.isVisible() and win.live.vna.isVisible()
+    assert not win.chan_stack.isVisible() and win.chan_stack.window() is win.channels_window
     assert not win.monitor.isVisible() and win.monitor.window() is win.measure_window
     win.start_measurement()
     assert win.measure_window.isVisible() and win.monitor.isVisible()

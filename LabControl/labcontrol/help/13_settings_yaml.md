@@ -31,6 +31,7 @@
 | 單位選單、小數位數、方塊顏色 | `editor.units`、`editor.colors` | |
 | 2D 影像色表、截面 | `monitor.colormap`、`monitor.cuts` | viridis、true |
 | 電源讀值間隔 | `live.poll_s` | 1 s |
+| 即時圖連上就一直讀 | `live.auto_read` | true |
 | 即時數據全域最大速率 | `live.max_ramp_mA_s` | 10 |
 | ⏻ 關閉 / 開啟的速率 | `live.power_rate_mA_s` | 10 |
 | M1–M3 回去的速率 | `live.memory_ramp_mA_s` | 0.05 |

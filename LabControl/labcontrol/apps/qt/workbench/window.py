@@ -1,17 +1,18 @@
 """Lab Control 主視窗（仿 Labber Measurement Editor 的操作邏輯）。
 
-    ┌──────────────────────────────┬─────────────────────────┐
-    │ 量測方案（流程圖）             │ 檔案設置                  │
-    │  節點自由拖動、拉線連接          │  檔名、資料夾、標籤、執行、    │
-    ├──────────────────────────────┤  檢查與估時、已存的數據      │
-    │ 儀器參數（Channels）           │                         │
-    │  拖到流程圖建立節點、取值 / 設定值 │                         │
-    └──────────────────────────────┴─────────────────────────┘
+    ┌─────────────────────────────┬──────────────────────────────┐
+    │ 量測方案                      │ VNA 即時量測                   │
+    │  左：存檔的儀器設定；右：流程圖    │  連上就一直讀（RF 開或關都讀）      │
+    ├─────────────────────────────┼───────────────┬──────────────┤
+    │ 檔案設置                      │ 電磁鐵控制       │ VNA 參數設置   │
+    │  檔名、資料夾、標籤、執行、檢查與估時 │  電源群組        │  RF、頻率、功率…│
+    └─────────────────────────────┴───────────────┴──────────────┘
 
-量測面板只有「左邊設計流程、右邊設置存檔」（0.0.25）：
+  * 工具列「頻域 | 時域」：頻域以 VNA 為主、時域以 SHFQC+ 為主；兩邊各有自己的方案、即時圖與參數（scheme/domain.py）。
   * 量測監控（進度、曲線、2D、暫停 / 停止）在按「▶ 開始量測」後以獨立視窗彈出；工具列「📈 量測監控」再開。
-  * 即時數據（電源群組、VNA）用工具列「📡 即時數據」開獨立視窗。
-  * 關閉這兩個視窗只是收起來，量測照常進行。
+  * 「📡 即時數據」把右邊三格一起拿到獨立視窗（例如放第二個螢幕），關閉就放回來。
+  * 「🎛 儀器參數」：全部儀器的參數列表（取值、設定值、拖到流程圖），獨立視窗。
+  * 關閉這些視窗只是收起來，量測照常進行。
 """
 from __future__ import annotations
 
@@ -25,9 +26,11 @@ from .... import APP_NAME, __version__
 from ....core.station import Station
 from ....paths import lab_home, lab_path, open_folder
 from ....scheme import TEMPLATES, Scheme, build_catalog
-from ....scheme.templates import default_template
+from ....scheme.domain import DOMAINS, FREQ, adapt_template, base_template, domain_of
+from ....scheme.templates import default_template, load_template
 from .channels import ChannelPanel
 from .doc import WorkbenchDoc
+from .domain_switch import DomainSwitch
 from .files_panel import FilePanel
 from .. import theme
 from .graph_view import FlowPanel
@@ -49,14 +52,18 @@ def _panel(title: str, body: QtWidgets.QWidget, extra: Optional[QtWidgets.QWidge
     head.setContentsMargins(14, 9, 10, 7)
     head.setSpacing(8)
     lab = QtWidgets.QLabel(title)
+    lab.setObjectName("paneltitle")
     theme.on_change(lab, lambda lab: lab.setStyleSheet(
         f"font-weight:600; font-size:15px; color:{theme.c('title')}; background:transparent;"))
     head.addWidget(lab)
     if subtitle:
         sub = QtWidgets.QLabel(subtitle)
+        sub.setObjectName("panelsub")
+        sub.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         theme.on_change(sub, lambda x: x.setStyleSheet(f"color:{theme.c('muted')}; font-size:12px; background:transparent;"))
-        head.addWidget(sub)
-    head.addStretch()
+        head.addWidget(sub, 1)
+    else:
+        head.addStretch()
     if extra is not None:
         head.addWidget(extra)
     hw = QtWidgets.QWidget()
@@ -79,7 +86,9 @@ def _wrap_style(w: QtWidgets.QWidget) -> None:
 
 
 class ToolWindow(QtWidgets.QMainWindow):
-    """主視窗的獨立視窗（即時數據、量測監控）：內容常駐，關閉只是收起來。"""
+    """主視窗的獨立視窗（即時數據、量測監控、儀器參數）：內容常駐，關閉只是收起來。"""
+
+    closed = QtCore.pyqtSignal()
 
     def __init__(self, body: QtWidgets.QWidget, title: str, parent: QtWidgets.QWidget,
                  size: tuple = (1100, 760)) -> None:
@@ -94,6 +103,10 @@ class ToolWindow(QtWidgets.QMainWindow):
         theme.on_change(wrap, _wrap_style)
         self.setCentralWidget(wrap)
         self.body = body
+
+    def closeEvent(self, ev) -> None:  # noqa: N802
+        super().closeEvent(ev)
+        self.closed.emit()
 
     def open(self) -> None:
         if self.isMinimized():
@@ -161,6 +174,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.station = station
         self.root = root
         self.doc = WorkbenchDoc(scheme or default_template() or Scheme("新量測方案"), build_catalog(station), self)
+        self.domain = DOMAINS[FREQ]                     # 頻域（VNA）/ 時域（SHFQC+）
+        self._domain_docs: dict = {}                    # 另一個領域收起來的方案（WorkbenchDoc.state()）
         self.resize(1680, 1000)
 
         self.flow = FlowPanel(self.doc)
@@ -190,28 +205,56 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
 
         left = QtWidgets.QSplitter(Qt.Orientation.Vertical)
         left.addWidget(_panel("量測方案", self.flow, subtitle="流程圖"))
-        left.addWidget(_panel("儀器參數", self.chan_stack))
-        left.setSizes([620, 360])
-        # 即時數據（直接控制電源群組 / VNA）與量測監控：各自的獨立視窗（關閉 = 收起來）
-        from ..live import LivePanel
+        left.addWidget(_panel("檔案設置", self.files, subtitle="存檔 · 執行 · 檢查與估時"))
+        left.setSizes([560, 380])
+        # 即時數據（直接控制電源群組 / VNA）：平常在主視窗右邊三格，「📡 即時數據」拿到獨立視窗
+        from ..live import DockSlot, LivePanel
         from ....remote.backend import LocalBackend
         from ....remote.hub import hostname
 
         self.live = LivePanel()
         self.live.set_backend(LocalBackend(station), f"local:{hostname()}", "本機")
+        self.flow.record.set_source(self.live.backend, station)
         self.live.set_compact(False)
         self.live.b_pop.setVisible(False)
         self.live.message.connect(lambda m: self.statusBar().showMessage(m, 8000))
         self.live_window = ToolWindow(self.live, f"即時數據（本機）— {APP_NAME}", self, (1200, 760))
+        self.live_window.closed.connect(lambda: self.live.set_docked(True))
         self.measure_window = ToolWindow(self.mon_stack, f"量測監控 — {APP_NAME}", self, (1100, 800))
+        self.channels_window = ToolWindow(self.chan_stack, f"儀器參數 — {APP_NAME}", self, (620, 760))
+        slots = [DockSlot(what) for what in ("即時曲線", "電磁鐵控制", "參數設置")]
+        for s in slots:
+            s.back_requested.connect(self.live_window.close)
+        plot_slot, dc_slot, param_slot = slots
+        self.live.set_slots(plot_slot, dc_slot, param_slot)
+        b_conn = QtWidgets.QPushButton("全部連線")
+        b_conn.setObjectName("dockConnectAll")
+        b_conn.setToolTip(self.live.b_conn.toolTip())
+        b_conn.clicked.connect(self.live.connect_all)
+        self.b_connect_all = b_conn
+        self.plot_panel = _panel("", plot_slot, subtitle=self.domain.live_note)
+        self.dc_panel = _panel("電磁鐵控制", dc_slot, extra=b_conn, subtitle="電源群組")
+        self.param_panel = _panel("", param_slot)
+        right_bottom = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
+        right_bottom.addWidget(self.dc_panel)
+        right_bottom.addWidget(self.param_panel)
+        right_bottom.setSizes([478, 436])
+        right = QtWidgets.QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self.plot_panel)
+        right.addWidget(right_bottom)
+        right.setSizes([500, 440])
+        for sp in (left, right, right_bottom):
+            sp.setHandleWidth(6)
+            sp.setChildrenCollapsible(False)
         self._was_busy = False
         self.busy_timer = QtCore.QTimer(self)
         self.busy_timer.timeout.connect(self._sync_busy)
         self.busy_timer.start(700)
         main = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
         main.addWidget(left)
-        main.addWidget(_panel("檔案設置", self.files, subtitle="存檔 · 執行 · 檢查與估時"))
-        main.setSizes([1060, 620])
+        main.addWidget(right)
+        main.setSizes([750, 920])
+        main.setChildrenCollapsible(False)
         main.setHandleWidth(6)
         wrap = QtWidgets.QWidget()
         wl = QtWidgets.QVBoxLayout(wrap)
@@ -221,6 +264,9 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         theme.on_change(wrap, _wrap_style)
         self.setCentralWidget(wrap)
         self._toolbar()
+        self._show_domain()
+        self.live.set_docked(True)
+        self.live.vna.set_auto(bool(setting("live.auto_read", True)))
         self.status = QtWidgets.QLabel()
         self.statusBar().addPermanentWidget(self.status, 1)
         self.doc.changed.connect(lambda _o: self._refresh())
@@ -231,7 +277,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.st_bridge.on("station.changed", self._station_changed)
         # 1.0.28：VNA 連線 / 偵測到 port 數 → 量測方塊的 S 參數清單跟著更新（4 port → S11…S44）
         self.vna_bridge = QtEventBridge(station.bus, "*", parent=self)
-        self.vna_bridge.on("instrument.connected", lambda p: self._vna_traces_changed(p.get("name")))
+        self.vna_bridge.on("instrument.connected", lambda p: self._instrument_connected(p.get("name")))
         self.vna_bridge.on("vna.ports", lambda p: self._vna_traces_changed(p.get("name")))
         self.vna_bridge.on("data.exported", lambda p: str(p.get("path", "")).endswith(".nc") and
                            setattr(self, "_last_saved_nc", str(p.get("path"))))
@@ -258,6 +304,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         for w in (self.live_window, self.measure_window):
             w.setAcceptDrops(True)
         self._refresh()
+        if scheme is None and self.live.vna.ui.load().get("domain") in DOMAINS:      # 上次用的介面
+            self.set_domain(self.live.vna.ui.load()["domain"])
 
     # ---- 工具列 -------------------------------------------------------------
     def _new_toolbar(self, name: str) -> QtWidgets.QToolBar:
@@ -304,7 +352,9 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         act = tb.addAction("🖧 儀器伺服器", self.open_server)
         act.setToolTip("連線 / 新增 / 直接控制儀器、驅動測試（Labber Instrument Server）")
         a = tb.addAction("📡 即時數據", self.popout_live)
-        a.setToolTip("即時數據獨立視窗：電源群組（前往目標、記憶、微調）與 VNA（參數、曲線）")
+        a.setToolTip("把右邊的即時圖、電磁鐵控制、參數設置一起拿到獨立視窗（例如放第二個螢幕）；關閉就放回主視窗")
+        a = tb.addAction("🎛 儀器參數", self.show_channels)
+        a.setToolTip("所有儀器的參數列表：取值、設定值、拖到流程圖建立節點")
         a = tb.addAction("📈 量測監控", self.show_measure_window)
         a.setToolTip("量測進度、曲線、2D 影像、暫停 / 停止（開始量測時會自動彈出）")
         self._remote_toolbar(tb)
@@ -355,6 +405,9 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         tb.addWidget(mode)
         self.act_theme = theme.make_toggle_action(self)
         tb.addAction(self.act_theme)
+        self.domain_switch = DomainSwitch(self.domain.key)
+        self.domain_switch.chosen.connect(self.set_domain)
+        tb.addWidget(self.domain_switch)
         lab = QtWidgets.QToolButton()
         lab.setText("設定 ▾")
         lab.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -446,7 +499,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         for key, (label, fn) in items:
             a = menu.addAction(label, lambda k=key: self.project_sync.load_template(k))
             a.setCheckable(True)
-            a.setChecked(key == self.doc.scheme.template)
+            a.setChecked(key == base_template(self.doc.scheme.template))
         if not items:
             menu.addAction("（LAB/templates 沒有範本）").setEnabled(False)
         menu.addSeparator()
@@ -470,7 +523,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         if not self.monitor.busy:                              # 1.0.36：監控的條件觸發開關跟著方案
             self.monitor.set_trigger_config(self.files._trig_config(), self.files.trigger_channels())
         err = sum(1 for i in r.issues if i.level == "error")
-        self.status.setText((f"✖ {err} 個錯誤（見右邊「檢查與估時」）" if err else "✔ 可以執行")
+        self.status.setText((f"✖ {err} 個錯誤（見左下「檢查與估時」）" if err else "✔ 可以執行")
                             + (f"　·　{self.doc.path}" if self.doc.path else "")
                             + f"　·　設定資料夾 {lab_home()}")
 
@@ -552,9 +605,65 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
             self.statusBar().showMessage(f"🔁 方案的儀器換成這台的：{txt}", 10000)
 
     def _load_scheme(self, scheme: Scheme, path: Optional[str]) -> None:
+        want = domain_of(scheme, self.doc.catalog)          # SHFQC 的方案開在時域介面、VNA 的開在頻域介面
+        if want is not None and want != self.domain.key and not self.set_domain(want):
+            return
         if self._confirm_discard():
             self.doc.replace_scheme(scheme, path)
             self.flow.view.fit_all()
+
+    # ---- 頻域 / 時域 --------------------------------------------------------------
+    def set_domain(self, key: str) -> bool:
+        """切換量測介面：各自的方案（含未儲存的修改與復原紀錄）收起來 / 放回，即時圖與參數換成那種儀器。"""
+        if key == self.domain.key:
+            return True
+        if self.monitor.busy:
+            self.domain_switch.set_current(self.domain.key)
+            self.statusBar().showMessage("量測進行中，量完再切換頻域 / 時域", 8000)
+            return False
+        self.files.commit_edits()
+        self.project_sync.settle()
+        project = self.project_sync.project()
+        self._domain_docs[self.domain.key] = self.doc.state()
+        self.domain = DOMAINS[key]
+        self.doc.domain = key
+        saved = self._domain_docs.pop(key, None)
+        first = None
+        with self.project_sync.paused():
+            if saved is not None:
+                self.doc.restore(saved)
+            else:                                            # 第一次切過來：同樣的預設範本，量測換成這個領域的儀器
+                first = default_template()
+                first = adapt_template(first, self.doc.catalog, key) if first is not None else None
+                self.doc.replace_scheme(first or Scheme("新量測方案"))
+        self._show_domain()
+        self.live.set_kind(self.domain.kind)
+        self.flow.view.fit_all()
+        self.live.vna.ui.save(domain=key)
+        if first is not None and project:                    # 有選專案：開那個專案自己的版本
+            self.project_sync.load_template(base_template(first.template), project)
+        if saved is None and first is None and not self.doc.measurers():
+            self.statusBar().showMessage(f"這台的儀器清單沒有 {self.domain.device}：到「儀器伺服器」新增後就能用", 12000)
+        return True
+
+    def _show_domain(self) -> None:
+        self.domain_switch.set_current(self.domain.key)
+        dev = self.domain.device
+        for panel, title in ((self.plot_panel, f"{dev} 即時量測"), (self.param_panel, f"{dev} 參數設置")):
+            panel.findChild(QtWidgets.QLabel, "paneltitle").setText(title)
+        self.plot_panel.findChild(QtWidgets.QLabel, "panelsub").setText(self.domain.live_note)
+
+    def domain_template(self, key: str) -> Optional[Scheme]:
+        """範本在目前領域的版本；時域但這台沒有 SHFQC+ → 提示並回傳 None。"""
+        s = adapt_template(load_template(key), self.doc.catalog, self.domain.key)
+        if s is None:
+            QtWidgets.QMessageBox.information(self, "範本", f"這台的儀器清單沒有 {self.domain.device}：\n"
+                                              "先到「🖧 儀器伺服器 → 新增儀器」加入，再開範本。")
+        return s
+
+    def _other_dirty(self) -> list:
+        """另一個領域收起來、還沒存的方案。"""
+        return [(DOMAINS[k], st) for k, st in self._domain_docs.items() if st["dirty"]]
 
     def new_scheme(self) -> None:
         self._load_scheme(Scheme("新量測方案"), None)
@@ -723,7 +832,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         r = self.doc.result
         if not r.ok:
             self.files.setCurrentIndex(2)
-            QtWidgets.QMessageBox.warning(self, "無法開始", "方案有錯誤，請看右邊「檢查與估時」。")
+            QtWidgets.QMessageBox.warning(self, "無法開始", "方案有錯誤，請看左下「檢查與估時」。")
             return
         if self.monitor.busy:
             return
@@ -769,15 +878,25 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         if busy != self._was_busy:
             self._was_busy = busy
             self.live.set_busy(busy)
+            self.b_connect_all.setEnabled(not busy)
+            self.domain_switch.setEnabled(not busy)
+            if not busy:
+                self.flow.record.refresh()              # 量測改過儀器設定：重新讀目前的值
             if busy:
                 self.show_measure_window()
 
     def popout_live(self) -> None:
-        """「📡 即時數據」：開啟（或叫到最前面）即時數據視窗。"""
+        """「📡 即時數據」：右邊三格一起拿到獨立視窗（已經開著就叫到最前面）；關閉視窗會放回主視窗。"""
+        self.live.set_docked(False)
         self.live_window.open()
+
+    def show_channels(self) -> None:
+        """「🎛 儀器參數」：全部儀器的參數列表。"""
+        self.channels_window.open()
 
     def set_live_backend(self, backend, key: str, label: str) -> None:
         self.live.set_backend(backend, key, label)
+        self.flow.record.set_source(backend, self.remote_mirror if getattr(backend, "remote", False) else self.station)
         self.live_window.setWindowTitle(f"即時數據（{label}）— {APP_NAME}")
 
     def open_field_calibration(self, magnet: str = "", path: str = "") -> None:
@@ -788,6 +907,10 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
             path = str(getattr(self, "_last_saved_nc", "") or "")
         dlg = FieldCalDialog(self.station, self, magnet=magnet, path=path or None)
         dlg.exec()
+
+    def _instrument_connected(self, name) -> None:
+        self._vna_traces_changed(name)
+        self.flow.record.refresh_soon()
 
     def _vna_traces_changed(self, name) -> None:
         if getattr(self, "remote_target", None) is not None:
@@ -812,6 +935,8 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         """1.0.33：儀器改名 → 目前開著的方案裡用到的地方也改（存檔的方案在 core/rename_refs.py 改）。"""
         from ....core.rename_refs import rename_scheme
 
+        for st in self._domain_docs.values():
+            rename_scheme(st["scheme"], old, new)
         try:
             if self.doc.mutate(lambda sch: rename_scheme(sch, old, new)):
                 self.statusBar().showMessage(f"目前的方案：{old} 已改成 {new}", 8000)
@@ -854,6 +979,11 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         if not self._confirm_discard():
             ev.ignore()
             return
+        for d, st in self._other_dirty():
+            q = QtWidgets.QMessageBox.question(self, "未儲存", f"{d.label}介面的方案「{st['scheme'].name}」尚未儲存，確定要放棄修改？")
+            if q != QtWidgets.QMessageBox.StandardButton.Yes:
+                ev.ignore()
+                return
         if getattr(self, "local_link", None) is not None:
             self.local_link.stop()
         if getattr(self, "_drop_filter", None) is not None:
@@ -863,6 +993,7 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
         self.platform.close()
         self.live_window.close()
         self.measure_window.close()
+        self.channels_window.close()
         self.live.vna.close_windows()
         self.monitor.close_bridge()
         self.st_bridge.close()

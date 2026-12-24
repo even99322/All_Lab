@@ -157,6 +157,9 @@ class RemoteMixin:
         try:
             if self.doc.dirty:
                 self.doc.scheme.save(lab_path("schemes", "_更新前自動儲存.scheme.yaml"))
+            for d, st in self._other_dirty():             # 另一個介面（頻域 / 時域）收起來的方案
+                st["scheme"].save(lab_path("schemes", f"_更新前自動儲存_{d.label}.scheme.yaml"))
+                st["dirty"] = False
         except Exception:  # noqa: BLE001
             pass
         self.doc.dirty = False

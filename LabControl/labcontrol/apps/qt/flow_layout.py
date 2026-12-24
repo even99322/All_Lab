@@ -8,10 +8,12 @@ from PyQt6.QtCore import Qt
 
 
 class FlowLayout(QtWidgets.QLayout):
-    def __init__(self, parent=None, spacing: int = 6) -> None:
+    def __init__(self, parent=None, spacing: int = 6, one_line: bool = False) -> None:
+        """one_line：空間夠就排成一列（想要的寬度 = 全部排一列），不夠才換行；預設只要求放得下最寬的一個。"""
         super().__init__(parent)
         self._items: List[QtWidgets.QLayoutItem] = []
         self._spacing = spacing
+        self._one_line = one_line
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, item) -> None:  # noqa: N802
@@ -40,7 +42,11 @@ class FlowLayout(QtWidgets.QLayout):
         self._do(rect, test=False)
 
     def sizeHint(self):  # noqa: N802
-        return self.minimumSize()
+        s = self.minimumSize()
+        if self._one_line:
+            w = [it.sizeHint().width() for it in self._items if it.widget() is None or not it.widget().isHidden()]
+            s.setWidth(max(s.width(), sum(w) + self._spacing * max(0, len(w) - 1)))
+        return s
 
     def minimumSize(self):  # noqa: N802
         s = QtCore.QSize()

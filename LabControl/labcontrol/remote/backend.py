@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from ..core.instrument import live_reading
 from ..core.station import Station
 
 
@@ -140,6 +141,7 @@ class LocalBackend:
         from ..core import vna_ports
 
         return [{"name": n, "label": i.options.get("label", n), "traces": list(i.trace_list()),
+                 "kind": getattr(i, "MEASURE_KIND", "") or "",
                  "ports": vna_ports.merge(n, i.ports) if getattr(i, "ports", None) else None}
                 for n, i in self.station.instruments.items() if i.connected and isinstance(i, TraceAcquirer)]
 
@@ -201,8 +203,9 @@ class LocalBackend:
         if isinstance(stim, dict):
             stim.clear()                      # 頻率設定可能剛改過：重新讀頻率軸
         try:
-            x = inst.x_axis(trace)
-            z = np.asarray(inst.acquire(trace))
+            with live_reading():
+                x = inst.x_axis(trace)
+                z = np.asarray(inst.acquire(trace))
         finally:
             if create:
                 inst.options["auto_create_trace"] = old
@@ -229,8 +232,9 @@ class LocalBackend:
         if isinstance(stim, dict):
             stim.clear()
         try:
-            x = inst.x_axis(traces[0])
-            zs = {k: np.asarray(v) for k, v in inst.acquire_many(traces).items()}
+            with live_reading():
+                x = inst.x_axis(traces[0])
+                zs = {k: np.asarray(v) for k, v in inst.acquire_many(traces).items()}
         finally:
             if create:
                 inst.options["auto_create_trace"] = old

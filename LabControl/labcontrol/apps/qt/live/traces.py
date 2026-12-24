@@ -15,6 +15,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
 
 from .. import theme
+from ..flow_layout import FlowLayout
 
 #: 格式：key → (按鈕文字, y 軸標題, 單位, 單位群組)；順序 = VNA 面板的格式鍵
 FORMATS: Dict[str, Tuple[str, str, str, str]] = {
@@ -799,9 +800,7 @@ class FormatBar(QtWidgets.QWidget):
         seg = QtWidgets.QWidget()
         seg.setObjectName("formatSegments")
         seg.setProperty("solaraSegmented", True)
-        seg_row = QtWidgets.QHBoxLayout(seg)
-        seg_row.setContentsMargins(0, 0, 0, 0)
-        seg_row.setSpacing(4)
+        seg_row = FlowLayout(seg, spacing=4, one_line=True)    # 窄的時候換行，不會把主視窗右上那一格撐寬
         row.addWidget(seg)
         for f, (text, *_r) in FORMATS.items():
             b = QtWidgets.QPushButton(text)

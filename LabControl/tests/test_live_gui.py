@@ -1,4 +1,4 @@
-"""0.0.9：主視窗右上「即時監控 / 量測監控」分頁、電源群組卡片（合併 / 拆開 / 記憶 / 微調）、VNA、獨立視窗。"""
+"""0.0.9：即時數據（主視窗右邊三格 / 獨立視窗）、量測監控、電源群組卡片（合併 / 拆開 / 記憶 / 微調）、VNA、獨立視窗。"""
 import os
 import time
 
@@ -65,7 +65,7 @@ def pump(cond, s=10.0):
 
 def test_live_tab_groups_merge_memory_fine(win, monkeypatch):
     live, dc = win.live, win.live.dc
-    # 0.0.25：主視窗只有流程與存檔；即時數據、量測監控都是獨立視窗，一開始不顯示
+    # 即時數據平常在主視窗右邊三格；「📡 即時數據」才拿到獨立視窗。量測監控是獨立視窗，一開始不顯示
     assert not win.live_window.isVisible() and not win.measure_window.isVisible()
     assert win.live.window() is win.live_window and win.mon_stack.window() is win.measure_window
     win.popout_live()                                                  # 「📡 即時數據」

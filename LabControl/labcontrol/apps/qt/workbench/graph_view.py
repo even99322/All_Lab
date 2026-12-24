@@ -3,7 +3,7 @@
 操作：
   * 拖動節點：自由擺放。
   * 從節點的輸出點（下方「完成後」/ 右側「每一點 ⟲」）拖到另一個節點 → 連線；拖到空白處 → 選單新增節點並連上。
-  * 從左下儀器參數列表拖進來：放在連線上 = 插入；放在節點上 = 接在它後面；放在空白處 = 未連接的節點。
+  * 從「🎛 儀器參數」視窗拖進來：放在連線上 = 插入；放在節點上 = 接在它後面；放在空白處 = 未連接的節點。
   * 雙擊節點：Labber 式設定視窗。右鍵：編輯、切換掃描 / 固定、刪除…
   * Delete：刪除選取的節點或連線。Ctrl + 滾輪：縮放；中鍵拖曳：平移。
   * 掃描節點的迴圈範圍會自動畫框（框越外面 = 迴圈越外層）。
@@ -207,7 +207,7 @@ class NodeItem(QtWidgets.QGraphicsObject):
 
 
 class BackgroundItem(QtWidgets.QGraphicsObject):
-    """1.0.6：「背景＋去背」開關打開時，流程最下面的一個精簡方塊（點它 → 右邊「Data 方塊」分頁設定）。"""
+    """1.0.6：「背景＋去背」開關打開時，流程最下面的一個精簡方塊（點它 → 「檔案設置」的「Data 方塊」分頁設定）。"""
     BW, BH = 232.0, 50.0
 
     def __init__(self, view: "FlowView") -> None:
@@ -231,7 +231,7 @@ class BackgroundItem(QtWidgets.QGraphicsObject):
         self.setToolTip("\n".join(f"{'✖' if i.level == 'error' else '⚠'} {i.message}" for i in iss
                                   if i.level != "info")
                         or "主量測完成後：勾選的電源設到背景電流 → 用相同的 VNA 設定量一條背景 → 存背景檔 → 去背\n"
-                           "點一下在右邊「Data 方塊」分頁設定")
+                           "點一下在「檔案設置 → Data 方塊」設定")
         self.update()
 
     def boundingRect(self) -> QRectF:
@@ -459,7 +459,7 @@ def describe(doc: WorkbenchDoc, nid: str, b: Optional[Block]) -> Tuple[str, str,
             names = "、".join(lp.target.short for lp in r.loops[:r.split_depth])
             sub = f"每次{names}走一步存一個檔\n共 {getattr(r, 'n_files_main', 0) or r.n_files} 個檔（點一下設定命名）"
         else:
-            sub = "整個量測存成一個檔\n檔名與格式見右邊「檔案設置」"
+            sub = "整個量測存成一個檔\n檔名與格式見下面「檔案設置」"
         return "Data", sub, "存檔", "save"
     if b.kind == "wait":
         return "等待", f"{_fmt(b.seconds)} s", "", "wait"
@@ -889,9 +889,10 @@ class FlowView(QtWidgets.QGraphicsView):
             sub = m.addMenu(f"{title_prefix}：{title}")
             for t in items:
                 sub.addAction(t.label, lambda t=t: add({"kind": "set", "target": t.ref}))
-        if cat.measurers:
+        have = self.doc.measurers()                    # 頻域只列 VNA、時域只列 SHFQC+
+        if have:
             sub = m.addMenu(f"{title_prefix}：量測")
-            for mm in cat.measurers:
+            for mm in have:
                 sub.addAction(f"{mm.head} · {mm.label}", lambda mm=mm: add({"kind": "measure", "instrument": mm.ref}))
         from ....scheme.catalog import REPEAT
 
@@ -1208,7 +1209,7 @@ class FlowPanel(QtWidgets.QWidget):
         self.bg_toggle.setText("背景＋去背")
         self.bg_toggle.setCheckable(True)
         self.bg_toggle.setToolTip("打開：主量測完成後自動量背景（勾選的電源設到背景電流，VNA 設定與主量測相同）並去背，"
-                                  "\n流程圖最下面只多一個精簡方塊；點它在右邊設定")
+                                  "\n流程圖最下面只多一個精簡方塊；點它在下面「檔案設置」設定")
         self.bg_toggle.toggled.connect(self._toggle_background)
         bar.addWidget(self.bg_toggle)
         # 預覽執行（動畫，不碰儀器）
@@ -1238,23 +1239,24 @@ class FlowPanel(QtWidgets.QWidget):
         bar.addWidget(self.preview_status)
         self.preview.status.connect(self.preview_status.setText)
         self.preview.running_changed.connect(self._preview_running)
-        bar.addStretch()
         self.summary = QtWidgets.QLabel()
         self.summary.setStyleSheet("color:palette(text);")
-        bar.addWidget(self.summary)
+        self.summary.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.summary.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        bar.addWidget(self.summary, 1)
         lay.addLayout(bar)
-        from .quick_panel import QuickPanel
+        from .record_panel import RecordPanel
 
-        self.quick = QuickPanel(doc)                   # 0.0.31：左邊「常改的數值」
+        self.record = RecordPanel(doc)                 # 左邊「存檔的儀器設定」（以前是「常改的數值」）
         self.split = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
-        self.split.addWidget(self.quick)
+        self.split.addWidget(self.record)
         self.split.addWidget(self.view)
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
-        self.split.setSizes([200, 1000])
+        self.split.setSizes([260, 700])
         self.split.setCollapsible(1, False)
         lay.addWidget(self.split, 1)
-        hint = QtWidgets.QLabel("拖動節點自由擺放 · 從節點的圓點拉線連接 · 從左下列表拖入參數 / 量測 · 雙擊編輯 · 右鍵更多")
+        hint = QtWidgets.QLabel("拖動節點自由擺放 · 從節點的圓點拉線連接 · 從「🎛 儀器參數」拖入參數 / 量測 · 雙擊編輯 · 右鍵更多")
         hint.setStyleSheet("color:palette(placeholder-text); padding:2px 8px; font-size:11px;")
         lay.addWidget(hint)
         doc.changed.connect(lambda _o: self._summary())

@@ -139,7 +139,7 @@ def norm_formats(formats: List[str]) -> List[str]:
 
 
 def file_settings(scheme: Scheme, save: Optional[Block] = None) -> Dict[str, Any]:
-    """檔案設定：方案的 output（右下「檔案設置」）> Data 節點（舊格式）> settings.yaml。"""
+    """檔案設定：方案的 output（「檔案設置」面板）> Data 節點（舊格式）> settings.yaml。"""
     o = scheme.output
     if "formats" in o:
         formats = list(o.get("formats") or [])
@@ -350,7 +350,7 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
     for nid in scheme.loose_ids:
         warn("這個節點沒有接到流程上（從「開始」連不到），不會執行", scheme.graph.nodes[nid])
     if not flat:
-        err("方案是空的：從左下的儀器參數列表把電源、量測拖進流程圖，並從「開始」連線")
+        err("方案是空的：按流程圖的「＋ 新增節點」（或從「🎛 儀器參數」拖進來）加入電源與量測，並從「開始」連線")
         return res
     for b in flat:
         if b.kind == "debg":

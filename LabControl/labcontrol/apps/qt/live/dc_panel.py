@@ -28,6 +28,8 @@ from ..worker import run_bg
 from .digit_dial import DigitDial
 
 MIME = "application/x-labcontrol-source"
+#: 看遠端節點的電源時，每幾次計時才讀一次（電源面板現在一直在主視窗上，避免一直佔用 Hub 流量）
+REMOTE_POLL_EVERY = 3
 
 
 def fmt_level(v: Any, unit: str) -> str:
@@ -520,6 +522,7 @@ class DCGroupsPanel(QtWidgets.QWidget):
         self.cards: List[GroupCard] = []
         self.busy = False
         self._polling = False
+        self._skip = -1                         # 遠端節點：每 REMOTE_POLL_EVERY 次才真的讀一次（第一次就讀）
         self._gen = 0
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -564,7 +567,7 @@ class DCGroupsPanel(QtWidgets.QWidget):
         self.lay.setSpacing(0)
         self.scroll.setWidget(self.body)
         self.timer = QtCore.QTimer(self)
-        self.timer.timeout.connect(self.poll)
+        self.timer.timeout.connect(self._tick)
         self.timer.start(int(float(setting("live.poll_s", 1.0)) * 1000))
 
     def _max_rate_edited(self) -> None:
@@ -751,9 +754,16 @@ class DCGroupsPanel(QtWidgets.QWidget):
             c.set_enabled(not busy)
 
     # ---- 輪詢 ---------------------------------------------------------------------
+    def _tick(self) -> None:
+        if getattr(self.backend, "remote", False) and not self.jobs:     # 遠端每讀一次都經過 Hub：沒有斜坡在跑時放慢
+            self._skip = (self._skip + 1) % REMOTE_POLL_EVERY
+            if self._skip:
+                return
+        self.poll()
+
     def poll(self) -> None:
         be, gen = self.backend, self._gen
-        if be is None or self._polling or not self.sources or not self.isVisible():
+        if be is None or self._polling or not self.sources or not self.isVisible() or self.window().isMinimized():
             return
         refs = list(self.sources)
         # 1.0.36：連線時輸出快取還沒讀過（None）也要讀——以前這種情況按鈕一直顯示 OFF

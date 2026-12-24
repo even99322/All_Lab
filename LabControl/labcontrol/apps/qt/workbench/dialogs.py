@@ -63,7 +63,7 @@ def edit_block(parent: QtWidgets.QWidget, doc: WorkbenchDoc, b: Block) -> Option
     elif b.kind == "wait":
         dlg = WaitDialog(parent, b)
     elif b.kind == "debg":
-        doc.select(b.id)                     # 1.0.2：去背在右側「Data 方塊」分頁設定
+        doc.select(b.id)                     # 1.0.2：去背在「檔案設置」的「Data 方塊」分頁設定
         return None
     else:
         saves = getattr(doc.result, "saves", []) or []
@@ -76,7 +76,7 @@ def edit_block(parent: QtWidgets.QWidget, doc: WorkbenchDoc, b: Block) -> Option
 
 # ---------------------------------------------------------------------------
 class SaveDialog(QtWidgets.QDialog):
-    """Data 節點：放的位置決定分檔；可以有多個 Data（各自的檔名 / 格式）。第一個 Data 的檔名在右邊「檔案設置」。"""
+    """Data 節點：放的位置決定分檔；可以有多個 Data（各自的檔名 / 格式）。第一個 Data 的檔名在「檔案設置」。"""
 
     def __init__(self, parent, b: Block, main: bool) -> None:
         super().__init__(parent)
@@ -89,7 +89,7 @@ class SaveDialog(QtWidgets.QDialog):
         note = QtWidgets.QLabel(
             "Data 節點決定「分檔」：接在某個迴圈的「每一點 ⟲」裡 → 那個迴圈每走一個值存一個檔；"
             "接在所有迴圈之後 → 整個量測一個檔。\n可以放多個 Data：例如外圈每個值一個檔，另外再存一個完整的檔。"
-            + ("\n\n這是第一個（主要）Data：檔名、資料夾、格式、標籤在右邊「檔案設置」。" if main else ""))
+            + ("\n\n這是第一個（主要）Data：檔名、資料夾、格式、標籤在左下「檔案設置」。" if main else ""))
         note.setWordWrap(True)
         note.setProperty("role", "muted")
         v.addWidget(note)
@@ -488,7 +488,9 @@ class MeasureDialog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
         self.inst = QtWidgets.QComboBox()
-        for m in doc.catalog.measurers:
+        have = doc.measurers()                       # 頻域只列 VNA、時域只列 SHFQC+；方塊原本的儀器一定列出
+        cur = doc.catalog.measurer(b.instrument)
+        for m in have + ([cur] if cur is not None and cur not in have else []):
             self.inst.addItem(f"{m.head} · {m.label}", m.ref)
         self.inst.setCurrentIndex(max(0, self.inst.findData(b.instrument)))
         form.addRow("儀器", self.inst)

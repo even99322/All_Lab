@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 from typing import Any, Dict, Optional
 
 from PyQt6 import QtCore
@@ -70,12 +71,13 @@ class ProjectTemplateSync(QtCore.QObject):
             ok(pt.save(p["id"], key, data, push=False))
 
     # ---- 載入 ------------------------------------------------------------------------------
-    def load_template(self, key: str) -> None:
-        """範本選單：有選專案 → 這個專案的版本；否則內建範本。"""
-        from ....scheme.templates import load_template
-
-        base = load_template(key)
-        p = self.project()
+    def load_template(self, key: str, project: Optional[Dict[str, Any]] = None) -> None:
+        """範本選單：有選專案 → 這個專案的版本；否則內建範本。時域介面用 SHFQC+ 的版本（key 多 .time，分開存）。"""
+        base = self.w.domain_template(key)
+        if base is None:
+            return
+        key, domain = base.template, self.w.domain
+        p = project or self.project()
         if self.active():
             self.flush(background=False)              # 換範本前先把目前的存回去
         if not p:
@@ -86,6 +88,8 @@ class ProjectTemplateSync(QtCore.QObject):
 
         def ok(d: Optional[Dict[str, Any]]) -> None:
             self.loading -= 1
+            if self.w.domain is not domain:           # 讀的期間切到另一個介面了：不要蓋掉那邊的方案
+                return
             if d and int(d.get("template_rev") or 0) < int(base.template_rev or 0):
                 d = None                              # 1.0.2：內建範本改版了（例如 2D 加背景＋去背）→ 用新版
                 self.w.statusBar().showMessage(f"📁 範本「{base.name}」有新版，這個專案改用新版（舊設定沒有沿用）", 8000)
@@ -99,14 +103,25 @@ class ProjectTemplateSync(QtCore.QObject):
                 self.w.statusBar().showMessage(f"📁 專案「{p.get('name')}」的範本「{s.name}」", 5000)
         run_bg(lambda: pt.load(p["id"], key), ok, lambda m: ok(None))
 
-    def _apply(self, s: Scheme) -> None:
+    def settle(self) -> None:
+        """要換方案了（切換頻域 / 時域）：還沒寫回的修改先存。"""
+        if self.timer.isActive():
+            self.flush(background=False)
+
+    @contextlib.contextmanager
+    def paused(self):
+        """這段時間方案的變化不是使用者改的：不要寫回專案範本。"""
         self._busy += 1
         try:
+            yield
+        finally:
+            self._busy -= 1
+
+    def _apply(self, s: Scheme) -> None:
+        with self.paused():
             if self.w.doc.path is None:
                 self.w.doc.dirty = False              # 專案範本已經同步過，不用問
             self.w._load_scheme(s, None)
-        finally:
-            self._busy -= 1
 
     def _project_changing(self, old: Optional[Dict[str, Any]]) -> None:
         if old and old.get("id") and self.scheme.template:
