@@ -8,7 +8,10 @@ the copy is much faster. So:
 * ``read_path(path)`` is what HDF5Reader opens: the cached copy while it is still identical to the original
   (same size and modification time), otherwise the original. Writes (Star, Tags, Comment …) always go to the
   original file; the copy is then out of date and is simply not used any more.
-* A file that is still growing (measurement running) is never cached.
+* A file that is still growing (measurement running) is never cached. Since 2026-12 a copy stops at the first chunk
+  after which the original changed (and the Browser / Viewer refresh a running measurement on a network drive at most
+  every 30 s). Before, every auto-refresh tick (2 s) restarted copying the whole running measurement over the
+  network only to throw the copy away — up to the full link speed (~1 Gbit/s) for as long as the file stayed selected.
 * ``busy()`` marks foreground work (a preview, a Viewer opening); background metadata scanning waits for it
   (``wait_idle``) so it does not take the bandwidth the user is waiting for.
 
@@ -265,6 +268,8 @@ def _copy(source: Path, stamp: tuple[int, int], progress, cancel) -> Path:
                 done += len(chunk)
                 if progress is not None:
                     progress(done, total)
+                if _stamp(source) != stamp:            # written meanwhile: stop now, do not copy the rest
+                    break
         if _stamp(source) != stamp or done != total:     # still being written: do not keep a copy
             tmp.unlink(missing_ok=True)
             return source

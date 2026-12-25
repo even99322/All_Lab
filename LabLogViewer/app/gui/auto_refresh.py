@@ -33,6 +33,10 @@ DEFAULT = 2
 FULL_EVERY = 30.0                      # seconds between whole-database walks
 FULL_EVERY_NETWORK = 300.0             # the same on a network drive (VPN)
 WRITING_WINDOW = 120.0                 # a file modified this recently may still be written
+# 2026-12: a Viewer showing a running measurement on a network drive reloads at most every 30 s, and slower for a big
+# file (2 MB/s on average): reloading reads the file over the network again.
+NET_RELOAD_EVERY = 30.0
+NET_RELOAD_BUDGET = 2 << 20
 
 
 def known_snapshot(entries: list[LogEntry]) -> change_watch.Snapshot:
@@ -184,7 +188,17 @@ class AutoRefresher(QObject):
             experiment = getattr(window, "experiment", None)
             if experiment is None or experiment.data_identity not in changed:
                 continue
-            if now - self._viewer_reloaded.get(id(window), 0.0) < max(1.0, self.interval()):
+            wait = max(1.0, self.interval())
+            source = str(getattr(experiment, "source_path", "") or "")
+            from app.core import net_cache
+
+            if source and net_cache.is_network_path(source):    # 2026-12: a running measurement on the NAS
+                try:
+                    size = Path(source).stat().st_size
+                except OSError:
+                    size = 0
+                wait = max(wait, NET_RELOAD_EVERY, size / NET_RELOAD_BUDGET)
+            if now - self._viewer_reloaded.get(id(window), 0.0) < wait:
                 continue
             self._viewer_reloaded[id(window)] = now
             window.reload_keeping_view()
