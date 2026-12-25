@@ -112,6 +112,7 @@ class LivePanel(QtWidgets.QWidget):
         v.addWidget(self.msg)
         for w in (self.dc, self.vna):
             w.message.connect(self._msg)
+        self.vna.connect_requested.connect(self.connect_all)
         # 1.0.39：EP n 擬合記錄每一筆量測時各電源群組的目前值（master 那一台）
         self.vna.current_provider = lambda: [(g.get("name") or f"群組 {g.get('index', '')}",
                                               self.dc.levels.get(g["members"][0]) if g.get("members") else None)
@@ -120,6 +121,10 @@ class LivePanel(QtWidgets.QWidget):
         self.refresh_timer.timeout.connect(self._maybe_reload)
         self.refresh_timer.start(5000)
         self._last_conn: Optional[frozenset] = None
+        self._bus = None
+        self._soon = QtCore.QTimer(self)                     # 一次連好幾台：等最後一台再更新
+        self._soon.setSingleShot(True)
+        self._soon.timeout.connect(self._maybe_reload)
         self.docked = False
         self._slots: Optional[tuple] = None
 
@@ -214,6 +219,14 @@ class LivePanel(QtWidgets.QWidget):
         self.backend = backend
         self.where.setText(label)
         self._last_conn = None
+        st = getattr(backend, "station", None)               # 本機：一連上（不管從哪裡連）就更新，不等下一次輪詢
+        if st is not None and st.bus is not self._bus:
+            from ..bridge import QtEventBridge
+
+            self._bus = st.bus
+            self._bridge = QtEventBridge(st.bus, "instrument.*", parent=self)
+            for topic in ("instrument.connected", "instrument.closed"):
+                self._bridge.on(topic, lambda _p: self._soon.start(400))
         self.dc.set_backend(backend, key)
         self.vna.set_backend(backend)
 
@@ -229,7 +242,7 @@ class LivePanel(QtWidgets.QWidget):
 
         def ok(names):
             names = frozenset(names)
-            if self._last_conn is not None and names != self._last_conn:
+            if names != (self._last_conn or frozenset()):     # 第一次就已經連著（從儀器伺服器、或開始量測時連的）也要列出來
                 self.reload()
             self._last_conn = names
         run_bg(lambda: [i["name"] for i in be.instruments() if i.get("connected")], ok, lambda _m: None)

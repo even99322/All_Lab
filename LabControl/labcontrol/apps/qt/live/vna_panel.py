@@ -188,6 +188,8 @@ def is_shfqc(info: Dict[str, Any]) -> bool:
 
 class VNAPanel(QtWidgets.QWidget):
     message = pyqtSignal(str)
+    settings_read = pyqtSignal()             # 剛讀回儀器的設定（self.now）
+    connect_requested = pyqtSignal()         # 按了「連線全部儀器」（還沒連線時的畫面）
     mode_changed = pyqtSignal()              # 換了儀器種類或「S21 | 時域 | 頻譜」（標題旁的說明跟著換）
     shown: Optional[Dict[str, Any]] = None   # 圖上畫的（VNA：扣掉漏訊的）；last 是儀器讀到的
 
@@ -213,6 +215,7 @@ class VNAPanel(QtWidgets.QWidget):
         self.detached = False                            # 參數放在別的地方（主視窗右下角）
         self._auto = False                               # 主視窗的即時圖：連上就一直讀
         self._user_off = False                           # 使用者自己取消「循環」→ 不再自動打開
+        self.now: Dict[str, Any] = {}                    # 剛從儀器讀回來的設定（SI）
         self._auto_error = ""
         self._rf_time = 0.0
         self._retry = QtCore.QTimer(self)
@@ -564,15 +567,26 @@ class VNAPanel(QtWidgets.QWidget):
         self.split.setStretchFactor(1, 1)
         self.split.setSizes([200, 500])
 
-        self.empty = QtWidgets.QLabel()
-        self.empty.setProperty("role", "muted")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty = QtWidgets.QWidget()                 # 還沒連線：說明＋按鈕，不用去別的地方找
+        el = QtWidgets.QVBoxLayout(self.empty)
+        self.empty_text = QtWidgets.QLabel()
+        self.empty_text.setProperty("role", "muted")
+        self.empty_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.b_connect = QtWidgets.QPushButton("連線全部儀器")
+        self.b_connect.setObjectName("plotConnectAll")
+        self.b_connect.setProperty("primary", True)
+        self.b_connect.setToolTip("連線只讀狀態，不會開輸出")
+        self.b_connect.clicked.connect(self.connect_requested.emit)
+        el.addStretch(1)
+        el.addWidget(self.empty_text)
+        el.addWidget(self.b_connect, 0, Qt.AlignmentFlag.AlignCenter)
+        el.addStretch(1)
         v.addWidget(self.empty)
         self._show(False)
 
     def _show(self, has: bool) -> None:
         what = KINDS.get(self.kind, KINDS["vna"])[0]
-        self.empty.setText(f"沒有已連線的 {what}\n連線後會自動開始讀取" if self._auto else f"沒有已連線的 {what}")
+        self.empty_text.setText(f"沒有已連線的 {what}\n連線後會自動開始讀取" if self._auto else f"沒有已連線的 {what}")
         self.params_empty.setText(f"沒有已連線的 {what}")
         self.split.setVisible(has)
         self.empty.setVisible(not has)
@@ -666,6 +680,7 @@ class VNAPanel(QtWidgets.QWidget):
         self._user_off = False
         self._auto_error = ""
         self.params, self.rf_param, self.over_param, self.last, self.shown = {}, None, None, None, None
+        self.now = {}
         self._show_overload("")
         self._build_form()
         saved = self.ui.load()
@@ -995,6 +1010,7 @@ class VNAPanel(QtWidgets.QWidget):
             self._ports_bridge = QtEventBridge(st.bus, "vna.ports", parent=self)
             self._ports_bridge.on("vna.ports", self._on_ports)
         self.params, self.last, self.shown = {}, None, None
+        self.now = {}
         self.leak.forget()
         self.port_info.clear()
         self._detecting.clear()
@@ -1191,6 +1207,7 @@ class VNAPanel(QtWidgets.QWidget):
         def ok(vals):
             if gen != self._gen:
                 return
+            self.now = {k: vals[p["ref"]][0] for k, p in self.params.items() if p["ref"] in vals and not vals[p["ref"]][1]}
             for k, p in self.params.items():
                 v, err = vals.get(p["ref"], (None, ""))
                 e = self.edits.get(k)
@@ -1211,6 +1228,7 @@ class VNAPanel(QtWidgets.QWidget):
             if rf:
                 v, err = vals.get(rf["ref"], (None, ""))
                 self.rf.setChecked(bool(v))
+            self.settings_read.emit()
         run_bg(lambda: be.get(refs), ok, lambda m: self.message.emit(f"讀取設定失敗：{m}"))
 
     def pending(self) -> List[tuple]:
@@ -1327,7 +1345,32 @@ class VNAPanel(QtWidgets.QWidget):
         if not 0 <= index < len(presets) or self.busy:
             return False
         pr = presets[index]
-        for k, v in (pr.get("values") or {}).items():
+        self._fill(pr.get("values") or {})
+        sp = pr.get("sparam")
+        if sp and sp in self.sbtn and not self.sbtn[sp].isChecked():
+            self.sbtn[sp].setChecked(True)
+        for i, b in enumerate(self.preset_buttons):
+            b.setChecked(i == index)
+        self.message.emit(f"切換到常用設定「{pr['name']}」")
+        if apply:
+            self.apply()
+        return True
+
+    def send(self, values: Dict[str, Any]) -> None:
+        """{key: SI 值} 填進表單並寫進儀器（把方案的設定套到儀器）。"""
+        if self.busy:
+            return
+        form: Dict[str, Any] = {}
+        for k, v in values.items():
+            p = self.params.get(k)
+            if p is not None and p.get("settable"):
+                form[k] = [v > 1, int(v)] if k == "averages" else v if isinstance(v, (bool, str)) else _fmt(v, p)
+        self._fill(form)
+        self.apply()
+
+    def _fill(self, values: Dict[str, Any]) -> None:
+        """表單填上這些值（標成待寫入）；格式跟 current_settings() 一樣。"""
+        for k, v in values.items():
             e = self.edits.get(k)
             if e is None:
                 continue
@@ -1343,15 +1386,6 @@ class VNAPanel(QtWidgets.QWidget):
             else:
                 continue
             self._mark(k)
-        sp = pr.get("sparam")
-        if sp and sp in self.sbtn and not self.sbtn[sp].isChecked():
-            self.sbtn[sp].setChecked(True)
-        for i, b in enumerate(self.preset_buttons):
-            b.setChecked(i == index)
-        self.message.emit(f"切換到常用設定「{pr['name']}」")
-        if apply:
-            self.apply()
-        return True
 
     def _rebuild_presets(self) -> None:
         for b in self.preset_buttons:
@@ -1741,7 +1775,9 @@ class VNAPanel(QtWidgets.QWidget):
         if busy:
             self.cont.setChecked(False)
         else:
+            self.read_params()                           # 量測把方案的設定寫進儀器了：表單跟著更新
             self._auto_start()
+        self.settings_read.emit()
 
     def close_windows(self) -> None:
         if self.plot_window is not None:

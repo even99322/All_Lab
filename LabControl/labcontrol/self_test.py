@@ -120,11 +120,13 @@ def run() -> int:
         from PyQt6 import QtWidgets
 
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
-        from .apps.qt import theme
+        from .apps.qt import theme, zh
         from .apps.qt.server import InstrumentServerWindow
         from .apps.qt.workbench import LabControlWindow
         from .core.station import Station
 
+        if not zh.install(app):
+            raise RuntimeError("沒有帶到 Qt 的中文翻譯（qtbase_zh_TW.qm）")
         theme.apply(app, "light")
         st = Station.from_lab(simulate=True)
         w = LabControlWindow(st, None)

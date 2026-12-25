@@ -1,6 +1,6 @@
 # 常用的 settings.yaml 設定
 
-`LAB/settings.yaml`（「設定 ▾ → 編輯 settings.yaml」）。改完按「設定 ▾ → 重新載入設定」；有些設定要重新開啟程式。數值寫成字串可以帶單位（`"0.5 mA/s"`、`"5.0198 GHz"`）；純數字一律是 SI 單位（A、Hz、s）。
+`LAB/settings.yaml`（「設定 ▾ → 設定檔 → 編輯 settings.yaml」）。改完按「設定 ▾ → 設定檔 → 重新載入設定」；有些設定要重新開啟程式。數值寫成字串可以帶單位（`"0.5 mA/s"`、`"5.0198 GHz"`）；純數字一律是 SI 單位（A、Hz、s）。
 
 ## 想改什麼 → 改哪裡
 
@@ -37,7 +37,7 @@
 | M1–M3 回去的速率 | `live.memory_ramp_mA_s` | 0.05 |
 | 手機控制網頁的埠 | `web.port` | 5000 |
 | Yokogawa 連線時的模式與量程 | `server.yokogawa_function`、`yokogawa_current_range` | CURR、0.2 A |
-| 開啟時自動連線的儀器 | `server.auto_connect` | [] |
+| 開啟時自動連線的儀器（`["*"]` = 全部，也可在「設定 ▾」打勾） | `server.auto_connect` | [] |
 | VISA 後端 | `server.visa_backend`（空白 = 自動） | |
 | Hub 位址、token | `remote.hub_urls`、`remote.token` | |
 | 以量測節點上線 | `remote.node_enabled` | false |

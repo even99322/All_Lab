@@ -20,6 +20,17 @@ from .. import theme
 from .doc import WorkbenchDoc
 
 
+def choose(parent: Optional[QtWidgets.QWidget], title: str, text: str, options: List[tuple]) -> str:
+    """問一件事，按鈕直接寫會做什麼：options = [(key, 按鈕文字)]，另外一定有「取消」。→ key；取消是空字串。"""
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Warning, title, text, parent=parent)
+    buttons = {box.addButton(label, QtWidgets.QMessageBox.ButtonRole.AcceptRole): key for key, label in options}
+    cancel = box.addButton("取消", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel if len(options) < 2 else next(iter(buttons)))
+    box.setEscapeButton(cancel)
+    box.exec()
+    return buttons.get(box.clickedButton(), "")
+
+
 def unit_choices(base: str, current: str) -> list:
     ch = list((setting("editor.units.choices", {}) or {}).get(base) or [])
     if current and current not in ch:

@@ -70,6 +70,8 @@ class Procedure:
             elif isinstance(value, dict) and hasattr(obj, "configure"):
                 before = obj.settings_readback() if verify and hasattr(obj, "settings_readback") else None
                 obj.configure(**to_si_dict(value))
+                if verify:
+                    self._warn_output_off(ctx, ref, obj)
                 if before is None:
                     continue
                 # 1.0.41：以流程圖為主——直接套用，不跳視窗；結果只寫在訊息裡（使用者 2026-12-13）
@@ -85,6 +87,16 @@ class Procedure:
                             f"要固定的話，在量測方塊的儀器設定裡填上")
             else:
                 raise ConfigError(f"setup 無法套用到 {ref}")
+
+    @staticmethod
+    def _warn_output_off(ctx: RunContext, ref: str, inst: Any) -> None:
+        """開始量測時讀一次輸出開關：關著就寫一行警告（不自動打開，也不擋量測）。"""
+        p = getattr(inst, "parameters", {}).get("output")
+        try:
+            if p is not None and not p.get():
+                ctx.log(f"⚠️ {ref} 的 RF 輸出是關的：量到的會是雜訊", "warning")
+        except Exception:  # noqa: BLE001 — 讀不到就算了，不影響量測
+            pass
 
     def setup(self, ctx: RunContext) -> List[ChannelSpec]:
         """回傳這個程序會產生的資料通道。"""

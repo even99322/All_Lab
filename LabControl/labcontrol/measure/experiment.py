@@ -69,6 +69,8 @@ def raw_backup() -> bool:
 class Experiment:
     def __init__(self, station: Station, config: Dict[str, Any]) -> None:
         self.station = station
+        self.skip_post = False                 # True：主量測之後的背景量測不做了（關閉程式）
+        self.post_runner = None                # 正在量背景的 Runner
         self.config = copy.deepcopy(config)
         self.name = self.config.get("name", "experiment")
         proc_cfg = dict(self.config.get("procedure") or {})
@@ -363,12 +365,14 @@ class Experiment:
         paths: List[Path] = []
         background: Optional[Dataset] = None
         for k, cfg in enumerate(post):
+            if self.skip_post:
+                return paths
             self.station.bus.log(f"▶ 背景量測{'' if len(post) == 1 else f' {k + 1}'}：{cfg.get('name', '')}")
             exp = Experiment(self.station, cfg)
             exp.procedure.verify_setup = False            # 1.0.41：只在按「開始量測」時比對一次；背景量測照樣套用設定
             out = exp.plan_output(root=str(output.folder))
             out.folder = output.folder                     # 背景存在主數據旁邊
-            runner = exp.create_runner(out)
+            runner = self.post_runner = exp.create_runner(out)
             ds = runner.run()
             if ds is None or not len(ds):
                 self.station.bus.log("⚠ 背景量測沒有數據：不去背", "warning")

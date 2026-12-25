@@ -98,7 +98,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
-    from .apps.qt import theme
+    from .apps.qt import theme, zh
+    zh.install(app)                             # 對話框的 OK / Cancel… 用中文
     theme.apply(app, a.theme)
     ic = icon_path()
     if ic:
@@ -118,10 +119,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         QtWidgets.QMessageBox.critical(None, APP_NAME, f"讀取儀器清單失敗：\n{e}\n\n設定資料夾：{lab_home()}")
         return 1
 
-    auto = [n for n in (setting("server.auto_connect", []) or []) if n in st.instruments]
+    auto = setting("server.auto_connect", []) or []            # 儀器名稱；["*"] = 全部（設定 ▾ → 開啟時自動連線儀器）
+    auto = list(st.instruments) if "*" in auto else [n for n in auto if n in st.instruments]
     if auto:   # 開啟時自動（唯讀）連線；失敗只記錄，不擋住程式
         from .apps.qt.worker import run_bg
-        run_bg(lambda: st.connect(auto), None, lambda m: logging.getLogger("labcontrol").warning("自動連線失敗：%s", m))
+        run_bg(lambda: st.connect_all(auto), None, lambda m: logging.getLogger("labcontrol").warning("自動連線失敗：%s", m))
 
     if a.server:
         from .apps.qt.server import InstrumentServerWindow
@@ -135,6 +137,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         w = LabControlWindow(st, scheme, root=a.root)
         if a.scheme:
             w.doc.path = str(Path(a.scheme))
+        w.restore_layout()                                      # 上次的視窗大小與分隔位置
         w.showMinimized() if a.minimized else w.show()
         QtCore.QTimer.singleShot(1500, w.offer_tour)            # 第一次開：問要不要看新手教學
         if a.node or setting("remote.node_enabled", False):

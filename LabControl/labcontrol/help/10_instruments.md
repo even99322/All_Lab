@@ -71,4 +71,4 @@ python -m labcontrol unlock VNA1             # VNA 卡住時恢復
 
 ## 磁場校正（YIG 共振）
 
-「設定 ▾ → 磁場校正（YIG 共振）…」：用 YIG 共振頻率反推電磁鐵電流對應的磁場，之後可以用「磁場」當參數（單位 `fieldcal.unit`：mT 或 Oe；γ/2π 預設 28.0 GHz/T）。
+「工具 ▾ → 🧲 磁場校正（YIG 共振）…」：用 YIG 共振頻率反推電磁鐵電流對應的磁場，之後可以用「磁場」當參數（單位 `fieldcal.unit`：mT 或 Oe；γ/2π 預設 28.0 GHz/T）。

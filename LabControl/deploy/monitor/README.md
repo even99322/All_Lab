@@ -14,7 +14,7 @@
 - 產出 `dist\LabControlMonitor.exe`（單一檔案，約 40–60 MB），複製到任何 Windows 電腦都能直接開；
 - exe 內附同版本的 Hub（`labhub`），可以直接用 exe 更新 NAS 上的 Hub。
 
-不想打包時，有 Python 與 PyQt6 的電腦也可以直接執行 `python monitor_main.py`；有裝 Lab Control 的電腦可以從主視窗「設定 ▾ → Lab Control Monitor…」開啟。
+不想打包時，有 Python 與 PyQt6 的電腦也可以直接執行 `python monitor_main.py`；有裝 Lab Control 的電腦可以從主視窗「工具 ▾ → Lab Control Monitor…」開啟。
 
 ## 設定
 

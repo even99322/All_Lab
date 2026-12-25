@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -53,6 +54,10 @@ class MonitorPanel(QtWidgets.QWidget):
     triggers_edited = pyqtSignal(object)
     #: 畫了新的一條曲線：(這一筆的數據, 通道)。主視窗的即時圖跟著更新（量測中它自己不能讀儀器）
     drawn = pyqtSignal(object, object)
+    #: 全部存好了（主數據、背景、去背）：路徑清單；沒存成功是空的。匯出執行緒發出 → 回到主執行緒
+    exported = pyqtSignal(object)
+    #: 量完那一列的按鈕：("view" / "batch" / "folder", 主數據的檔案)
+    result_action = pyqtSignal(str, str)
 
     def __init__(self, station: Station, parent=None, bus=None) -> None:
         super().__init__(parent)
@@ -69,6 +74,11 @@ class MonitorPanel(QtWidgets.QWidget):
         self.outer_key = None
 
         self._own_run_id: Optional[str] = None
+        self._post = False                             # 主數據量完，還要量背景 / 去背
+        self._ending = False                           # 後面還有背景的量測：從開始到這裡收到「結束」為止都算忙
+        self._saving: Any = None                       # 正在寫檔的執行緒
+        self._closing = False
+        self._main = (None, None)                      # 主量測的 (runner, dataset)
         #: run.started 時找出對應的 runner（本機：Runner 清單；遠端：RemoteRunnerProxy）
         self.runner_resolver = _local_runner
         # 1.0.41 Windows：量測結果（point.shot）先收著，最多每 ~0.1 秒重畫一次（只畫最新一筆，熱圖每一欄照樣填）。
@@ -173,6 +183,31 @@ class MonitorPanel(QtWidgets.QWidget):
         self._step: Optional[Dict[str, Any]] = None
         self.bridge.on("manual.step", self._on_step)
         lay.addWidget(self.step_bar)
+
+        # 量完存好檔：檔名與接下來最常做的事
+        self.done_bar = QtWidgets.QFrame()
+        self.done_bar.setObjectName("monitorDone")
+        theme.on_change(self.done_bar, lambda w: w.setStyleSheet(
+            f"#monitorDone{{{theme.tint('ok', padding='4px 8px')}}} #monitorDone QLabel{{background:transparent;}}"))
+        db = QtWidgets.QHBoxLayout(self.done_bar)
+        db.setContentsMargins(0, 0, 0, 0)
+        self.done_text = QtWidgets.QLabel()
+        self.done_text.setWordWrap(True)
+        self.done_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        db.addWidget(self.done_text, 1)
+        for what, text, tip in (("view", "用讀檔程式開啟", "用 LabLogViewer 打開這次的數據"),
+                                ("batch", "整批分析…", "每一點各擬合一次：零點、τ、分裂隨掃描軸怎麼變"),
+                                ("folder", "打開資料夾", "在檔案總管打開存檔的資料夾")):
+            b = QtWidgets.QPushButton(text)
+            b.setObjectName(f"monitorDone_{what}")
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _c=False, what=what: self.saved and self.result_action.emit(what, str(self.saved[0])))
+            db.addWidget(b)
+        self.done_bar.setVisible(False)
+        self.saved: List[Any] = []                     # 這次存的檔，主數據在第一個
+        self._t_start = 0.0
+        self.exported.connect(self._on_exported)
+        lay.addWidget(self.done_bar)
 
         self.manual_row = QtWidgets.QWidget()
         mr = QtWidgets.QHBoxLayout(self.manual_row)
@@ -322,15 +357,18 @@ class MonitorPanel(QtWidgets.QWidget):
     # ---- 執行 ------------------------------------------------------------
     @property
     def busy(self) -> bool:
-        return self.runner is not None and self.runner.is_active
+        return (self.runner is not None and self.runner.is_active) or self._post or self._ending
 
     def run(self, exp: Experiment, output: OutputPlan) -> None:
         if self.busy:
             return
         self.exp, self.output = exp, output
         self.log.clear()
+        self.done_bar.setVisible(False)
+        self.saved, self._t_start = [], time.monotonic()
         self.runner = exp.create_runner(output, manual=self.chk_manual.isChecked())
         self._own_run_id = self.runner.run_id
+        self._ending = bool(exp.config.get("post"))
         self.runner.start()
 
     def _pause_clicked(self) -> None:
@@ -624,11 +662,13 @@ class MonitorPanel(QtWidgets.QWidget):
         self.log.appendPlainText(msg)
 
     def _set_state(self, st: str) -> None:
+        running = st in ("preparing", "running", "paused")
         text, color = STATE_TEXT.get(st, (st, "#868e96"))
+        if self._post:
+            text, color = (f"背景 · {text}", color) if running else ("存檔、準備量背景", STATE_TEXT["preparing"][1])
         self.state.setText(f"<span style='background:{color};color:white;border-radius:4px;padding:2px 8px;"
                            f"font-weight:600'>{text}</span>")
-        running = st in ("preparing", "running", "paused")
-        self.b_start.setEnabled(not running)
+        self.b_start.setEnabled(not running and not self._post)
         for b in (self.b_pause, self.b_back, self.b_stop):
             b.setEnabled(running)
         self.b_pause.setText("▶ 繼續" if st == "paused" else "⏸ 暫停")
@@ -705,7 +745,8 @@ class MonitorPanel(QtWidgets.QWidget):
         self.progress.setValue(p["index"])
         eta = p["eta"]
         self.eta.setText("剩餘 計算中" if eta is None else
-                         f"剩餘 {int(eta // 3600):d}:{int(eta % 3600 // 60):02d}:{int(eta % 60):02d}")
+                         f"剩餘 {int(eta // 3600):d}:{int(eta % 3600 // 60):02d}:{int(eta % 60):02d}" +
+                         (time.strftime("（%H:%M 量完）", time.localtime(time.time() + eta)) if eta >= 60 else ""))
         disp = p.get("display", {})
         mi = self.runner.plan.multi_index(min(p["index"], p["total"] - 1)) if self.runner else ()
         for k, (name, it) in enumerate(getattr(self, "axis_rows", {}).items()):
@@ -948,6 +989,8 @@ class MonitorPanel(QtWidgets.QWidget):
             self._show_manual(False)
             self.chk_retain.setChecked(False)
         self._auto_end = False
+        if p.get("run_id") == self._own_run_id:
+            self._ending = False
         self.b_once.setEnabled(True)
         self.b_loop.setEnabled(True)
         ds = p.get("dataset")
@@ -958,11 +1001,50 @@ class MonitorPanel(QtWidgets.QWidget):
         if p.get("run_id") != self._own_run_id:
             return                   # 不是這個畫面啟動的量測（例如遠端要求的）：由啟動者負責匯出
         exp, out = self.exp, self.output
-        if Experiment.needs_review(ds) and any(len(r.shots) > 1 for r in ds.retained):
+        self._main = (self.runner, ds)
+        if not self._closing and Experiment.needs_review(ds) and any(len(r.shots) > 1 for r in ds.retained):
             self._log(f"有 {len(ds.retained)} 個保留點：在 QC 視窗挑好每一點要用的數據後存檔")
-            self._final_review(ds, lambda d: start_thread(lambda: self._export(exp, d, out), name="export"))
+            self._final_review(ds, lambda d: self._start_export(exp, d, out))
             return
-        start_thread(lambda: self._export(exp, ds, out), name="export")
+        self._start_export(exp, ds, out)
+
+    def _start_export(self, exp: Experiment, ds, out) -> None:
+        self._post = bool(exp.config.get("post")) and len(ds) >= ds.planned_points     # 還要量背景：這段時間不能開始下一次
+        if self._post:
+            self._set_state("finished")
+        self._saving = start_thread(lambda: self._export(exp, ds, out), name="export")
+
+    def _on_exported(self, paths: List[Any]) -> None:
+        """全部存好了（含背景與去背）：畫面回到主量測的結果，列出檔名與接下來要做的。"""
+        post, self._post = self._post, False
+        runner, ds = self._main
+        if post and not self.busy:
+            self._set_state("finished")
+            if ds is not None and self.runner is not runner:
+                self._show_result(runner, ds)
+        self.saved = list(paths or [])
+        if not self.saved:
+            return
+        sec = max(0.0, time.monotonic() - self._t_start)
+        names = [Path(str(p)).name for p in self.saved]
+        extra = f"　另外還有 {len(names) - 1} 個檔（{'、'.join(names[1:3])}{'…' if len(names) > 3 else ''}）" if len(names) > 1 else ""
+        self.done_text.setText(f"✅ 已存 {names[0]}{extra}　用了 {int(sec // 60)} 分 {int(sec % 60):02d} 秒")
+        self.done_text.setToolTip("\n".join(str(p) for p in self.saved))
+        self.done_bar.setVisible(True)
+
+    def _show_result(self, runner, ds) -> None:
+        """把畫面換回這份量完的數據（背景量測結束後，不要停在背景那一條）。"""
+        self._on_started({"dataset": ds, "run_id": runner.run_id})
+        self.runner = runner
+        self.progress.setMaximum(max(1, len(runner.plan)))
+        self.progress.setValue(len(ds))
+        if len(ds):
+            r = ds.records[-1]
+            self._show_shot({"shot": r.data, "index": r.index, "setpoints": r.setpoints})
+            for a in self.axes:
+                if a.name in r.setpoints:
+                    self.axis_rows[a.name].setText(1, f"{r.setpoints[a.name] * a.display_scale:.6g} {a.display_unit}")
+        self.refill_heat()
 
     # ---- QC 挑選（1.0.7）------------------------------------------------------------
     def open_review(self) -> None:
@@ -1006,12 +1088,38 @@ class MonitorPanel(QtWidgets.QWidget):
                 paths = exp.export(ds, output)
         except Exception as e:  # noqa: BLE001
             self.station.bus.log(f"❌ 匯出失敗：{e}", "error")
+            self._tell_exported([])
             return
+        self._tell_exported(paths)
         try:
             from ....integrations.lablogviewer import measurement_info
 
             info = measurement_info(ds, paths=list(paths or []))           # 本機量測：100%
             self.open_reader.emit(list(paths or []), bool(output.split_by), info)
+        except RuntimeError:                       # 視窗已經關了
+            pass
+
+    def stop_all(self, timeout: float) -> None:
+        """關閉程式：停掉現在的量測（後面的背景量測也不做），已量到的點存好檔才回來。"""
+        exp, self._closing = self.exp, True
+        if exp is not None:
+            exp.skip_post = True
+        for r in (self.runner, getattr(exp, "post_runner", None)):
+            if r is not None and r.is_active:
+                r.stop()
+                r.wait(timeout)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.MetaCall.value)     # 收到「結束」→ 開始存檔
+        self.wait_saved(timeout)
+        self._closing = False
+
+    def wait_saved(self, timeout: float) -> None:
+        """檔案還在寫就等它寫完（程式結束時背景執行緒會被切斷，檔案會壞掉）。"""
+        if self._saving is not None:
+            self._saving.join(timeout)
+
+    def _tell_exported(self, paths) -> None:
+        try:
+            self.exported.emit(list(paths or []))
         except RuntimeError:                       # 視窗已經關了
             pass
 

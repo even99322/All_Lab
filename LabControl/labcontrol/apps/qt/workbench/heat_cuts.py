@@ -168,6 +168,15 @@ class HeatView(pg.GraphicsLayoutWidget):
     def cut_indices(self) -> tuple[int, int]:
         return _nearest(self.x, float(self.vline.value())), _nearest(self.y, float(self.hline.value()))
 
+    def _axis_text(self, side: str, v: float) -> str:
+        """讀值用軸的名稱和好讀的單位：「頻率 5.0248 GHz」而不是「x = 5.0248e+09」。"""
+        ax = self.main.getAxis(side)
+        unit = ax.labelUnits or ""
+        if unit in ("Hz", "s", "V", "A", "W", "T"):
+            k, pre = pg.siScale(v) if v else (1.0, "")
+            return f"{ax.labelText or side} {v * k:.7g} {pre}{unit}"
+        return f"{ax.labelText or ('x' if side == 'bottom' else 'y')} {v:.6g} {unit}".rstrip()
+
     def update_cuts(self, *_a) -> None:
         heat = self.heat
         if not self.cuts_on or heat is None or heat.ndim != 2 or not len(self.x) or not len(self.y) \
@@ -183,7 +192,7 @@ class HeatView(pg.GraphicsLayoutWidget):
         z = heat[ix, j]
         zs = f"{z:.5g}" if np.isfinite(z) else "—"
         head = f"<b>{self.title}</b><br>" if self.title else ""
-        self.readout.setText(f"{head}x = {self.x[ix]:.6g}<br>y = {self.y[j]:.6g}<br>{self.value_label or 'z'} = {zs}",
+        self.readout.setText(f"{head}{self._axis_text('bottom', self.x[ix])}<br>{self._axis_text('left', self.y[j])}<br>{self.value_label or 'z'} = {zs}",
                              size="8pt")
 
     def set_value_label(self, text: str) -> None:

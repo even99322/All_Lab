@@ -102,7 +102,7 @@ class PhoneDialog(QtWidgets.QDialog):
         who.setProperty("role", "h1")
         v.addWidget(who)
         if not node:
-            hint = QtWidgets.QLabel("可以在工具列「🔁 量測電腦對應」選「這台電腦是：」，這裡就會顯示 LAB-1 / LAB-2。")
+            hint = QtWidgets.QLabel("可以在「設定 ▾ → 🔁 量測電腦對應…」選「這台電腦是：」，這裡就會顯示 LAB-1 / LAB-2。")
             hint.setProperty("role", "muted")
             hint.setWordWrap(True)
             v.addWidget(hint)

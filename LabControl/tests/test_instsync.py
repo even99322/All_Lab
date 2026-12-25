@@ -263,7 +263,7 @@ def test_server_window_rename_and_hide(tmp_path, monkeypatch):
     w.tree.setCurrentItem(it)
     assert w.a_hide.text() == "取消隱藏"
     w.toggle_hidden()
-    assert _pump(app, lambda: dict(labfile.configured(p))["VNA1"]["hidden"] is False)
+    assert _pump(app, lambda: dict(labfile.configured(p)).get("VNA1", {}).get("hidden") is False)     # 正在改寫檔案時會讀不到
     w.close()
 
 
