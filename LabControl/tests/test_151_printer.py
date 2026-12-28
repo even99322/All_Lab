@@ -5,6 +5,7 @@ import json
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -155,7 +156,7 @@ def test_sd_card_entries_are_classified():
 
 
 # ---------------------------------------------------------------------------------------------- 1.0.83 遠端操作
-ALL = ["home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload", "camera"]
+ALL = ["home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload", "camera", "open_dir"]
 ALICE = {"username": "alice", "display_name": "Alice"}
 
 
@@ -282,3 +283,65 @@ def test_forgotten_heater_is_turned_off(tmp_path):
     _report(st, t + 1, idle, [{"cid": off[0]["cid"], "ok": False, "msg": "逾時"}])       # 沒成功 → 之後再試
     assert _report(st, t + 70, idle)["printers"][0]["commands"][0]["nozzle"] == 0
     assert len(st.view({"username": "bob"}, t + 71)["printers"][0]["temps"]) >= 3
+
+
+# ---------------------------------------------------------------------------------------------- 1.0.84 SD 卡資料夾
+def test_paths_are_checked_part_by_part():
+    assert pr.safe_path("03 模型/夾具.gcode") == "03 模型/夾具.gcode" and pr.safe_path("a.gcode") == "a.gcode"
+    for bad in ("", "/a.gcode", "a//b", "a/", "a/../b", "../b", "a\\b/c", "a'/b", "/".join("abcdefg")):
+        with pytest.raises(Exception):
+            pr.safe_path(bad)
+
+
+def test_folder_names_with_dots():
+    assert pr.file_kind("夾具 V1.4", 0) == "dir" and pr.file_kind("2026.12.28", 0) == "dir"
+    assert pr.file_kind("a.stl", 0) == "file" and pr.file_kind("a.3mf", 0) == "file" and pr.file_kind("夾具 V1.4", 9) == "file"
+
+
+def test_open_a_folder_and_print_from_it(hub):
+    u, admin, alice = hub["url"], hub["admin"], hub["alice"]
+    _call(u + "/api/printer/config", "PUT", {"printers": [{"id": "p200", "name": "P200", "ip": "192.0.2.50", "bridge": "PC-328"}]}, admin)
+    cmd = u + "/api/printer/p200/cmd"
+
+    def bridge(caps=ALL, results=(), **rep):
+        return _call(u + "/api/printer/bridge", "POST", {"host": "PC-328", "caps": caps, "results": list(results),
+                                                         "printers": {"p200": {"connected": True, "files": top, **rep}}}, alice)[1]["printers"][0]
+    top = [{"name": "03 模型", "size": 0}, {"name": "a.gcode", "size": 9}]
+    _call(u + "/api/printer/p200/lease", "POST", {"take": True}, alice)
+    bridge(caps=[x for x in ALL if x != "open_dir"])
+    code, r = _call(cmd, "POST", {"op": "open_dir", "name": "03 模型"}, alice)           # 舊桌面版
+    assert code == 409 and "0.3.14" in r["error"]
+    assert _call(cmd, "POST", {"op": "print", "name": "03 模型/夾具.gcode"}, alice)[0] == 409
+    bridge()
+    for name in ("沒有", "a.gcode", "../x", "03 模型/裡面"):
+        assert _call(cmd, "POST", {"op": "open_dir", "name": name}, alice)[0] == 400, name
+    first = _call(cmd, "POST", {"op": "open_dir", "name": "03 模型"}, alice)[1]["command"]
+    assert _call(cmd, "POST", {"op": "open_dir", "name": "03 模型"}, alice)[1]["command"]["cid"] == first["cid"]     # 連點兩下只讀一次
+    dirs = {"03 模型": {"t": 5, "files": [{"name": "夾具.gcode", "size": 50}, {"name": "裡面", "size": 0}], "error": "", "probe": []},
+            "../壞": {"files": []}}
+    p = bridge(results=[{"cid": first["cid"], "ok": True, "msg": "2 個項目"}], dirs=dirs)
+    assert p["commands"] == [] and p["analyze"] == ["a.gcode", "03 模型/夾具.gcode"]
+    st = _call(u + "/api/printer", cookie=alice)[1]["printers"][0]["status"]
+    assert list(st["dirs"]) == ["03 模型"] and [(f["name"], f["kind"]) for f in st["dirs"]["03 模型"]["files"]] == [("裡面", "dir"), ("夾具.gcode", "gcode")]
+    assert _call(cmd, "POST", {"op": "delete", "name": "03 模型/裡面"}, alice)[0] == 400
+    assert _call(cmd, "POST", {"op": "open_dir", "name": "03 模型/裡面"}, alice)[0] == 200
+    # 分析結果用完整路徑記：最上層同名的檔不會拿到別人的層數
+    g = b";LAYER:0\nG1 Z0.2\nG1 X1 E1\n;LAYER:1\nG1 Z0.4\nG1 X2 E1\n"
+    q = urllib.parse.quote("03 模型/夾具.gcode")
+    code, r = _call(u + f"/api/printer/p200/gcode?name={q}", "PUT", raw=g, cookie=alice)
+    assert code == 200 and r["layers"] == 2
+    top.append({"name": "夾具.gcode", "size": 50})
+    bridge(dirs=dirs)
+    st = _call(u + "/api/printer", cookie=alice)[1]["printers"][0]["status"]
+    assert "layers" in next(f for f in st["dirs"]["03 模型"]["files"] if f["name"] == "夾具.gcode")
+    assert "layers" not in next(f for f in st["files"] if f["name"] == "夾具.gcode")
+
+
+def test_running_file_is_matched_to_the_folder_it_was_started_from(tmp_path):
+    st = _store(tmp_path)
+    c = st.command("p200", "print", ALICE, 1000.0, name="03 模型/夾具.gcode")
+    _report(st, 1001.0, {}, [{"cid": c["cid"], "ok": True}])
+    _report(st, 1002.0, {"active": True, "done": 5, "total": 10, "file": "夾具.gcode"})             # 印表機只回報檔名
+    assert st.status["p200"]["state"]["file"] == "03 模型/夾具.gcode" == st.jobs["p200"]["file"]
+    _report(st, 1003.0, {"active": True, "done": 5, "total": 10, "file": ":/別的.gcode"})
+    assert st.status["p200"]["state"]["file"] == "別的.gcode"
