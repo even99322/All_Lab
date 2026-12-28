@@ -13,6 +13,8 @@ P200 一次只讓一台裝置連線（Wi-Fi，UDP 3000），所以平台由「�
                                            1.0.83 遠端操作（代連電腦要桌面版 0.3.13）：home、jog {x?,y?,z?,abs?}、extrude {mm}、
                                            temp {nozzle?,bed?}、fan / speed / flow {value}、motors_off、cancel_upload、
                                            gcode {line}（站長）
+                                           1.0.84：open_dir {name}（列出 SD 卡的資料夾，桌面版 0.3.14）；
+                                           print、delete 的 name 可以是「資料夾/檔名」
     PUT  /api/printer/<id>/frame           代連電腦送攝影機畫面（JPEG，只留最新一張在記憶體）
     GET  /api/printer/<id>/frame           最新的攝影機畫面
     GET  /api/printer/<id>/thumb?name=     切片軟體放在 G-code 裡的預覽圖
@@ -46,7 +48,7 @@ ANALYZE_MAX = 40 * 1024 * 1024
 FILE_KEEP_S = 3 * 86400
 OPS = ("refresh", "print", "pause", "resume", "stop", "delete", "estop")
 # 1.0.83：遠端操作（P200：噴頭最高 270°C、熱床 100°C、成型 Ø200 × 200 mm）。位置相關的限制由代連電腦依當下狀態檢查
-REMOTE_OPS = ("home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload")
+REMOTE_OPS = ("home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload", "open_dir")
 LIMITS = {"nozzle": 270, "bed": 100, "radius": 100, "z": 200, "extrude": 50, "extrude_min_temp": 170}
 FRONT_OPS = ("estop", "cancel_upload")     # 插到最前面
 CMD_TTL_S = 90.0              # 這麼久還沒輪到就作廢：代連電腦離線一陣子回來，不能突然動起來
@@ -57,6 +59,8 @@ JOB_LOST_S = 3 * 3600.0       # 列印中連不上印表機這麼久 → 不再�
 FRAME_MAX = 2 * 1024 * 1024
 FRAME_KEEP_S = 30.0
 TEMP_KEEP_S = 1800.0
+META_KEEP = 150               # 記住幾個 G-code 的分析結果
+DIRS_MAX, DIR_DEPTH = 8, 6    # 一台印表機最多記幾個打開過的資料夾、最深幾層
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _NAME = re.compile(r"^[^/\\\x00-\x1f'\"]{1,120}$")
 
@@ -71,6 +75,14 @@ def safe_name(name: Any) -> str:
     if not _NAME.match(n) or n in (".", ".."):
         raise HubHTTPError(400, "檔名不合法（不能有 / \\ 引號，最多 120 字）")
     return n
+
+
+def safe_path(name: Any) -> str:
+    """1.0.84：「資料夾/檔名」，每一段都照檔名的規則檢查（所以不會有 ..、空的一段）。"""
+    parts = str(name or "").split("/")
+    if len(parts) > DIR_DEPTH:
+        raise HubHTTPError(400, "資料夾太多層")
+    return "/".join(safe_name(x) for x in parts)
 
 
 def _number(b: Dict[str, Any], key: str, lo: float, hi: float, what: str) -> float:
@@ -162,7 +174,7 @@ class PrinterStore:
             return
         with self.lock:
             self.meta[name] = dict(info, t=now)
-            for k in sorted(self.meta, key=lambda k: self.meta[k].get("t", 0))[:-60]:
+            for k in sorted(self.meta, key=lambda k: self.meta[k].get("t", 0))[:-META_KEEP]:
                 self.meta.pop(k, None)
             try:
                 tmp = self.meta_file.with_suffix(".tmp")
@@ -172,21 +184,42 @@ class PrinterStore:
                 pass
 
     def _to_analyze(self, pid: str, now: float) -> List[str]:
-        """1.0.81：SD 卡上還沒分析過的 G-code（代連電腦在印表機閒著時讀出來給 Hub 分析，最多 40 MB）。"""
+        """1.0.81：SD 卡上還沒分析過的 G-code（代連電腦在印表機閒著時讀出來給 Hub 分析，最多 40 MB）。
+        1.0.84：打開過的資料夾裡的也算，名稱是「資料夾/檔名」。"""
         out = []
-        for f in (self.status.get(pid) or {}).get("files") or []:
+        for name, f in self._listed(pid).items():
             if f.get("kind") != "gcode" or not 0 < int(f.get("size") or 0) <= ANALYZE_MAX:
                 continue
-            m = self._meta_for(f["name"])
+            m = self._meta_for(name)
             if m and abs(int(m.get("size") or 0) - int(f["size"])) <= max(64, int(f["size"]) // 100):
                 continue
-            tried = self.analyze_tried.get(f"{pid}/{f['name']}")
+            tried = self.analyze_tried.get(f"{pid}/{name}")
             if tried is not None and now - tried < 3600:
                 continue
-            out.append(f["name"])
-        return out[:3]
+            out.append(name)
+            if len(out) == 3:
+                break
+        return out
+
+    def _listed(self, pid: str) -> Dict[str, Dict[str, Any]]:
+        """清單上看得到的每一個項目：完整路徑 → 項目（最上層、打開過的資料夾）。"""
+        st = self.status.get(pid) or {}
+        out = {f["name"]: f for f in st.get("files") or []}
+        for d, x in (st.get("dirs") or {}).items():
+            out.update({f"{d}/{f['name']}": f for f in x["files"]})
+        return out
+
+    def _full_name(self, pid: str, st: Dict[str, Any]) -> None:
+        """印表機回報正在印的檔可能只有檔名、或路徑前面多了 : 和 /：換成平台送出列印時的完整路徑。"""
+        name = str(st.get("file") or "").lstrip(":/")
+        sent = str((self.jobs.get(pid) or {}).get("file") or "")
+        if name and "/" in sent and sent.lower().endswith("/" + name.rpartition("/")[2].lower()):
+            st["file"] = sent
+        elif name:
+            st["file"] = name
 
     def _meta_for(self, name: str) -> Optional[Dict[str, Any]]:
+        """用完整路徑找分析結果（不同資料夾可能有同名的檔）。"""
         if not name:
             return None
         if name in self.meta:
@@ -279,12 +312,18 @@ class PrinterStore:
             raise HubHTTPError(400, f"不認得的指令 {op}")
         if op != "estop":
             self.need_lease(pid, user, now)
-        if op in REMOTE_OPS and op not in self.caps.get(pid, []):
+        have = self.caps.get(pid, [])
+        if (op == "open_dir" or "/" in str(args.get("name") or "")) and "open_dir" not in have:
+            raise HubHTTPError(409, "代連電腦還沒連上，或桌面版太舊（打開資料夾要 0.3.14 以上）")
+        if op in REMOTE_OPS and op not in have:
             raise HubHTTPError(409, "代連電腦還沒連上，或桌面版太舊（遠端操作要 0.3.13 以上）")
         c = {"cid": secrets.token_hex(6), "op": op, "by": _s(user.get("display_name") or user.get("username"), 60),
              "user": _s(user.get("username"), 64), "t": now, **{k: v for k, v in args.items() if v is not None}}
         with self.lock:
             q = self.queue.setdefault(pid, [])
+            same = [x for x in q if op == "open_dir" == x["op"] and x.get("name") == args.get("name")]
+            if same:                                   # 連點兩下：已經在讀了
+                return same[0]
             if pid in self.heat_on or any(float(args.get(k) or 0) > 0 for k in ("nozzle", "bed")):
                 self.heat_on[pid] = now                # 開了加熱，或開著加熱時還有人在操作
             if op == "estop":
@@ -440,6 +479,7 @@ class PrinterStore:
                     if state is not None:
                         state = dict(state)
                         _targets(state, rep.get("log"))
+                        self._full_name(pid, state)
                         self._sample(pid, state, now)
                         if rep.get("connected"):
                             self._track_job(pid, state, now)
@@ -447,7 +487,7 @@ class PrinterStore:
                     self.status[pid] = {"t": now, "connected": bool(rep.get("connected")),
                                         "by_other": _s(rep.get("by_other"), 64), "error": _s(rep.get("error"), 300),
                                         "info": _clean(rep.get("info")), "state": _clean(rep.get("state")),
-                                        "files": _files(rep.get("files")), "sending": _clean(rep.get("sending")),
+                                        "files": _files(rep.get("files")), "dirs": _dirs(rep.get("dirs")), "sending": _clean(rep.get("sending")),
                                         "cam_error": _s(rep.get("cam_error"), 200),
                                         "log": [_s(x, 300) for x in (rep.get("log") or [])[-60:]]}
                 self._expire(pid, now)
@@ -489,8 +529,8 @@ class PrinterStore:
                 out.append([round(x[0]), *x[1:]])
         return out
 
-    def _file_info(self, f: Dict[str, Any]) -> Dict[str, Any]:
-        m = self._meta_for(f["name"]) if f.get("kind") == "gcode" else None
+    def _file_info(self, f: Dict[str, Any], folder: str = "") -> Dict[str, Any]:
+        m = self._meta_for(folder + f["name"]) if f.get("kind") == "gcode" else None
         if not m:
             return f
         return dict(f, time_s=m.get("time_total") or gcodeinfo.time_from_name(f["name"]), height=m.get("height"),
@@ -521,6 +561,8 @@ class PrinterStore:
                 st = dict(self.status.get(pid) or {})
                 if st:
                     st["files"] = [self._file_info(f) for f in st.get("files") or []]
+                    st["dirs"] = {d: dict(x, files=[self._file_info(f, d + "/") for f in x["files"]])
+                                  for d, x in (st.get("dirs") or {}).items()}
                 cur = self.jobs.get(pid) or {}
                 stt = st.get("state") or {}
                 job = gcodeinfo.estimate(self._meta_for(str(stt.get("file") or "")), stt, str(stt.get("file") or "")) \
@@ -594,7 +636,7 @@ _DIR_MARK = re.compile(r"^(?:<DIR>|\[DIR\]|DIR:)\s*|\s+(?:<DIR>|\[DIR\])$", re.I
 
 def file_kind(name: str, size: int, is_dir: bool = False) -> str:
     """1.0.79：SD 卡清單只有「名稱 大小」，分出 gcode（可以印）、file（其他檔）、dir（資料夾）、
-    system（電腦或手機自己寫的隱藏檔、系統資料夾）。印表機回的資料夾是大小 0、沒有副檔名。"""
+    system（電腦或手機自己寫的隱藏檔、系統資料夾）。印表機回的資料夾是大小 0、沒有副檔名（「V1.4」的 .4 不算）。"""
     base = name.rstrip("/").rsplit("/", 1)[-1]
     low = base.lower()
     if base.startswith(".") or low in _SYSTEM:
@@ -603,7 +645,7 @@ def file_kind(name: str, size: int, is_dir: bool = False) -> str:
         return "dir"
     if low.endswith(GCODE_EXT):
         return "gcode"
-    if size == 0 and "." not in base:
+    if size == 0 and not re.search(r"\.(?=\d*[a-z])[a-z0-9]{1,5}$", low):
         return "dir"
     return "file"
 
@@ -626,6 +668,23 @@ def _files(v: Any) -> List[Dict[str, Any]]:
                         "dir": kind in ("dir", "system")})
     order = {"dir": 0, "gcode": 1, "file": 2, "system": 3}
     return sorted(out, key=lambda f: (order[f["kind"]], f["name"].lower()))
+
+
+def _dirs(v: Any) -> Dict[str, Dict[str, Any]]:
+    """1.0.84：代連電腦回報打開過的資料夾 → {路徑: {t, files, error, probe}}。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    for d, x in list(v.items())[-DIRS_MAX:] if isinstance(v, dict) else []:
+        try:
+            path = safe_path(d)
+        except HubHTTPError:
+            continue
+        if isinstance(x, dict):
+            t = x.get("t")
+            probe = x.get("probe")
+            out[path] = {"t": t if isinstance(t, (int, float)) and math.isfinite(t) else 0, "files": _files(x.get("files")),
+                         "error": _s(x.get("error"), 200),
+                         "probe": [_s(p, 300) for p in probe[:20]] if isinstance(probe, list) else []}
+    return out
 
 
 def store(h: Handler) -> PrinterStore:
@@ -677,12 +736,11 @@ def _lease(h: Handler, pid: str) -> None:
 def _cmd(h: Handler, pid: str) -> None:
     b = h._json_body() or {}
     op = _s(b.get("op"), 20)
-    name = safe_name(b["name"]) if op in ("print", "delete") else None
-    if op in ("print", "delete") and not name:
-        raise HubHTTPError(400, "要指定檔名")
-    if op in ("print", "delete"):
-        listed = {f["name"]: f for f in (store(h).status.get(pid) or {}).get("files") or []}
-        kind = (listed.get(name) or {}).get("kind") or file_kind(name, 1)
+    name = safe_path(b.get("name")) if op in ("print", "delete", "open_dir") else None
+    if name:
+        kind = (store(h)._listed(pid).get(name) or {}).get("kind") or file_kind(name, 1)
+        if op == "open_dir" and kind != "dir":
+            raise HubHTTPError(400, "SD 卡清單裡沒有這個資料夾，請先回最上層重新讀取")
         if op == "print" and kind != "gcode":
             raise HubHTTPError(400, "只能列印 .gcode 檔（資料夾、STL 之類的檔不能直接印）")
         if op == "delete" and kind in ("dir", "system"):
@@ -730,9 +788,8 @@ def _gcode(h: Handler, pid: str) -> None:
     """1.0.81：代連電腦把 SD 卡上的 G-code 讀出來送來分析（只存分析結果，不留檔案）。"""
     st = store(h)
     st.get(pid)
-    name = safe_name(h._query().get("name"))
-    listed = {f["name"] for f in (st.status.get(pid) or {}).get("files") or []}
-    if name not in listed:
+    name = safe_path(h._query().get("name"))
+    if name not in st._listed(pid):
         raise HubHTTPError(400, "SD 卡清單裡沒有這個檔")
     st.analyze_tried[f"{pid}/{name}"] = time.time()
     n = h._length()
