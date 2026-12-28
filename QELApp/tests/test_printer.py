@@ -36,6 +36,10 @@ class FakeP200:
         self.pos = [1.5, 2.0, 3.0]
         self.temp = {"E1": [180, 210], "B": [60, 60]}
         self.silent = set()               # 這些指令不回（模擬很久才做完）
+        self.hello = "ok X:0.0125 Y:0.0125 Z:0.0125 E:0.001434 T:Delta(1)/155/155/255/1 U:'UTF-8' '1'"
+        self.lose = {}                    # 清單裡的這一行掉幾次（UDP 掉封包）
+        self.folders = {}                 # 路徑 → {檔名: 大小}
+        self.dir_cmd = None               # 這個韌體列資料夾的寫法，例如 "M20 '/%s'"；None = 不理會參數，一律回最上層
         threading.Thread(target=self._run, daemon=True).start()
 
     def _send_chunk(self, addr):
@@ -71,7 +75,7 @@ class FakeP200:
                 continue
             if cmd == "M4001":
                 self.owner = addr
-                self._say("ok X:0.0125 Y:0.0125 Z:0.0125 E:0.001434 T:Delta(1)/155/155/255/1 U:'UTF-8' '1'", addr)
+                self._say(self.hello, addr)
             elif cmd == "M4002":
                 self._say("ok V1.4.1RC50", addr)
             elif cmd == "M4000":
@@ -114,12 +118,23 @@ class FakeP200:
                     self._send_chunk(addr)
             elif cmd == "M4006":
                 self._say(f"ok '{self.printing or 'NONE'}'", addr)
-            elif cmd == "M20":
+            elif cmd.startswith("M20 ") and self.dir_cmd == "error":
+                self._say("Error:M20 can't open dir", addr)
+            elif cmd.startswith("M20"):
+                files = self.files
+                if self.dir_cmd and cmd != "M20":
+                    files = next((f for d, f in self.folders.items() if cmd == self.dir_cmd % d), None)
+                    if files is None:
+                        self._say("Error:M20 can't open dir", addr)
+                        continue
                 self._say("Begin file list", addr)
-                for n, s in self.files.items():
+                for n, s in files.items():
+                    if self.lose.get(n):
+                        self.lose[n] -= 1
+                        continue
                     self._say(f"{n} {s}", addr)
                 self._say("End file list", addr)
-                self._say(f"ok L:{len(self.files)}", addr)
+                self._say(f"ok L:{len(files)}", addr)
             elif cmd.startswith("M28 "):
                 self.upload = [cmd[4:], bytearray(), 0]
                 self._say("ok", addr)
@@ -478,3 +493,145 @@ def test_camera_snapshot_and_mjpeg(fake):
                 br._grab(bad)
     finally:
         srv.shutdown()
+
+
+# ---------------------------------------------------------------------------------------------- 0.3.14 SD 卡資料夾
+def _card(fake, dir_cmd):
+    """跟使用者的 SD 卡一樣：M4001 沒回報編碼、名稱其實是 UTF-8。"""
+    fake.hello = "ok X:0.0125 Y:0.0125 Z:0.0125 E:0.001434 T:Delta(1)/155/155/255/1"
+    fake.files = {"01 軟體-SoftWare": 0, "03 數位模型-Digital Model": 0, "ok 測試.gcode": 700, "cube.gcode": 900}
+    fake.folders = {"03 數位模型-Digital Model": {"夾具.gcode": 5000, "cube.gcode": 800, "舊版 V1.4": 0},
+                    "03 數位模型-Digital Model/舊版 V1.4": {"底座.gcode": 321}, "01 軟體-SoftWare": {}}
+    fake.dir_cmd = dir_cmd
+
+
+def _names(files):
+    return {f["name"]: f["size"] for f in files}
+
+
+def test_utf8_names_are_not_read_as_gbk(fake):
+    _card(fake, None)
+    c = _client(fake)
+    try:
+        assert c.connect()["encoding"] == "GBK"                       # 沒回報就當 GBK：以前會把「軟體」解成「杌熼珨」
+        assert _names(c.list_files()) == fake.files
+        c.print_file("ok 測試.gcode")
+        assert fake.printing == "ok 測試.gcode"                       # 送出去的也是原本的位元組
+        assert c._file_cmd("M28 ", "新檔.gcode") == "M28 新檔.gcode".encode("utf-8")
+    finally:
+        c.close()
+
+
+def test_gbk_names_go_back_as_the_same_bytes(fake):
+    c = _client(fake)
+    try:
+        c.encoding = "GBK"
+        raw = "零件盒.gcode".encode("gbk")
+        assert [f["name"] for f in c._entries({raw: 10, b"a.gcode": 1})] == ["a.gcode", "零件盒.gcode"]
+        assert c._file_cmd("M30 ", "零件盒.gcode") == b"M30 " + raw and not c.card.utf8
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("dir_cmd", ["M20 '%s'", "M20 %s", "M20 '/%s'", "M20 :/%s", "M20 /%s/"])
+def test_folder_syntax_is_found_and_remembered(fake, monkeypatch, dir_cmd):
+    monkeypatch.setattr(pr.P200, "dir_wait", 0.3)
+    _card(fake, dir_cmd)
+    c = _client(fake)
+    try:
+        c.connect()
+        c.list_files()
+        d = "03 數位模型-Digital Model"
+        assert _names(c.list_dir(d)) == fake.folders[d]
+        fake.cmds.clear()
+        assert _names(c.list_dir(d + "/舊版 V1.4")) == {"底座.gcode": 321}
+        assert fake.cmds == [dir_cmd % (d + "/舊版 V1.4")]            # 記住了：不再一種一種試
+        assert c.list_dir("01 軟體-SoftWare") == []                   # 寫法已確定：空的就是真的空的
+        prefix = c.card.style[1]
+        c.print_file(d + "/夾具.gcode")
+        assert fake.printing == prefix + d + "/夾具.gcode"
+        c.print_file("cube.gcode")
+        assert fake.printing == "cube.gcode"                          # 最上層的檔照舊
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("dir_cmd, said", [(None, "跟最上層一樣"), ("error", "can't open dir")])
+def test_firmware_without_folders_says_so(fake, monkeypatch, dir_cmd, said):
+    monkeypatch.setattr(pr.P200, "dir_wait", 0.3)
+    _card(fake, dir_cmd)
+    c = _client(fake)
+    try:
+        c.connect()
+        with pytest.raises(pr.PrinterError, match="沒有回傳資料夾內容"):
+            c.list_dir("01 軟體-SoftWare")
+        assert len(c.probe) == len(pr.DIR_STYLES) and all(said in x for x in c.probe) and c.card.style is None
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("dir_cmd", [None, "M20 %s"])
+def test_lost_packets_do_not_look_like_a_folder(fake, monkeypatch, dir_cmd):
+    """最上層的清單掉了一行，不能被當成「跟最上層不一樣 → 是資料夾的內容」；資料夾少一行要補問。"""
+    monkeypatch.setattr(pr.P200, "dir_wait", 0.2)
+    _card(fake, dir_cmd)
+    d = "03 數位模型-Digital Model"
+    c = _client(fake)
+    try:
+        c.connect()
+        fake.lose = {"cube.gcode": 2, "夾具.gcode": 1}
+        if dir_cmd:
+            assert _names(c.list_dir(d)) == fake.folders[d]
+        else:
+            with pytest.raises(pr.PrinterError, match="沒有回傳資料夾內容"):
+                c.list_dir(d)
+    finally:
+        c.close()
+
+
+def test_empty_answer_is_not_taken_as_success(fake, monkeypatch):
+    monkeypatch.setattr(pr.P200, "dir_wait", 0.3)
+    _card(fake, "M20 '%s'")
+    c = _client(fake)
+    try:
+        with pytest.raises(pr.PrinterError, match="空的"):
+            c.list_dir("01 軟體-SoftWare")
+        assert c.card.style is None
+    finally:
+        c.close()
+
+
+def test_folder_commands_through_the_bridge(fake, rig, monkeypatch):
+    monkeypatch.setattr(pr.P200, "dir_wait", 0.3)
+    _card(fake, "M20 '%s'")
+    d = "03 數位模型-Digital Model"
+    rig.br.files["p200"] = rig.c.list_files()
+    fake.printing = "x.gcode"                                         # 列印中不試寫法
+    assert "正在列印" in rig("open_dir", name=d)[1] and not rig.br.dirs.get("p200")
+    fake.printing = None
+    assert rig("open_dir", name=d) == (True, "3 個項目")
+    got = rig.br.dirs["p200"][d]
+    assert _names(got["files"]) == fake.folders[d] and not got["error"]
+    # 最上層有同名的檔：韌體若不理會資料夾會弄錯，所以不印也不刪
+    for op in ("print", "delete"):
+        ok, msg = rig(op, name=d + "/cube.gcode")
+        assert not ok and "同名" in msg
+    assert fake.printing is None
+    assert rig("print", name=d + "/夾具.gcode")[0] and fake.printing == d + "/夾具.gcode"
+    fake.printing = "夾具.gcode"                                      # 印表機只回報檔名
+    assert "正在印" in rig("delete", name=d + "/夾具.gcode")[1]
+    fake.printing = None
+    rig.sent()
+    assert rig("delete", name=d + "/夾具.gcode")[0]
+    assert rig.sent() == [f"M30 {d}/夾具.gcode", f"M20 '{d}'"]        # 刪完重新列
+    # 打不開的資料夾：原因與試過的指令留給網頁
+    ok, msg = rig("open_dir", name="沒有這個")
+    bad = rig.br.dirs["p200"]["沒有這個"]
+    assert not ok and bad["error"] == msg and "can't open dir" in bad["probe"][0]
+
+
+def test_printer_replies_that_mean_failure():
+    for s in ("Error:1", "can't open file", "cannot open", "File not found", "open fail"):
+        assert pr._BAD.search(s), s
+    for s in ("ok", "ok N:0", "已送出緊急停止", "significant"):
+        assert not pr._BAD.search(s), s
