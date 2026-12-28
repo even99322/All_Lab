@@ -33,6 +33,9 @@ class FakeP200:
         self.stopped = False
         self.contents = {}
         self.exp = None
+        self.pos = [1.5, 2.0, 3.0]
+        self.temp = {"E1": [180, 210], "B": [60, 60]}
+        self.silent = set()               # 這些指令不回（模擬很久才做完）
         threading.Thread(target=self._run, daemon=True).start()
 
     def _send_chunk(self, addr):
@@ -73,7 +76,24 @@ class FakeP200:
                 self._say("ok V1.4.1RC50", addr)
             elif cmd == "M4000":
                 d = "D:500/1000/1 T:600" if self.printing else "D:0/0/0 T:0"
-                self._say(f"ok B:60/60 E1:180/210 X:1.5 Y:2 Z:3 F:100 {d}", addr)
+                (e, et), (b, bt) = self.temp["E1"], self.temp["B"]
+                x, y, z = self.pos
+                self._say(f"ok B:{b}/{bt} E1:{e}/{et} X:{x:g} Y:{y:g} Z:{z:g} F:100 {d}", addr)
+            elif cmd in self.silent:
+                pass
+            elif cmd == "G28":
+                self.pos = [0.0, 0.0, 205.0]
+                self._say("ok", addr)
+            elif cmd.startswith("G1 "):
+                for w in cmd.split()[1:]:
+                    if w[0] in "XYZ":
+                        self.pos["XYZ".index(w[0])] = float(w[1:])
+                self._say("ok", addr)
+            elif cmd[:4] in ("M104", "M140"):
+                self.temp["E1" if cmd[:4] == "M104" else "B"][1] = int(cmd[6:])
+                self._say("ok", addr)
+            elif cmd in ("G90", "G92 E0", "M84", "M105") or cmd[:4] in ("M106", "M220", "M221"):
+                self._say("ok", addr)
             elif cmd == "M22":
                 self.exp = None
                 self._say("ok", addr)
@@ -210,7 +230,7 @@ def test_busy_when_someone_else_is_connected(fake):
 
 def test_parsers_tolerate_missing_fields():
     assert pr.parse_status("ok B:25 E1:24") == {"nozzle": 24, "bed": 25, "done": 0, "total": 0, "printing": False,
-                                                 "progress": 0, "elapsed_min": 0}
+                                                 "progress": 0, "elapsed_min": 0, "active": False}
     assert pr.parse_info("ok")["encoding"] == "GBK"
 
 
@@ -243,9 +263,9 @@ def test_bridge_with_the_real_hub(hub, fake):
         # 有人拿使用權、送檔並列印 → 代連電腦連上、送檔、列印、回報
         _call(base + "/api/printer/p200/lease", "POST", {"take": True}, admin)
         _call(base + "/api/printer/p200/upload?name=cube.gcode&print=1", "PUT", raw=b"G28\nG1 X10\n" * 50, cookie=admin)
-        assert br.once() == 2
+        assert br.once() == 1
         assert fake.received["cube.gcode"] == b"G28\nG1 X10\n" * 50 and fake.printing == "cube.gcode"
-        assert br.once() == 2                                   # 把結果與狀態送回去
+        assert br.once() == 1                                   # 把結果與狀態送回去
         v = _call(base + "/api/printer", cookie=admin)["printers"][0]
         assert v["status"]["connected"] and v["status"]["state"]["printing"]
         assert v["results"][0]["op"] == "upload" and v["results"][0]["ok"], v["results"]
@@ -297,3 +317,164 @@ def test_bridge_reports_its_ips():
     br = pr.PrinterBridge(lambda: (["http://127.0.0.1:9"], "t"), host="x")
     ips = br._ips()
     assert isinstance(ips, list) and all(not i.startswith(("127.", "169.254.")) for i in ips)
+
+
+# ---------------------------------------------------------------------------------------------- 0.3.13 遠端操作
+class Rig:
+    """直接對代連的 _run 下指令（不經 Hub）。"""
+
+    def __init__(self, fake, monkeypatch):
+        monkeypatch.setattr(pr.P200, "settle", 0.06)
+        self.fake = fake
+        self.br = pr.PrinterBridge(lambda: ([], ""), host="x")
+        self.c = _client(fake)
+        self.c.connect()
+        fake.cmds.clear()
+
+    def __call__(self, op, **kw):
+        r = self.br._run(self.c, {"op": op, "cid": "c1", **kw}, "", {}, "p200")
+        return r["ok"], r["msg"]
+
+    def sent(self):
+        out = [c for c in self.fake.cmds if c != "M4000"]
+        self.fake.cmds.clear()
+        return out
+
+
+@pytest.fixture()
+def rig(fake, monkeypatch):
+    r = Rig(fake, monkeypatch)
+    yield r
+    r.c.close()
+
+
+def test_move_only_after_homing_and_inside_the_volume(rig):
+    ok, msg = rig("jog", x=10)
+    assert not ok and "歸零" in msg and rig.sent() == []
+    assert rig("home")[0] and rig.sent() == ["G28"]
+    ok, msg = rig("jog", x=10)                                  # delta 在頂端不能離開中心
+    assert not ok and "165" in msg and rig.sent() == []
+    assert not rig("jog", z=1)[0] and rig.sent() == []           # 已經在頂端
+    assert rig("jog", z=-50)[0] and rig.sent() == ["G90", "G1 X0.00 Y0.00 Z155.00 F1800"]
+    assert rig("jog", x=50)[0] and rig("jog", y=50)[0]           # 連續按：從上一個目標接著算，送的都是絕對座標
+    assert rig.sent()[-1] == "G1 X50.00 Y50.00 Z155.00 F3000"
+    assert not rig("jog", x=50)[0] and not rig("jog", z=-155.1)[0] and not rig("jog", z=20)[0]
+    assert not rig("jog", x=float("nan"))[0]
+    assert rig.sent() == []
+    assert rig("jog", x=0, y=0, abs=True)[0] and rig.fake.pos == [0, 0, 155]
+    assert rig("motors_off")[0] and not rig("jog", z=-1)[0]       # 放開馬達後位置不算數
+
+
+def test_nothing_moves_while_printing(rig):
+    assert rig("home")[0]
+    rig.fake.printing = "a.gcode"
+    rig.sent()
+    for op, kw in (("home", {}), ("jog", {"z": -10}), ("extrude", {"mm": 5}), ("motors_off", {}), ("print", {"name": "b.gcode"}),
+                   ("gcode", {"line": "G1 X10"}), ("delete", {"name": "a.gcode"})):
+        ok, msg = rig(op, **kw)
+        assert not ok and "印" in msg, op
+    assert [c for c in rig.sent() if c != "M4006"] == []
+    assert rig("temp", nozzle=215)[0] and rig("fan", value=50)[0] and rig("speed", value=120)[0] and rig("flow", value=95)[0]
+    assert rig.sent() == ["M104 S215", "M106 S128", "M220 S120", "M221 S95"]
+
+
+def test_extrude_needs_a_hot_nozzle(rig):
+    assert rig("extrude", mm=-5)[0] and rig.sent() == ["G90", "G92 E0", "G1 E-5.0 F300", "G92 E0"]
+    rig.fake.temp["E1"][0] = 100
+    ok, msg = rig("extrude", mm=5)
+    assert not ok and "170" in msg and rig.sent() == []
+    assert not rig("temp", nozzle=271)[0] and not rig("temp", bed=101)[0] and rig.sent() == []
+
+
+def test_raw_gcode_cannot_break_transfers_or_settings(rig):
+    assert rig("gcode", line="m105")[0] and rig.sent() == ["M105"]
+    for line in ("M28 x.gcode", "M29", "M3000", "M6032", "M8000 I1", "M105\nG28", "M30 a"):
+        assert not rig("gcode", line=line)[0], line
+    assert rig.sent() == []
+
+
+def test_home_that_ends_somewhere_odd_does_not_unlock_moves(rig):
+    rig.fake.silent.add("G28")                                    # 沒回應、位置也沒到頂端
+    c_home = rig.c.home
+    rig.c.home = lambda tick=None: c_home(tick=tick, timeout=0.3)
+    ok, msg = rig("home")
+    assert not ok and "不像在頂端" in msg and not rig("jog", z=-1)[0]
+    assert rig.fake.cmds.count("G28") == 1                        # 歸零不重送
+
+
+def test_pause_is_remembered(rig):
+    rig.fake.printing = "a.gcode"
+    assert rig("pause")[0]
+    assert rig.br._track("p200", rig.c.status())["paused"] is True
+    assert rig("resume")[0]
+    assert rig.br._track("p200", rig.c.status())["paused"] is False
+    rig.br.paused["p200"] = (time.time() - 60, 400)               # 在面板上按了繼續：進度又往前
+    assert rig.br._track("p200", rig.c.status())["paused"] is False
+
+
+def test_estop_interrupts_an_upload(hub, fake):
+    base = hub["base"]
+    admin = "labhub_token=" + _call(base + "/api/platform/login", "POST", {"username": "admin", "password": "adminpw"})["token"]
+    _call(base + "/api/printer/config", "PUT", {"printers": [{"id": "p200", "name": "P200", "ip": "127.0.0.1",
+                                                               "bridge": "BRIDGE-PC"}]}, admin)
+    br = pr.PrinterBridge(lambda: ([base], admin.split("=", 1)[1]), host="bridge-pc",
+                          client=lambda ip, logger=None: pr.P200(ip, port=fake.port, timeout=1.0, logger=logger))
+    fake.printing = None
+    try:
+        _call(base + "/api/printer/p200/lease", "POST", {"take": True}, admin)
+        _call(base + "/api/printer/p200/upload?name=big.gcode&print=1", "PUT", raw=b"G1 X10\n" * 20000, cookie=admin)
+        real, seen = br._call, []
+
+        def call(body):                                           # 送檔途中回報進度時，網頁上有人按了緊急停止
+            if (body["printers"].get("p200") or {}).get("sending") and not seen:
+                seen.append(body)
+                _call(base + "/api/printer/p200/cmd", "POST", {"op": "estop"}, admin)
+            return real(body)
+        br._call = call
+        br._pulse_t = 0
+        br.once()
+        time.sleep(0.2)
+        assert seen and fake.printing is None and "M112" in fake.cmds
+        assert "M30 big.gcode" in fake.cmds and not any(c.startswith("M6030") for c in fake.cmds)
+        br.once()
+        assert fake.cmds.count("M112") == 1                       # 不會再做一次
+        v = _call(base + "/api/printer", cookie=admin)["printers"][0]
+        assert v["queue"] == [] and v["results"][0]["op"] == "estop" and v["results"][0]["ok"]
+    finally:
+        br.stop()
+
+
+def test_camera_snapshot_and_mjpeg(fake):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    jpg = b"\xff\xd8\xff\xe0" + b"a" * 5000 + b"\xff\xd9"
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            if self.path == "/shot.jpg":
+                self.send_header("Content-Type", "image/jpeg")
+                self.end_headers()
+                self.wfile.write(jpg)
+            elif self.path == "/stream":
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=b")
+                self.end_headers()
+                for _ in range(3):
+                    self.wfile.write(b"--b\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n")
+            else:
+                self.end_headers()
+                self.wfile.write(b"<html>")
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    br = pr.PrinterBridge(lambda: ([], ""), host="x")
+    try:
+        assert br._grab(url + "/shot.jpg") == jpg and br._grab(url + "/stream") == jpg
+        for bad in (url + "/login", "file:///etc/passwd"):
+            with pytest.raises(ValueError):
+                br._grab(bad)
+    finally:
+        srv.shutdown()

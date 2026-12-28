@@ -124,3 +124,22 @@ def test_hub_heating_and_sd_analysis_list(tmp_path):
     assert r["printers"][0]["analyze"] == ["a.gcode"]                                  # 資料夾、STL 不用
     st.meta["a.gcode"] = {"size": 100}
     assert st.bridge("PC-328", {}, 120.0)["printers"][0]["analyze"] == []
+
+
+def test_thumbnail_and_filament(tmp_path):
+    import base64
+
+    big, small = (base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * n).decode() for n in (300, 60))
+    bad = base64.b64encode(b"<svg onload=1>" * 40).decode()
+
+    def block(b64, kind="thumbnail"):
+        rows = "".join(f"; {b64[i:i + 78]}\n" for i in range(0, len(b64), 78))
+        return f"; {kind} begin 220x124 {len(b64)}\n{rows}; {kind} end\n"
+    p = tmp_path / "a.gcode"
+    p.write_text(block(small) + block(big) + block(bad) + ";LAYER_CHANGE\n;Z:0.2\nG1 X1 E1\n"
+                 "; filament used [mm] = 1234.5\n; filament used [g] = 3.68\n", encoding="utf-8")
+    m = gi.analyze(p)
+    assert m["thumb"] == big and m["filament_g"] == 3.68 and m["filament_m"] == 1.23 and len(m["layers"]) == 1
+    p.write_text(";Filament used: 2.5m\n;LAYER:0\nG1 Z0.2\n", encoding="utf-8")
+    m = gi.analyze(p)
+    assert m["filament_m"] == 2.5 and "thumb" not in m

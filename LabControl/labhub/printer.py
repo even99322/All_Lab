@@ -10,6 +10,12 @@ P200 一次只讓一台裝置連線（Wi-Fi，UDP 3000），所以平台由「�
     POST /api/printer/<id>/lease           {take: true|false, force?}（拿 / 放使用權；站長 force 可以搶）
     POST /api/printer/<id>/cmd             {op: refresh|print|pause|resume|stop|delete|estop, name?}
                                            （estop 緊急停止誰都可以按；其他要有使用權）
+                                           1.0.83 遠端操作（代連電腦要桌面版 0.3.13）：home、jog {x?,y?,z?,abs?}、extrude {mm}、
+                                           temp {nozzle?,bed?}、fan / speed / flow {value}、motors_off、cancel_upload、
+                                           gcode {line}（站長）
+    PUT  /api/printer/<id>/frame           代連電腦送攝影機畫面（JPEG，只留最新一張在記憶體）
+    GET  /api/printer/<id>/frame           最新的攝影機畫面
+    GET  /api/printer/<id>/thumb?name=     切片軟體放在 G-code 裡的預覽圖
     PUT  /api/printer/<id>/upload?name=&print=1   body = 檔案（要有使用權；代連電腦下載後送進 SD 卡）
     POST /api/printer/bridge               代連電腦（桌面版，登入的帳號）回報狀態、拿指令
     GET  /api/printer/file/<fid>           代連電腦下載要送的檔
@@ -17,7 +23,9 @@ P200 一次只讓一台裝置連線（Wi-Fi，UDP 3000），所以平台由「�
 """
 from __future__ import annotations
 
+import base64
 import json
+import math
 import re
 import secrets
 import shutil
@@ -37,6 +45,18 @@ MAX_FILES = 30
 ANALYZE_MAX = 40 * 1024 * 1024
 FILE_KEEP_S = 3 * 86400
 OPS = ("refresh", "print", "pause", "resume", "stop", "delete", "estop")
+# 1.0.83：遠端操作（P200：噴頭最高 270°C、熱床 100°C、成型 Ø200 × 200 mm）。位置相關的限制由代連電腦依當下狀態檢查
+REMOTE_OPS = ("home", "jog", "extrude", "temp", "fan", "speed", "flow", "motors_off", "gcode", "cancel_upload")
+LIMITS = {"nozzle": 270, "bed": 100, "radius": 100, "z": 200, "extrude": 50, "extrude_min_temp": 170}
+FRONT_OPS = ("estop", "cancel_upload")     # 插到最前面
+CMD_TTL_S = 90.0              # 這麼久還沒輪到就作廢：代連電腦離線一陣子回來，不能突然動起來
+UPLOAD_TTL_S = 3600.0
+HEAT_IDLE_S = 1800.0          # 從平台加熱後這麼久沒列印、也沒人操作 → 自動關掉加熱
+JOB_START_S = 1800.0          # 送出列印後最多等這麼久開始（加熱）
+JOB_LOST_S = 3 * 3600.0       # 列印中連不上印表機這麼久 → 不再追蹤
+FRAME_MAX = 2 * 1024 * 1024
+FRAME_KEEP_S = 30.0
+TEMP_KEEP_S = 1800.0
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _NAME = re.compile(r"^[^/\\\x00-\x1f'\"]{1,120}$")
 
@@ -51,6 +71,56 @@ def safe_name(name: Any) -> str:
     if not _NAME.match(n) or n in (".", ".."):
         raise HubHTTPError(400, "檔名不合法（不能有 / \\ 引號，最多 120 字）")
     return n
+
+
+def _number(b: Dict[str, Any], key: str, lo: float, hi: float, what: str) -> float:
+    v = b.get(key)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
+        raise HubHTTPError(400, f"{what}要在 {lo:g} 到 {hi:g} 之間")
+    return v
+
+
+def remote_args(op: str, b: Dict[str, Any], owner: bool) -> Dict[str, Any]:
+    """1.0.83：檢查遠端操作的參數，只留用得到的。"""
+    L = LIMITS
+    if op == "jog":
+        out: Dict[str, Any] = {k: _number(b, k, -L["z"], L["z"], "移動距離") for k in ("x", "y", "z") if b.get(k) is not None}
+        if not out:
+            raise HubHTTPError(400, "要指定往哪個方向移動")
+        return dict(out, abs=True) if b.get("abs") else out
+    if op == "extrude":
+        mm = _number(b, "mm", -L["extrude"], L["extrude"], "長度")
+        if not mm:
+            raise HubHTTPError(400, "長度不能是 0")
+        return {"mm": mm}
+    if op == "temp":
+        out = {k: _number(b, k, 0, L[k], what) for k, what in (("nozzle", "噴頭溫度"), ("bed", "熱床溫度"))
+               if b.get(k) is not None}
+        if not out:
+            raise HubHTTPError(400, "要指定溫度")
+        return out
+    if op == "fan":
+        return {"value": _number(b, "value", 0, 100, "風扇")}
+    if op == "speed":
+        return {"value": _number(b, "value", 10, 300, "列印速度")}
+    if op == "flow":
+        return {"value": _number(b, "value", 50, 150, "出料比例")}
+    if op == "gcode":
+        if not owner:
+            raise HubHTTPError(403, "只有站長可以直接送 G-code")
+        line = str(b.get("line") or "").strip().upper()
+        if not re.fullmatch(r"[GMT]\d{1,5}(?: [A-Z]-?[\d.]*)*", line) or len(line) > 100:
+            raise HubHTTPError(400, "G-code 格式不對（一次一行，例如 M105 或 G1 X10 F3000）")
+        return {"line": line}
+    return {}
+
+
+def _active(st: Dict[str, Any]) -> bool:
+    """有檔案正在印（含剛開始、還沒有進度）。舊版桌面版沒回報 active，用進度算。"""
+    if isinstance(st.get("active"), bool):
+        return st["active"]
+    done, total = st.get("done") or 0, st.get("total") or 0
+    return bool(total and done < total) or bool(st.get("printing") and not total)
 
 
 class PrinterStore:
@@ -69,6 +139,14 @@ class PrinterStore:
         self.bridge_seen: Dict[str, float] = {}
         self.temps: Dict[str, List[Any]] = {}           # 1.0.81：最近的溫度（算加熱還要多久）
         self.analyze_tried: Dict[str, float] = {}
+        # 1.0.83
+        self.jobs: Dict[str, Dict[str, Any]] = dict(d.get("jobs") or {})           # 正在印的那一件
+        self.history: Dict[str, List[Dict[str, Any]]] = dict(d.get("history") or {})
+        self.caps: Dict[str, List[str]] = {}
+        self.last_done: Dict[str, float] = {}           # 上一個指令做完的時間（算排隊的指令過期沒）
+        self.heat_on: Dict[str, float] = {}             # 從平台開的加熱：最後一次有人操作的時間
+        self.frames: Dict[str, Any] = {}                # pid → (時間, JPEG)
+        self.events: List[Dict[str, str]] = []          # 要通知誰（路由那邊送）
         # 1.0.80：經平台送的 G-code 分析（每層位置、切片估計時間），用檔名查；檔案本身 3 天後刪，分析留著
         self.meta_file = Path(data_dir) / "printer_meta.json"
         try:
@@ -125,7 +203,8 @@ class PrinterStore:
 
     def save(self) -> None:
         tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"printers": self.printers, "lease": self.lease, "uploads": self.uploads},
+        tmp.write_text(json.dumps({"printers": self.printers, "lease": self.lease, "uploads": self.uploads,
+                                   "jobs": self.jobs, "history": self.history},
                                   ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.file)
 
@@ -143,7 +222,10 @@ class PrinterStore:
             ip = _s(x.get("ip"), 64)
             if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip) or any(int(p) > 255 for p in ip.split(".")):
                 raise HubHTTPError(400, f"{pid} 的 IP 不對")
-            out[pid] = {"name": _s(x.get("name"), 60) or pid, "ip": ip, "bridge": _s(x.get("bridge"), 64)}
+            cam = _s(x.get("camera"), 300)
+            if cam and not re.match(r"https?://[^\s/]+", cam, re.I):
+                raise HubHTTPError(400, f"{pid} 的攝影機網址要是 http:// 開頭的快照或 MJPEG 網址")
+            out[pid] = {"name": _s(x.get("name"), 60) or pid, "ip": ip, "bridge": _s(x.get("bridge"), 64), "camera": cam}
         with self.lock:
             self.printers = out
             for pid in list(self.lease):
@@ -193,22 +275,112 @@ class PrinterStore:
     # ---- 指令 ------------------------------------------------------------------------------------
     def command(self, pid: str, op: str, user: Dict[str, Any], now: float, **args: Any) -> Dict[str, Any]:
         self.get(pid)
-        if op not in OPS and op != "upload":
+        if op not in OPS and op not in REMOTE_OPS and op != "upload":
             raise HubHTTPError(400, f"不認得的指令 {op}")
         if op != "estop":
             self.need_lease(pid, user, now)
+        if op in REMOTE_OPS and op not in self.caps.get(pid, []):
+            raise HubHTTPError(409, "代連電腦還沒連上，或桌面版太舊（遠端操作要 0.3.13 以上）")
         c = {"cid": secrets.token_hex(6), "op": op, "by": _s(user.get("display_name") or user.get("username"), 60),
-             "t": now, **{k: v for k, v in args.items() if v is not None}}
+             "user": _s(user.get("username"), 64), "t": now, **{k: v for k, v in args.items() if v is not None}}
         with self.lock:
             q = self.queue.setdefault(pid, [])
+            if pid in self.heat_on or any(float(args.get(k) or 0) > 0 for k in ("nozzle", "bed")):
+                self.heat_on[pid] = now                # 開了加熱，或開著加熱時還有人在操作
             if op == "estop":
-                q.insert(0, c)                         # 緊急停止插到最前面
+                for x in list(q):                      # 排隊中的都不做了
+                    self._finish(pid, x, False, "因為緊急停止而取消", now)
+                self.heat_on.pop(pid, None)
+            if op == "cancel_upload":
+                for x in [x for x in q if x["op"] == "upload"]:
+                    self._finish(pid, x, False, "取消了", now)
+            if op in FRONT_OPS:
+                q.insert(0, c)
             else:
+                if op == "jog" and sum(x["op"] == "jog" for x in q) >= 5:
+                    raise HubHTTPError(429, "前面的移動還沒做完，請稍等")
                 if len(q) >= 20:
                     raise HubHTTPError(429, "待做的指令太多，請等代連電腦做完")
                 q.append(c)
             self.wanted[pid] = max(self.wanted.get(pid, 0), now + WANT_S)
         return c
+
+    def _finish(self, pid: str, c: Dict[str, Any], ok: bool, msg: str, now: float) -> None:
+        """指令做完（或作廢）：移到紀錄，順便更新「誰在印什麼」。"""
+        q = self.queue.get(pid, [])
+        if c in q:
+            q.remove(c)
+        res = self.results.setdefault(pid, [])
+        res.append({**c, "ok": ok, "msg": _s(msg, 300), "done": now})
+        del res[:-30]
+        self.last_done[pid] = now
+        op = c["op"]
+        if ok and (op == "print" or op == "upload" and c.get("print")):
+            self._close_job(pid, now, "ended")
+            self.jobs[pid] = {"file": c.get("name") or "", "by": c.get("by") or "", "user": c.get("user") or "",
+                              "t": now, "seen": now, "started": False, "progress": 0, "stopped": False}
+            self.heat_on.pop(pid, None)                # 之後由列印檔自己控制溫度
+            self.save()
+        elif ok and op in ("stop", "estop") and pid in self.jobs:
+            self.jobs[pid]["stopped"] = True
+        elif not ok and c.get("auto"):
+            self.heat_on[pid] = now - HEAT_IDLE_S + 60  # 自動關加熱沒成功：一分鐘後再試
+
+    def _expire(self, pid: str, now: float) -> None:
+        q = self.queue.get(pid, [])
+        if not q or ((self.status.get(pid) or {}).get("sending") and now - self.bridge_seen.get(pid, 0) < 30):
+            return                                     # 正在送檔：後面的指令是在正常排隊
+        since = self.last_done.get(pid, 0)
+        for c in list(q):
+            ttl = UPLOAD_TTL_S if c["op"] == "upload" else CMD_TTL_S
+            if now - max(float(c["t"]), since) > ttl:
+                self._finish(pid, c, False, "等太久沒有執行，已作廢（代連電腦或印表機沒連上）", now)
+
+    def _close_job(self, pid: str, now: float, result: str) -> None:
+        j = self.jobs.pop(pid, None)
+        if not j or not j.get("started"):
+            return
+        h = self.history.setdefault(pid, [])
+        h.append({"file": j["file"], "by": j["by"], "t": j["t"], "end": now, "result": result,
+                  "progress": j.get("progress") or 0})
+        del h[:-50]
+        name = (self.printers.get(pid) or {}).get("name") or pid
+        if j.get("user") and result in ("done", "ended"):
+            title = f"{name} 列印完成" if result == "done" else f"{name} 列印結束（{j.get('progress') or 0}%）"
+            self.events.append({"user": j["user"], "title": title, "body": j["file"], "tag": f"printer-{pid}"})
+
+    def _track_job(self, pid: str, st: Dict[str, Any], now: float) -> None:
+        """從狀態看列印開始與結束。連續兩次都說沒在印才算結束（避免漏掉一個欄位就誤判）。"""
+        j = self.jobs.get(pid)
+        if _active(st):
+            if j is None:
+                if not st.get("done"):
+                    return
+                j = self.jobs[pid] = {"file": "", "by": "", "user": "", "started": False, "stopped": False,
+                                      "t": now - float(st.get("elapsed_min") or 0) * 60}
+            j["file"] = _s(st.get("file"), 200) or j["file"]
+            j["progress"] = int(st.get("progress") or 0)
+            j["idle"], j["seen"] = 0, now
+            if not j["started"]:
+                j["started"] = True
+                self.save()
+            self.heat_on.pop(pid, None)
+            return
+        if j is None:
+            return
+        if not j["started"]:
+            if now - j["t"] > JOB_START_S:
+                self.jobs.pop(pid, None)
+                self.save()
+            return
+        j["idle"] = int(j.get("idle") or 0) + 1
+        full = bool(st.get("total")) and st.get("done") == st.get("total")
+        if j["idle"] >= 2:
+            done = full or int(j.get("progress") or 0) >= 98
+            if full:
+                j["progress"] = 100
+            self._close_job(pid, now, "stopped" if j.get("stopped") else "done" if done else "ended")
+            self.save()
 
     def add_upload(self, pid: str, name: str, data_path: Path, size: int, user: Dict[str, Any], now: float,
                    then_print: bool) -> Dict[str, Any]:
@@ -248,40 +420,93 @@ class PrinterStore:
         names.discard("")
         mine = {pid: p for pid, p in self.printers.items()
                 if p.get("bridge") and p["bridge"].strip().lower() in names}
-        out = []
+        out: List[Dict[str, Any]] = []
+        every: List[int] = []
+        caps = body.get("caps")
         with self.lock:
             done = {str(r.get("cid")): r for r in (body.get("results") or []) if isinstance(r, dict)}
             reports = body.get("printers") if isinstance(body.get("printers"), dict) else {}
             for pid, p in mine.items():
                 self.bridge_seen[pid] = now
+                self.caps[pid] = [_s(x, 20) for x in caps[:40]] if isinstance(caps, list) else []
                 rep = reports.get(pid)
+                q = self.queue.setdefault(pid, [])
+                for c in list(q):
+                    r = done.get(c["cid"])
+                    if r is not None:
+                        self._finish(pid, c, bool(r.get("ok")), str(r.get("msg") or ""), now)
                 if isinstance(rep, dict):
                     state = rep.get("state") if isinstance(rep.get("state"), dict) else None
                     if state is not None:
                         state = dict(state)
                         _targets(state, rep.get("log"))
-                        if isinstance(state.get("nozzle"), (int, float)) or isinstance(state.get("bed"), (int, float)):
-                            h = self.temps.setdefault(pid, [])
-                            h.append((now, state.get("nozzle"), state.get("bed")))
-                            del h[:-40]
+                        self._sample(pid, state, now)
+                        if rep.get("connected"):
+                            self._track_job(pid, state, now)
                         rep = dict(rep, state=state)
                     self.status[pid] = {"t": now, "connected": bool(rep.get("connected")),
                                         "by_other": _s(rep.get("by_other"), 64), "error": _s(rep.get("error"), 300),
                                         "info": _clean(rep.get("info")), "state": _clean(rep.get("state")),
                                         "files": _files(rep.get("files")), "sending": _clean(rep.get("sending")),
+                                        "cam_error": _s(rep.get("cam_error"), 200),
                                         "log": [_s(x, 300) for x in (rep.get("log") or [])[-60:]]}
-                q = self.queue.get(pid, [])
-                for c in list(q):
-                    r = done.get(c["cid"])
-                    if r is not None:
-                        q.remove(c)
-                        res = self.results.setdefault(pid, [])
-                        res.append({**c, "ok": bool(r.get("ok")), "msg": _s(r.get("msg"), 300), "done": now})
-                        del res[:-30]
-                want = now < self.wanted.get(pid, 0) or bool(self.holder(pid, now)) or bool(q)
+                self._expire(pid, now)
+                if pid in self.jobs and now - float(self.jobs[pid].get("seen") or 0) > JOB_LOST_S:
+                    self._close_job(pid, now, "lost")  # 印表機關機或一直連不上：不再盯
+                    self.save()
+                ls = self.holder(pid, now)
+                heat = self.heat_on.get(pid)
+                if heat is not None and now - heat > HEAT_IDLE_S:
+                    self.heat_on.pop(pid, None)
+                    q.append({"cid": secrets.token_hex(6), "op": "temp", "by": "自動（沒人操作）", "user": "", "t": now,
+                              "nozzle": 0, "bed": 0, "auto": True})
+                watched = now < self.wanted.get(pid, 0)
+                # 1.0.83：平台上開始的列印、開著的加熱，沒人看也要繼續顧（印完通知、逾時關加熱）
+                caring = pid in self.jobs and bool(self.jobs[pid].get("user")) or pid in self.heat_on
+                want = watched or bool(ls) or bool(q) or caring
                 out.append({"id": pid, "ip": p["ip"], "name": p["name"], "want": want,
+                            "camera": p.get("camera", "") if watched else "",
                             "commands": [dict(c) for c in q[:5]], "analyze": self._to_analyze(pid, now)})
-        return {"printers": out, "every": 2 if any(x["want"] for x in out) else (15 if out else 60)}
+                every.append(1 if ls or q else 2 if watched else 10 if want else 15)
+        return {"printers": out, "every": min(every) if every else 60}
+
+    def _sample(self, pid: str, st: Dict[str, Any], now: float) -> None:
+        vals = [st.get(k) if isinstance(st.get(k), (int, float)) else None
+                for k in ("nozzle", "bed", "nozzle_target", "bed_target")]
+        if vals[0] is None and vals[1] is None:
+            return
+        h = self.temps.setdefault(pid, [])
+        h.append((now, *vals))
+        while h and now - h[0][0] > TEMP_KEEP_S:
+            h.pop(0)
+
+    def _curve(self, pid: str) -> List[List[Any]]:
+        """溫度曲線：每 10 秒留一點（最後一點一定留）。"""
+        out: List[List[Any]] = []
+        h = self.temps.get(pid) or []
+        for i, x in enumerate(h):
+            if not out or x[0] - out[-1][0] >= 10 or i == len(h) - 1:
+                out.append([round(x[0]), *x[1:]])
+        return out
+
+    def _file_info(self, f: Dict[str, Any]) -> Dict[str, Any]:
+        m = self._meta_for(f["name"]) if f.get("kind") == "gcode" else None
+        if not m:
+            return f
+        return dict(f, time_s=m.get("time_total") or gcodeinfo.time_from_name(f["name"]), height=m.get("height"),
+                    layers=len(m.get("layers") or []) or None, filament_g=m.get("filament_g"),
+                    filament_m=m.get("filament_m"), thumb=bool(m.get("thumb")))
+
+    # ---- 攝影機 ----------------------------------------------------------------------------------
+    def put_frame(self, pid: str, data: bytes, now: float) -> None:
+        if not data.startswith(b"\xff\xd8\xff"):
+            raise HubHTTPError(400, "要是 JPEG 圖")
+        with self.lock:
+            self.frames[pid] = (now, data)
+
+    def frame(self, pid: str, now: float) -> Optional[bytes]:
+        f = self.frames.get(pid)
+        return f[1] if f and now - f[0] < FRAME_KEEP_S else None
 
     # ---- 網頁 ------------------------------------------------------------------------------------
     def view(self, user: Dict[str, Any], now: float, mark_wanted: bool = True) -> Dict[str, Any]:
@@ -293,7 +518,10 @@ class PrinterStore:
                 ls = self.holder(pid, now)
                 if ls and ls["user"] == user.get("username"):
                     ls["last"] = now
-                st = self.status.get(pid) or {}
+                st = dict(self.status.get(pid) or {})
+                if st:
+                    st["files"] = [self._file_info(f) for f in st.get("files") or []]
+                cur = self.jobs.get(pid) or {}
                 stt = st.get("state") or {}
                 job = gcodeinfo.estimate(self._meta_for(str(stt.get("file") or "")), stt, str(stt.get("file") or "")) \
                     if stt.get("printing") else {}
@@ -310,13 +538,22 @@ class PrinterStore:
                         heat[k] = {"target": tgt, "eta_s": e}
                 if heat:
                     job["heat"] = heat
-                items.append({"id": pid, **p, "job": job, "bridge_online": now - self.bridge_seen.get(pid, 0) < BRIDGE_OFFLINE_S,
+                fr = self.frames.get(pid)
+                pub = {k: v for k, v in p.items() if k != "camera" or user.get("owner")}      # 攝影機網址只給站長看
+                fmeta = self._meta_for(str(stt.get("file") or "")) or {}
+                items.append({"id": pid, **pub, "has_camera": bool(p.get("camera")),
+                              "frame_t": fr[0] if fr and now - fr[0] < FRAME_KEEP_S else None,
+                              "caps": self.caps.get(pid, []), "temps": self._curve(pid), "active": _active(stt),
+                              "thumb": bool(fmeta.get("thumb")),
+                              "started_by": cur.get("by") or "", "waiting": bool(cur) and not cur.get("started"),
+                              "history": list(reversed(self.history.get(pid, [])))[:30], "job": job, "bridge_online": now - self.bridge_seen.get(pid, 0) < BRIDGE_OFFLINE_S,
                               "status": st or None, "stale": bool(st) and now - st.get("t", 0) > 30,
                               "lease": {k: ls[k] for k in ("user", "name", "since")} if ls else None,
                               "mine": bool(ls and ls["user"] == user.get("username")),
-                              "queue": [{k: c.get(k) for k in ("cid", "op", "name", "by", "t")} for c in self.queue.get(pid, [])],
-                              "results": list(reversed(self.results.get(pid, [])))[:15]})
-        return {"printers": items, "owner": bool(user.get("owner")), "me": user.get("username", "")}
+                              "queue": [{k: v for k, v in c.items() if k not in ("user", "fid")} for c in self.queue.get(pid, [])],
+                              "results": [{k: v for k, v in c.items() if k not in ("user", "fid")}
+                                          for c in reversed(self.results.get(pid, [])[-15:])]})
+        return {"printers": items, "limits": LIMITS, "now": now, "owner": bool(user.get("owner")), "me": user.get("username", "")}
 
 
 _TGT = re.compile(r"\b(B|E1):\s*(-?[\d.]+)\s*/\s*(-?[\d.]+)")
@@ -450,7 +687,9 @@ def _cmd(h: Handler, pid: str) -> None:
             raise HubHTTPError(400, "只能列印 .gcode 檔（資料夾、STL 之類的檔不能直接印）")
         if op == "delete" and kind in ("dir", "system"):
             raise HubHTTPError(400, "資料夾和系統檔不能從這裡刪，請用讀卡機")
-    c = store(h).command(pid, op, _user(h), time.time(), name=name)
+    u = _user(h)
+    extra = remote_args(op, b, bool(u.get("owner"))) if op in REMOTE_OPS else {}
+    c = store(h).command(pid, op, u, time.time(), name=name, **extra)
     h._json({"ok": True, "command": c})
 
 
@@ -463,7 +702,7 @@ def _upload(h: Handler, pid: str) -> None:
     st.need_lease(pid, u, now)
     q = h._query()
     name = safe_name(q.get("name"))
-    if not name.lower().endswith((".gcode", ".gco", ".g", ".tz")):
+    if not name.lower().endswith(GCODE_EXT + (".tz",)):
         raise HubHTTPError(400, "只能送 G-code（.gcode）")
     n = h._length()
     if n <= 0 or n > MAX_FILE:
@@ -523,7 +762,56 @@ def _gcode(h: Handler, pid: str) -> None:
 @route("POST", r"/api/printer/bridge", auth="user")
 def _bridge(h: Handler) -> None:
     b = h._json_body() or {}
-    h._json(store(h).bridge(str(b.get("host") or ""), b, time.time(), h.ip))
+    st = store(h)
+    out = st.bridge(str(b.get("host") or ""), b, time.time(), h.ip)
+    while st.events:                                   # 1.0.83：印完通知開始列印的那個人
+        e = st.events.pop(0)
+        try:
+            from .notify import notifier
+
+            notifier(h).notify_user(e["user"], "printer", e["title"], e["body"], url="/printer", tag=e["tag"])
+        except Exception:  # noqa: BLE001
+            pass
+    h._json(out)
+
+
+def _image(h: Handler, data: Optional[bytes]) -> None:
+    if not data:
+        raise HubHTTPError(404, "沒有圖")
+    h.send_response(200)
+    h.send_header("Content-Type", "image/png" if data.startswith(b"\x89PNG") else "image/jpeg")
+    h.send_header("X-Content-Type-Options", "nosniff")
+    h.send_header("Cache-Control", "no-store")
+    h.send_header("Content-Length", str(len(data)))
+    h.end_headers()
+    h.wfile.write(data)
+
+
+@route("PUT", r"/api/printer/([a-z0-9_-]+)/frame", auth="user")
+def _put_frame(h: Handler, pid: str) -> None:
+    st = store(h)
+    if not st.get(pid).get("camera"):
+        raise HubHTTPError(400, "這台沒有設定攝影機")
+    n = h._length()
+    if n <= 0 or n > FRAME_MAX:
+        raise HubHTTPError(413, "畫面太大")
+    st.put_frame(pid, h.rfile.read(n), time.time())
+    h._json({"ok": True})
+
+
+@route("GET", r"/api/printer/([a-z0-9_-]+)/frame", auth="any")
+def _get_frame(h: Handler, pid: str) -> None:
+    _image(h, store(h).frame(pid, time.time()))
+
+
+@route("GET", r"/api/printer/([a-z0-9_-]+)/thumb", auth="any")
+def _thumb(h: Handler, pid: str) -> None:
+    m = store(h)._meta_for(str(h._query().get("name") or "")) or {}
+    try:
+        data = base64.b64decode(m.get("thumb") or "")
+    except ValueError:
+        data = b""
+    _image(h, data)
 
 
 @route("GET", r"/api/printer/file/([0-9a-f]{16})", auth="user")

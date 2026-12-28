@@ -12,6 +12,7 @@ P200 的狀態（M4000）只有 已印位元組 / 總位元組、已印時間、
 """
 from __future__ import annotations
 
+import base64
 import re
 from bisect import bisect_right
 from pathlib import Path
@@ -31,6 +32,19 @@ _MOVE = re.compile(rb"^G[01]\b")
 _ZWORD = re.compile(rb"\bZ(-?[\d.]+)")
 _EWORD = re.compile(rb"\bE(-?[\d.]+)")
 MAX_PTS = 4000
+_THUMB = re.compile(rb"^;\s*thumbnail(?:_JPG)?\s+(begin|end)\b")          # 1.0.83：切片軟體放的預覽圖
+_FIL_G = re.compile(rb"^;\s*(?:total )?filament used \[g\]\s*[=:]\s*([\d.]+)", re.I)
+_FIL_MM = re.compile(rb"^;\s*(?:total )?filament used \[mm\]\s*[=:]\s*([\d.]+)", re.I)
+_FIL_M = re.compile(rb"^;\s*Filament used:\s*([\d.]+)\s*m\b", re.I)        # Cura
+THUMB_MAX = 120_000                                                      # base64 長度
+
+
+def _thumb_ok(b64: str) -> bool:
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except ValueError:
+        return False
+    return raw.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
 
 
 def _dur(text: str) -> Optional[int]:
@@ -51,6 +65,13 @@ def time_from_name(name: str) -> Optional[int]:
         if v:
             return v
     return None
+
+
+def _float(b: bytes) -> Optional[float]:
+    try:
+        return float(b)
+    except ValueError:
+        return None
 
 
 def _thin(pts: List[Tuple[int, float]]) -> List[List[float]]:
@@ -75,11 +96,35 @@ def analyze(path: Path) -> Dict[str, Any]:
     off = n = 0
     z = 0.0
     last_kind = ""
+    thumb = ""
+    cur_thumb: Optional[List[str]] = None
+    fil_g = fil_m = None
     with open(path, "rb") as f:
         for line in f:
             c0 = line[:1]
             if c0 in (b";", b"M"):
                 s = line.strip()
+                if c0 == b";":
+                    t = _THUMB.match(s)
+                    if t:
+                        if t.group(1) == b"begin":
+                            cur_thumb = []
+                        elif cur_thumb is not None:
+                            b64 = "".join(cur_thumb)
+                            if len(thumb) < len(b64) <= THUMB_MAX and _thumb_ok(b64):
+                                thumb = b64            # 留放得下的最大張
+                            cur_thumb = None
+                    elif cur_thumb is not None:
+                        if len(cur_thumb) < 4000:
+                            cur_thumb.append(s[1:].strip().decode("ascii", "ignore"))
+                    elif b"ilament" in s:
+                        if (m := _FIL_G.match(s)):
+                            fil_g = _float(m.group(1))
+                        elif (m := _FIL_MM.match(s)):
+                            v = _float(m.group(1))
+                            fil_m = round(v / 1000, 2) if v is not None else None
+                        elif (m := _FIL_M.match(s)):
+                            fil_m = _float(m.group(1))
                 for k, rx in _LAYER:
                     if rx.match(s):
                         layers[k].append((off, n))
@@ -139,7 +184,8 @@ def analyze(path: Path) -> Dict[str, Any]:
         kind = "z"
         lay = [(a, b) for a, b, _ in zl]
         zs = [round(c, 3) for _, _, c in zl]
-    return {"size": off, "lines": n, "slicer": kind if lay else "",
+    more = {k: v for k, v in (("thumb", thumb), ("filament_g", fil_g), ("filament_m", fil_m)) if v}
+    return {**more, "size": off, "lines": n, "slicer": kind if lay else "",
             "layers": [a for a, _ in lay], "layers_l": [b for _, b in lay],
             "layer_z": zs, "height": max(zs) if zs else None,
             "time_total": int(total_time) if total_time else None,

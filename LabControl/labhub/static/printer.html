@@ -6,228 +6,415 @@
 <title>3D 列印</title>
 <style>
   :root { --bg:#f3f4f6; --card:#fff; --text:#1c1f24; --muted:#6b7280; --line:#e2e5e9; --soft:#eef0f3;
-          --accent:#1971c2; --accent-soft:#e7f1fb; --ok:#2b8a3e; --warn:#e67700; --err:#e03131; }
+          --accent:#1971c2; --accent-soft:#e7f1fb; --ok:#2b8a3e; --warn:#b85c00; --err:#d62828; --view:#1b1f26;
+          --s1:#257de0; --s2:#f47230; color-scheme:light; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0e1116; --card:#151a21; --text:#e9ecef; --muted:#8b939d; --line:#2a313b; --soft:#1c222b;
-            --accent:#4dabf7; --accent-soft:#16283a; --ok:#40c057; --warn:#ffa94d; --err:#ff6b6b; }
+    :root { --bg:#0e1116; --card:#151a21; --text:#e9ecef; --muted:#98a1ac; --line:#2a313b; --soft:#1f262f;
+            --accent:#2b7cc9; --accent-soft:#16283a; --ok:#2f9e44; --warn:#b85c00; --err:#d13438; --view:#090b0e;
+            --s1:#338ced; --s2:#e76624; color-scheme:dark; }
   }
   * { box-sizing:border-box; }
   html, body { margin:0; background:var(--bg); color:var(--text); }
   body { font:14px/1.45 -apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; }
-  main { max-width:1100px; margin:0 auto; padding:12px 14px 40px; }
-  h1 { font-size:20px; margin:4px 0 4px; } h2 { font-size:16px; margin:0; }
-  .muted { color:var(--muted); } .small { font-size:12px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:12px 0; }
+  main { max-width:1280px; margin:0 auto; padding:12px 14px 40px; }
+  h1 { font-size:20px; margin:4px 0 8px; } h2 { font-size:18px; margin:0; } h3 { font-size:14px; margin:0 0 10px; }
+  .muted { color:var(--muted); } .small { font-size:12px; } .errt { color:var(--err); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin:0 0 12px; min-width:0; }
   .head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   .sp { flex:1; }
-  .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:700; background:var(--soft); }
-  .pill.ok { background:var(--ok); color:#fff; } .pill.warn { background:var(--warn); color:#fff; } .pill.err { background:var(--err); color:#fff; }
-  .pill.acc { background:var(--accent); color:#fff; }
-  .stats { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0; }
-  .stat { background:var(--soft); border-radius:10px; padding:8px 12px; min-width:120px; }
-  .stat .v { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; } .stat .k { color:var(--muted); font-size:12px; }
-  .bar { height:8px; border-radius:4px; background:var(--soft); overflow:hidden; margin-top:6px; }
-  .bar i { display:block; height:100%; background:var(--accent); }
-  .btn { border:1px solid var(--line); background:var(--soft); color:var(--text); border-radius:8px; padding:5px 12px; font:inherit; cursor:pointer; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:700; background:var(--soft); }
+  .pill.ok { background:var(--ok); color:#fff; } .pill.warn { background:var(--warn); color:#fff; }
+  .pill.err { background:var(--err); color:#fff; } .pill.acc { background:var(--accent); color:#fff; }
+  .btn { border:1px solid var(--line); background:var(--soft); color:var(--text); border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; min-height:36px; }
+  .btn:hover:not(:disabled) { border-color:var(--accent); } .btn:active:not(:disabled) { transform:translateY(1px); }
   .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .btn:focus-visible, input:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .btn.pri { background:var(--accent); border-color:var(--accent); color:#fff; }
   .btn.red { background:var(--err); border-color:var(--err); color:#fff; font-weight:700; }
-  .btn.sm { padding:2px 8px; font-size:12px; }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+  .btn.sm { padding:3px 9px; font-size:12px; min-height:28px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .cols { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:12px; align-items:start; }
+  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } }
+  .view { background:var(--view); border-radius:10px; aspect-ratio:16/9; display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative; color:#c4cad2; text-align:center; }
+  .view img { width:100%; height:100%; object-fit:contain; }
+  .view p { max-width:34em; padding:0 18px; margin:0; font-size:13px; }
+  .view .tag { position:absolute; left:10px; top:10px; background:rgba(0,0,0,.6); color:#fff; border-radius:6px; padding:1px 8px; font-size:12px; }
+  .job { display:flex; justify-content:space-between; gap:12px; align-items:baseline; margin:12px 0 6px; }
+  .job b { overflow-wrap:anywhere; } .job .pct { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .bar { height:10px; border-radius:5px; background:var(--soft); overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); transition:width .4s; }
+  .facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:12px 0; }
+  @media (max-width:520px) { .facts { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .facts .k { color:var(--muted); font-size:12px; } .facts .v { font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .heat { display:grid; grid-template-columns:44px minmax(0,1fr) auto; gap:8px 10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+  .heat:first-of-type { border-top:0; padding-top:0; }
+  .heat .t { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; } .heat .t small { font-size:14px; font-weight:400; color:var(--muted); }
+  input[type=text], input[type=number] { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--text); min-height:36px; }
+  input[type=number] { width:76px; } input[type=range] { width:100%; accent-color:var(--accent); }
+  .lock { background:var(--accent-soft); border-radius:8px; padding:8px 12px; font-size:13px; margin-bottom:12px; }
+  .jog { display:flex; gap:18px; flex-wrap:wrap; align-items:center; }
+  .pad { display:grid; grid-template-columns:repeat(3,52px); grid-template-rows:repeat(3,46px); gap:6px; }
+  .zpad { display:grid; grid-template-rows:repeat(3,46px); grid-template-columns:64px; gap:6px; text-align:center; align-items:center; }
+  .pad .btn, .zpad .btn { padding:0; height:46px; font-weight:600; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; background:transparent; color:var(--text); font:inherit; padding:6px 11px; cursor:pointer; min-height:34px; }
+  .seg button + button { border-left:1px solid var(--line); } .seg button[aria-pressed=true], .seg button[aria-selected=true] { background:var(--accent); color:#fff; }
+  .tune { display:grid; grid-template-columns:64px minmax(0,1fr) 52px; gap:10px; align-items:center; margin:6px 0; }
+  .tune output { text-align:right; font-variant-numeric:tabular-nums; }
+  .scroll { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
-  th { color:var(--muted); font-weight:600; font-size:12px; }
-  input[type=text] { font:inherit; padding:4px 8px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--text); }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  th { color:var(--muted); font-weight:600; font-size:12px; white-space:nowrap; } td.name { overflow-wrap:anywhere; min-width:150px; }
+  td.act { text-align:right; white-space:nowrap; }
+  .fth { width:44px; height:44px; object-fit:contain; background:var(--view); border-radius:6px; vertical-align:middle; }
+  .drop { border:1.5px dashed var(--line); border-radius:10px; padding:12px; margin:12px 0; } .drop.over { border-color:var(--accent); background:var(--accent-soft); }
   details summary { cursor:pointer; color:var(--muted); }
-  pre.log { max-height:260px; overflow:auto; background:var(--soft); border-radius:8px; padding:8px; font-size:12px; white-space:pre-wrap; }
-  .note { background:var(--accent-soft); border-radius:10px; padding:8px 12px; font-size:13px; }
-  .err { color:var(--err); }
+  pre.log { max-height:280px; overflow:auto; background:var(--soft); border-radius:8px; padding:8px; font-size:12px; white-space:pre-wrap; margin:8px 0; }
+  .chart { position:relative; } .chart svg { display:block; width:100%; height:180px; } .chart text { fill:var(--muted); font-size:11px; }
+  .key { display:inline-flex; align-items:center; gap:6px; margin-right:14px; font-size:12px; } .key i { width:14px; height:3px; border-radius:2px; }
+  .tip { position:absolute; top:4px; pointer-events:none; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:5px 9px; font-size:12px; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.18); }
+  #err { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:50; margin:0; max-width:min(560px,92vw); border-color:var(--err); box-shadow:0 4px 18px rgba(0,0,0,.3); }
+  .heat .t { white-space:nowrap; }
+  @media (max-width:520px) { .heat .t small { display:block; } .heat { grid-template-columns:minmax(0,1fr) auto; } .heat > span { grid-column:1/-1; font-weight:600; } }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <!--QEL-NAV-->
 <main>
   <h1>3D 列印</h1>
-  <p class="note">印表機一次只讓一台裝置連線，所以平台由一台「代連電腦」統一連，大家在這裡排隊用：按「我要使用」拿到使用權才能送檔、開始 / 暫停 / 停止
-    （10 分鐘沒動作會自動放開）。沒有人開著這頁、也沒有人拿使用權時，代連電腦會放開印表機，原本的 PingWifi 照樣可以連。</p>
+  <div id="err" class="card errt" role="alert" hidden></div>
   <div id="list"><p class="muted">讀取中…</p></div>
+  <details class="card"><summary>怎麼用、為什麼要排隊</summary>
+    <p>印表機一次只讓一台裝置連線，所以由一台「代連電腦」統一連，大家在這裡排隊用。按「我要使用」拿到使用權才能操作；離開這頁 10 分鐘後會自動放開。緊急停止不用使用權，誰都能按。</p>
+    <p>沒有人開著這頁、沒有人拿使用權、也沒有從平台開始的列印時，代連電腦會放開印表機，原本的 PingWifi 照樣可以連。</p>
+    <p>移動前要先歸零。列印中不能移動、進退料。從平台開的加熱，30 分鐘沒人操作也沒列印就會自動關掉。</p></details>
   <div id="cfg"></div>
   <input type="file" id="picker" accept=".gcode,.gco,.gc,.g" hidden>
 </main>
 <script>
-const $ = (s) => document.querySelector(s);
-// 頁面每 3 秒重畫一次：選的檔、勾選、送檔訊息放在這裡，不放在會被換掉的元素上
-const PICK = {}, AUTO = {}, UPMSG = {}, SHOWSYS = {};
-let pickFor = "";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : (n || 0) + " B";
 const hm = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + " 小時 " + (m % 60) + " 分" : m + " 分"; };
-const clock = (t) => { const d = new Date(t * 1000), n = new Date(); const hh = d.toTimeString().slice(0, 5);
+const clock = (t) => { const d = new Date(t * 1000), n = new Date(), hh = d.toTimeString().slice(0, 5);
   return d.toDateString() === n.toDateString() ? hh : (d.getMonth() + 1) + "/" + d.getDate() + " " + hh; };
-// 溫度：現在 / 目標；還沒到目標而且在升溫 → 估計還要多久
-const temp = (label, cur, tgt, h) => {
-  const heating = tgt > 0 && cur != null && tgt - cur > 1;
-  const k = tgt == null ? "" : heating ? (h && h.eta_s ? `加熱中・約 ${h.eta_s < 60 ? h.eta_s + " 秒" : hm(h.eta_s)}後到` : "加熱中") : tgt > 0 ? "已到目標" : "沒在加熱";
-  return `<div class="stat"><div class="v">${cur ?? "—"}${tgt != null ? " / " + tgt : ""}°C</div><div class="k">${label}${k ? "・" + k : ""}</div>
-    ${heating && cur > 0 ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, cur * 100 / tgt))}%"></i></div>` : ""}</div>`;
-};
-const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? Math.round(s) + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分前" : new Date(t * 1000).toLocaleString(); };
-const OPN = {refresh: "重新讀取", print: "列印", pause: "暫停", resume: "繼續", stop: "停止", delete: "刪除", estop: "緊急停止", upload: "送檔"};
-let D = null, busy = false;
+const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? Math.round(s) + " 秒前" : s < 3600 ? Math.round(s / 60) + " 分前" : clock(t); };
+const OPN = {refresh: "重新讀取 SD 卡", print: "列印", pause: "暫停", resume: "繼續", stop: "停止列印", delete: "刪除", estop: "緊急停止", upload: "送檔",
+  home: "歸零", jog: "移動", extrude: "進退料", temp: "設定溫度", fan: "風扇", speed: "列印速度", flow: "出料比例", motors_off: "放開馬達", gcode: "G-code", cancel_upload: "取消送檔"};
+const RES = {done: "完成", stopped: "手動停止", ended: "中途結束", lost: "失去連線"};
+const PRESET = [["PLA", 200, 60], ["PETG", 235, 75], ["ABS", 240, 100]];
+const UI = {};                 // 每台印表機頁面上的選擇：畫面更新時不會被清掉
+let D = null, pickFor = "", loading = false;
+const ui = (id) => UI[id] ??= {step: 10, len: 10, tab: "files", file: null, auto: false, msg: "", sys: false, seen: null};
+
 async function api(url, opt = {}) {
   const init = {credentials: "same-origin", method: opt.method || "GET", headers: {}};
   if (opt.json !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opt.json); }
-  if (opt.body !== undefined) init.body = opt.body;
   const r = await fetch(url, init);
   if (r.status === 401) { location.href = "/login?next=/printer"; throw new Error("未登入"); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
   return j;
 }
+// 內容沒變就不動 DOM：輸入到一半、拖拉中、捲動位置都不受每 2 秒更新影響
+function put(root, key, html) { const el = $(`[data-k="${key}"]`, root); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }
+
 function conn(p) {
   const st = p.status;
   if (!p.bridge) return `<span class="pill warn">還沒設定代連電腦</span>`;
-  if (!p.bridge_online) return `<span class="pill err" title="代連電腦要開著量子工程平台桌面版並登入；設定填的名稱或 IP 要跟那台電腦一樣">代連電腦（${esc(p.bridge)}）沒連上（桌面版沒開、沒登入或名稱不符）</span>`;
+  if (!p.bridge_online) return `<span class="pill err" title="代連電腦要開著量子工程平台桌面版並登入；設定填的名稱或 IP 要跟那台電腦一樣">代連電腦（${esc(p.bridge)}）沒連上</span>`;
   if (!st) return `<span class="pill">等代連電腦回報…</span>`;
   if (st.by_other) return `<span class="pill warn">被 ${esc(st.by_other)} 連著（PingWifi？）</span>`;
   if (st.error && !st.connected) return `<span class="pill err" title="${esc(st.error)}">連不到印表機</span>`;
-  return st.connected ? `<span class="pill ok">已連上</span>` : `<span class="pill">沒連（沒人在用）</span>`;
+  return st.connected ? `<span class="pill ok">已連上</span>` : `<span class="pill">連線中…</span>`;
 }
-function card(p) {
-  const st = p.status || {}, s = st.state || {}, info = st.info || {}, mine = p.mine, owner = D.owner;
-  const job = p.job || {}, heat = job.heat || {};
-  const printing = s.printing, pct = Math.max(0, Math.min(100, +s.progress || 0));
-  const lease = p.lease ? (mine ? `<span class="pill acc">你在使用</span> <button class="btn sm" data-act="release" data-p="${p.id}">放開</button>`
-      : `<span class="pill warn">${esc(p.lease.name || p.lease.user)} 在使用</span>` + (owner ? ` <button class="btn sm" data-act="force" data-p="${p.id}">站長收回</button>` : ""))
-    : `<button class="btn pri" data-act="take" data-p="${p.id}">我要使用</button>`;
-  const dis = mine ? "" : " disabled";
-  const all = (st.files || []).map((f) => ({...f, kind: f.kind || (f.dir ? "dir" : /\.(gcode|gco|gc|g)$/i.test(f.name) ? "gcode" : "file")}));
-  const files = all.filter((f) => f.kind !== "system");
-  const nSys = all.length - files.length, nDir = files.filter((f) => f.kind === "dir").length;
-  const nG = files.filter((f) => f.kind === "gcode").length, nF = files.length - nDir - nG;
-  const showSys = !!SHOWSYS[p.id];
-  const rows = showSys ? all : files;
-  const sending = st.sending && st.sending.name ? `<div class="row small">送檔中：${esc(st.sending.name)} ${Math.round(+st.sending.pct || 0)}%
-    <div class="bar" style="flex:1"><i style="width:${Math.round(+st.sending.pct || 0)}%"></i></div></div>` : "";
-  return `<div class="card" data-id="${p.id}">
-    <div class="head"><h2>${esc(p.name)}</h2>${conn(p)}${p.stale ? ' <span class="pill warn">資料過舊</span>' : ""}<span class="sp"></span>${lease}</div>
-    <div class="stats">
-      <div class="stat"><div class="v">${printing ? "列印中" : s.paused ? "暫停" : st.connected ? "待機" : "—"}</div><div class="k">${esc(s.file || info.machine || "")}</div>
-        ${printing ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}</div>
-      <div class="stat"><div class="v">${printing ? pct + "%" : "—"}</div><div class="k">進度${s.elapsed_min ? "・已印 " + hm(s.elapsed_min * 60) : ""}</div></div>
-      <div class="stat"><div class="v">${printing && job.layers ? `${job.layer} / ${job.layers}` : printing && job.z != null ? job.z + " mm" : "—"}</div>
-        <div class="k">${printing && job.layers ? "層・高度 " + (job.z != null ? job.z : "?") + (job.height ? " / " + job.height : "") + " mm" + (job.by_z ? "（依 Z 高度）" : "")
-          : printing && job.z != null ? (job.no_info ? "目前高度（G-code 還沒讀到，印表機閒著時代連電腦會讀）" : "目前高度") : "層"}</div></div>
-      <div class="stat"><div class="v">${printing && job.remaining_s != null ? hm(job.remaining_s) : "—"}</div>
-        <div class="k" title="${esc(job.basis || "")}">${printing && job.eta ? "剩餘・約 " + clock(job.eta) + " 完成" : "剩餘"}${printing && job.basis ? "<br>" + esc(job.basis) : ""}</div></div>
-      ${temp("噴頭", s.nozzle, s.nozzle_target, heat.nozzle)}
-      ${temp("熱床", s.bed, s.bed_target, heat.bed)}
+function skeleton(p) {
+  const id = p.id, u = ui(id), b = (act, label, cls = "", extra = "") => `<button class="btn ${cls}" data-act="${act}" ${extra}>${label}</button>`;
+  const heat = (k, label) => `<div class="heat"><span>${label}</span><div><div class="t" data-k="t_${k}"></div><div class="small muted" data-k="h_${k}"></div></div>
+    <div class="row"><input type="number" data-in="${k}" min="0" max="${D.limits[k]}" step="1" placeholder="°C" aria-label="${label}目標溫度">
+      ${b("settemp", "設定", "", `data-h="${k}" data-need="temp"`)}${b("offtemp", "關", "", `data-h="${k}" data-need="temp" aria-label="關掉${label}加熱"`)}</div></div>`;
+  const jog = (ax, dir, label, name, pos) => b("jog", label, "", `data-ax="${ax}" data-dir="${dir}" data-need="jog" aria-label="${name}" title="${name}" style="${pos}"`);
+  const tune = (k, label, lo, hi, v) => `<label class="tune"><span>${label}</span><input type="range" data-tune="${k}" data-need="${k}" min="${lo}" max="${hi}" step="5" value="${v}"><output>${v}%</output></label>`;
+  return `<section data-id="${id}">
+  <div class="card head"><h2 data-k="name"></h2><span data-k="conn"></span><span class="sp"></span><span class="row" data-k="lease"></span>
+    ${b("estop", "緊急停止", "red", 'title="馬上停住所有動作（任何人都能按）"')}</div>
+  <div class="cols">
+    <div>
+      <div class="card"><div class="view" data-k="view"></div>
+        <div data-k="job"></div>
+        <div class="row">${b("pause", "暫停")}${b("resume", "繼續")}${b("stop", "停止列印")}</div></div>
+      <div class="card"><h3>溫度變化（最近 30 分鐘）</h3><div data-k="legend"></div><div class="chart" data-chart></div></div>
     </div>
-    <div class="row">
-      <button class="btn" data-op="pause" data-p="${p.id}"${dis}>⏸ 暫停</button>
-      <button class="btn" data-op="resume" data-p="${p.id}"${dis}>▶ 繼續</button>
-      <button class="btn" data-op="stop" data-p="${p.id}"${dis}>⏹ 停止列印</button>
-      <button class="btn" data-op="refresh" data-p="${p.id}"${dis}>↻ 重新讀取 SD 卡</button>
-      <span class="sp"></span>
-      <button class="btn red" data-op="estop" data-p="${p.id}" title="馬上停住所有動作（任何人都能按）">緊急停止</button>
+    <div>
+      <div class="lock" data-k="lock"></div>
+      <div class="card"><h3>溫度</h3>${heat("nozzle", "噴頭")}${heat("bed", "熱床")}
+        <div class="row" style="margin-top:8px"><span class="small muted">預熱</span>${PRESET.map(([n, a, c]) => b("preset", n, "", `data-n="${a}" data-b="${c}" data-need="temp" title="噴頭 ${a}°C、熱床 ${c}°C"`)).join("")}
+          ${b("cool", "全部降溫", "", 'data-need="temp"')}</div></div>
+      <div class="card"><h3>移動 <span class="muted small" data-k="pos" style="font-weight:400"></span></h3>
+        <div class="jog"><div class="pad">
+            ${jog("y", 1, "Y＋", "Y 往正方向", "grid-area:1/2")}${jog("x", -1, "X－", "X 往負方向", "grid-area:2/1")}
+            ${b("center", "中心", "", 'data-need="jog" style="grid-area:2/2" title="水平回到熱床中心"')}
+            ${jog("x", 1, "X＋", "X 往正方向", "grid-area:2/3")}${jog("y", -1, "Y－", "Y 往負方向", "grid-area:3/2")}</div>
+          <div class="zpad">${jog("z", 1, "Z 上", "噴頭往上", "")}<span class="muted small">高度</span>${jog("z", -1, "Z 下", "噴頭往下", "")}</div>
+          <div><div class="small muted" style="margin-bottom:4px">每次移動（mm）</div>
+            <div class="seg" data-seg="step">${[0.1, 1, 10, 50].map((v) => `<button data-v="${v}" aria-pressed="${v === u.step}">${v}</button>`).join("")}</div>
+            <div class="row" style="margin-top:10px">${b("home", "歸零", "pri", 'data-need="home"')}${b("motors_off", "放開馬達", "", 'data-need="motors_off"')}</div></div></div></div>
+      <div class="card"><h3>進料、退料</h3><div class="row"><div class="seg" data-seg="len">${[1, 5, 10, 50].map((v) => `<button data-v="${v}" aria-pressed="${v === u.len}">${v} mm</button>`).join("")}</div>
+        ${b("extrude", "進料", "", 'data-dir="1" data-need="extrude"')}${b("extrude", "退料", "", 'data-dir="-1" data-need="extrude"')}</div>
+        <p class="small muted" data-k="exnote" style="margin:8px 0 0"></p></div>
+      <div class="card"><h3>風扇與列印微調</h3>${tune("fan", "風扇", 0, 100, 0)}${tune("speed", "速度", 50, 200, 100)}${tune("flow", "出料", 75, 125, 100)}
+        <p class="small muted" style="margin:6px 0 0">放開滑桿才會送出。印表機不會回報速度與出料的目前值，這裡顯示的是你在這頁最後設定的值。</p></div>
     </div>
-    <div class="row">
-      <button class="btn" data-act="pick" data-p="${p.id}"${dis}>選擇 .gcode 檔</button>
-      <span class="small${PICK[p.id] ? "" : " muted"}">${PICK[p.id] ? esc(PICK[p.id].name) + "（" + kb(PICK[p.id].size) + "）" : "未選擇檔案"}</span>
-      <label class="small"><input type="checkbox" data-autoprint="${p.id}"${AUTO[p.id] ? " checked" : ""}${dis}> 送完直接列印</label>
-      <button class="btn pri" data-act="upload" data-p="${p.id}"${dis}${PICK[p.id] ? "" : " disabled"}>⬆ 送到 SD 卡</button>
-      <span class="small muted">${esc(UPMSG[p.id] || "")}</span>
-    </div>
-    ${sending}
-    <details${files.length ? " open" : ""}><summary>SD 卡（${nG} 個可列印${nF ? "、" + nF + " 個其他檔" : ""}${nDir ? "、" + nDir + " 個資料夾" : ""}）</summary>
-      <table><thead><tr><th>名稱</th><th>大小</th><th></th></tr></thead><tbody>
-      ${rows.map((f) => f.kind === "dir" || f.kind === "system"
-        ? `<tr class="muted"><td>📁 ${esc(f.name)}</td><td>${f.kind === "system" ? "系統" : "資料夾"}</td><td></td></tr>`
-        : `<tr><td>${f.kind === "gcode" ? "" : "📄 "}${esc(f.name)}</td><td>${kb(f.size)}</td><td style="text-align:right">
-        ${f.kind === "gcode" ? `<button class="btn sm" data-op="print" data-name="${esc(f.name)}" data-p="${p.id}"${dis}>列印</button>` : `<span class="small muted" title="印表機只能印 .gcode 檔">不能直接印</span>`}
-        <button class="btn sm" data-op="delete" data-name="${esc(f.name)}" data-p="${p.id}"${dis}>刪除</button></td></tr>`).join("")
-        || `<tr><td colspan="3" class="muted">${st.connected ? "沒有檔案（或還沒讀取）" : "連上印表機後才看得到"}</td></tr>`}
-      </tbody></table>
-      ${nDir ? `<p class="small muted">這裡只看得到 SD 卡最上層；資料夾裡的檔要印，請用讀卡機搬到最上層，或直接在這裡重新送檔。</p>` : ""}
-      ${nSys ? `<p class="small muted">另外有 ${nSys} 個電腦或手機自動建的隱藏檔與系統資料夾（例如 System Volume Information），不用理它。
-        <button class="btn sm" data-act="sys" data-p="${p.id}">${showSys ? "隱藏" : "顯示"}</button></p>` : ""}
-      </details>
-    <details><summary>指令紀錄${p.queue.length ? `（${p.queue.length} 個等待中）` : ""}</summary>
-      <table><tbody>${p.queue.map((c) => `<tr><td>⏳ ${OPN[c.op] || c.op} ${esc(c.name || "")}</td><td>${esc(c.by)}</td><td>${ago(c.t)}</td></tr>`).join("")}
-      ${p.results.map((c) => `<tr><td>${c.ok ? "✔" : "✖"} ${OPN[c.op] || c.op} ${esc(c.name || "")}</td><td>${esc(c.by)}</td>
-        <td>${ago(c.done)}${c.msg ? ` <span class="${c.ok ? "muted" : "err"} small">${esc(c.msg)}</span>` : ""}</td></tr>`).join("")}</tbody></table></details>
-    <details><summary>通訊紀錄（除錯用）</summary><pre class="log">${esc((st.log || []).join("\n")) || "（沒有）"}</pre>
-      ${st.error ? `<p class="err small">${esc(st.error)}</p>` : ""}</details>
-    <p class="small muted">印表機 ${esc(p.ip)}・代連電腦 ${esc(p.bridge || "—")}${info.firmware ? "・韌體 " + esc(info.firmware) : ""}${st.t ? "・" + ago(st.t) + "更新" : ""}</p>
-  </div>`;
+  </div>
+  <div class="card"><div class="seg" data-seg="tab" role="tablist">${[["files", "SD 卡檔案"], ["history", "列印紀錄"], ["log", "指令與通訊"]].map(([v, t]) => `<button role="tab" data-v="${v}" aria-selected="${v === u.tab}">${t}</button>`).join("")}</div>
+    <div data-tab="files"><div class="drop" data-drop><div class="row">${b("pick", "選擇 .gcode 檔")}<span class="small" data-k="picked"></span>
+        <label class="small"><input type="checkbox" data-auto> 送完直接列印</label>${b("upload", "送到 SD 卡", "pri")}${b("cancel_upload", "取消送檔")}<span class="sp"></span>${b("refresh", "重新讀取 SD 卡")}</div>
+        <div class="small" data-k="sending"></div></div><div class="scroll" data-k="files"></div></div>
+    <div data-tab="history" class="scroll" data-k="history"></div>
+    <div data-tab="log"><div class="scroll" data-k="cmds"></div>
+      <form class="row" data-gcode style="margin-top:10px"><input type="text" name="line" placeholder="G-code，例如 M105" aria-label="G-code" autocomplete="off" maxlength="100" style="flex:1;min-width:160px"><button class="btn" data-need="gcode">送出</button></form>
+      <pre class="log" data-k="rawlog"></pre></div></div>
+  <p class="small muted" data-k="foot"></p></section>`;
+}
+const deg = (v) => v == null ? "—" : Math.round(v);
+function update(sec, p) {
+  const u = ui(p.id), st = p.status || {}, s = st.state || {}, info = st.info || {}, job = p.job || {}, heat = job.heat || {};
+  const live = p.bridge_online && st.connected && !p.stale, active = !!p.active, paused = active && !!s.paused;
+  const pct = active ? Math.max(0, Math.min(100, +s.progress || 0)) : 0;
+  const caps = new Set(p.caps || []), old = p.bridge_online && !caps.has("jog");
+  put(sec, "name", esc(p.name));
+  put(sec, "conn", conn(p) + (p.stale && p.bridge_online ? ' <span class="pill warn">資料過舊</span>' : ""));
+  put(sec, "lease", p.lease ? (p.mine ? `<span class="pill acc">你在使用</span><button class="btn sm" data-act="release">放開</button>`
+      : `<span class="pill warn">${esc(p.lease.name || p.lease.user)} 在使用</span>` + (D.owner ? `<button class="btn sm" data-act="force">站長收回</button>` : ""))
+    : `<button class="btn pri" data-act="take">我要使用</button>`);
+  // 畫面：攝影機 > 切片預覽圖 > 說明
+  const thumb = p.thumb && active ? `/api/printer/${p.id}/thumb?name=${encodeURIComponent(s.file || "")}` : "";
+  if (p.frame_t) {
+    const src = `/api/printer/${p.id}/frame?t=${p.frame_t}`, img = $("img[data-cam]", sec);
+    if (img) { if (img.dataset.cam !== src) { img.dataset.cam = src; const n = new Image(); n.onload = () => { img.src = src; }; n.src = src; } }
+    else { put(sec, "view", `<img data-cam="${src}" src="${src}" alt="印表機攝影機畫面"><span class="tag">即時畫面</span>`); }
+  } else put(sec, "view", thumb ? `<img src="${esc(thumb)}" alt="切片預覽圖"><span class="tag">切片預覽</span>`
+    : `<p>${p.has_camera ? "等攝影機畫面…" + (st.cam_error ? "<br>" + esc(st.cam_error) : "") : "還沒有攝影機" + (D.owner ? "。在最下面「設定」填攝影機網址，這裡就會顯示即時畫面。" : "")}</p>`);
+  const state = !live ? "沒有連線" : paused ? "暫停中" : active ? (s.done ? "列印中" : "準備中（加熱、歸零）") : p.waiting ? "等印表機開始" : "待機";
+  put(sec, "job", `<div class="job"><div><b>${esc(active ? s.file || "（檔名未知）" : state)}</b><div class="small muted">${active ? state + (p.started_by ? "・" + esc(p.started_by) + " 開始的" : "") : esc(info.machine || "")}</div></div>
+      <span class="pct">${active ? pct + "%" : ""}</span></div><div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="facts"><div><div class="k">層</div><div class="v">${active && job.layers ? `${job.layer} / ${job.layers}` : "—"}</div></div>
+      <div><div class="k">高度</div><div class="v">${active && job.z != null ? job.z + (job.height ? " / " + job.height : "") + " mm" : "—"}</div></div>
+      <div><div class="k">已印</div><div class="v">${active && s.elapsed_min ? hm(s.elapsed_min * 60) : "—"}</div></div>
+      <div title="${esc(job.basis || "")}"><div class="k">剩餘${active && job.eta ? "・約 " + clock(job.eta) + " 完成" : ""}</div><div class="v">${active && job.remaining_s != null ? hm(job.remaining_s) : "—"}</div></div></div>`);
+  for (const k of ["nozzle", "bed"]) {
+    const cur = s[k], tgt = s[k + "_target"], h = heat[k], up = tgt > 0 && cur != null && tgt - cur > 1;
+    put(sec, "t_" + k, `${deg(cur)}°C <small>目標 ${tgt > 0 ? deg(tgt) + "°C" : tgt === 0 ? "關" : "—"}</small>`);
+    put(sec, "h_" + k, up ? "加熱中" + (h && h.eta_s ? "，約 " + (h.eta_s < 60 ? h.eta_s + " 秒" : hm(h.eta_s)) + "後到" : "") : tgt > 0 ? "已到目標" : cur > 50 ? "還很燙" : "");
+  }
+  put(sec, "pos", live && s.z != null ? `X ${s.x ?? "—"}　Y ${s.y ?? "—"}　Z ${s.z}` : "");
+  const hot = (s.nozzle || 0) >= D.limits.extrude_min_temp;
+  put(sec, "exnote", hot ? "換線前先退料，裝好新線再進料。" : `噴頭要先加熱到 ${D.limits.extrude_min_temp}°C 以上。`);
+  // 能不能按
+  const why = !live ? "印表機沒有連線，先不能操作。" : !p.mine ? (p.lease ? `${esc(p.lease.name || p.lease.user)} 正在使用，現在只能看。` : "按上面的「我要使用」就可以操作。")
+    : old ? "代連電腦的桌面版要更新到 0.3.13 以上，才能移動、控溫。" : active ? "列印中：移動和進退料先鎖住，溫度、風扇、速度可以調。" : !s.homed ? "移動之前請先按「歸零」。噴頭會升到頂端，請確認周圍沒有東西擋住。" : "";
+  put(sec, "lock", why); $('[data-k="lock"]', sec).hidden = !why;
+  const can = live && p.mine;
+  $$("[data-need]", sec).forEach((e) => {
+    const n = e.dataset.need;
+    e.disabled = !(can && caps.has(n) && !(active && ["jog", "home", "extrude", "motors_off"].includes(n)) && !(n === "jog" && !s.homed) && !(n === "extrude" && !hot));
+  });
+  const set = (act, ok) => { const e = $(`[data-act="${act}"]`, sec); if (e) e.disabled = !ok; };
+  const up = st.sending && st.sending.name, qUp = p.queue.some((c) => c.op === "upload");
+  set("pause", can && active && !paused); set("resume", can && active && (paused || old)); set("stop", can && active);
+  set("pick", can); set("upload", can && !!u.file && !u.sending && !active); set("refresh", can);
+  const cu = $('[data-act="cancel_upload"]', sec); cu.hidden = !(up || qUp); cu.disabled = !(can && caps.has("cancel_upload"));
+  $("[data-auto]", sec).disabled = !can;
+  $("[data-gcode]", sec).hidden = !D.owner;
+  put(sec, "picked", u.file ? `${esc(u.file.name)}（${kb(u.file.size)}）` : `<span class="muted">或把檔案拖到這裡</span>`);
+  put(sec, "sending", up ? `<div style="margin-top:8px">送進 SD 卡：${esc(st.sending.name)}　${Math.round(+st.sending.pct || 0)}%<div class="bar" style="margin-top:4px"><i style="width:${+st.sending.pct || 0}%"></i></div></div>` : u.msg ? `<div style="margin-top:8px">${esc(u.msg)}</div>` : "");
+  $$("[data-tab]", sec).forEach((e) => { e.hidden = e.dataset.tab !== u.tab; });
+  files(sec, p, st, can, active);
+  put(sec, "history", p.history.length ? `<table><thead><tr><th>檔案</th><th>誰</th><th>開始</th><th>花了</th><th>結果</th></tr></thead><tbody>${p.history.map((h) =>
+    `<tr><td class="name">${esc(h.file || "（檔名未知）")}</td><td>${esc(h.by || "印表機面板或 PingWifi")}</td><td>${clock(h.t)}</td><td>${hm(h.end - h.t)}</td><td>${RES[h.result] || esc(h.result)}${h.result !== "done" ? "（" + h.progress + "%）" : ""}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted">還沒有紀錄。從 Hub 1.0.83 起，印完或停止的列印會記在這裡。</p>`);
+  const arg = (c) => esc(c.name || c.line || (c.op === "jog" ? ["x", "y", "z"].filter((k) => c[k] != null).map((k) => k.toUpperCase() + (c.abs ? "=" : c[k] > 0 ? "+" : "") + c[k]).join(" ") : c.mm != null ? c.mm + " mm" : c.value != null ? c.value + "%" : c.op === "temp" ? [c.nozzle != null ? "噴頭 " + c.nozzle : "", c.bed != null ? "熱床 " + c.bed : ""].filter(Boolean).join("、") : ""));
+  put(sec, "cmds", `<table><tbody>${p.queue.map((c) => `<tr><td>等待中　${OPN[c.op] || esc(c.op)} ${arg(c)}</td><td>${esc(c.by)}</td><td></td></tr>`).join("")}${p.results.map((c) =>
+    `<tr><td>${c.ok ? "完成" : '<span class="errt">失敗</span>'}　${OPN[c.op] || esc(c.op)} ${arg(c)}</td><td>${esc(c.by)}</td><td class="small ${c.ok ? "muted" : "errt"}">${clock(c.done)}　${esc(c.msg || "")}</td></tr>`).join("") || (p.queue.length ? "" : '<tr><td class="muted">還沒有指令</td></tr>')}</tbody></table>`);
+  put(sec, "rawlog", esc((st.log || []).join("\n")) || "（沒有通訊紀錄）");
+  put(sec, "foot", `印表機 ${esc(p.ip)}・代連電腦 ${esc(p.bridge || "—")}${info.firmware ? "・韌體 " + esc(info.firmware) : ""}${st.t ? "・" + ago(st.t) + "更新" : ""}${st.error ? `・<span class="errt">${esc(st.error)}</span>` : ""}`);
+  chart(sec, p.temps || []);
+  // 自己送的指令失敗了 → 在上面顯示，不用去翻紀錄
+  const last = p.results[0];
+  if (u.seen !== null && last && last.cid !== u.seen && !last.ok && p.mine) fail(`${OPN[last.op] || last.op}沒有成功：${last.msg}`);
+  u.seen = last ? last.cid : "";
+}
+function files(sec, p, st, can, active) {
+  const u = ui(p.id), all = st.files || [], rows = u.sys ? all : all.filter((f) => f.kind !== "system");
+  const nSys = all.filter((f) => f.kind === "system").length, nDir = all.filter((f) => f.kind === "dir").length;
+  const meta = (f) => [f.time_s ? hm(f.time_s) : "", f.height ? "高 " + f.height + " mm" : "", f.filament_g ? f.filament_g + " g" : f.filament_m ? f.filament_m + " m" : ""].filter(Boolean).join("・");
+  put(sec, "files", `<table><thead><tr><th></th><th>名稱</th><th>切片資訊</th><th>大小</th><th></th></tr></thead><tbody>${rows.map((f) => f.kind === "dir" || f.kind === "system"
+    ? `<tr class="muted"><td></td><td class="name">${esc(f.name)}</td><td></td><td>${f.kind === "system" ? "系統" : "資料夾"}</td><td></td></tr>`
+    : `<tr><td>${f.thumb ? `<img class="fth" loading="lazy" alt="" src="/api/printer/${p.id}/thumb?name=${encodeURIComponent(f.name)}">` : ""}</td><td class="name">${esc(f.name)}</td><td class="small muted">${meta(f)}</td><td>${kb(f.size)}</td><td class="act">
+      ${f.kind === "gcode" ? `<button class="btn sm pri" data-act="print" data-name="${esc(f.name)}"${can && !active ? "" : " disabled"}>列印</button>` : `<span class="small muted">不能直接印</span>`}
+      <button class="btn sm" data-act="delete" data-name="${esc(f.name)}"${can ? "" : " disabled"}>刪除</button></td></tr>`).join("")
+    || `<tr><td colspan="5" class="muted">${st.connected ? "沒有檔案（或還沒讀取）" : "連上印表機後才看得到"}</td></tr>`}</tbody></table>
+    ${nDir ? `<p class="small muted">只看得到 SD 卡最上層。資料夾裡的檔要印，請用讀卡機搬到最上層，或在這裡重新送檔。</p>` : ""}
+    ${nSys ? `<p class="small muted">另外有 ${nSys} 個電腦或手機自動建的系統檔。<button class="btn sm" data-act="sys">${u.sys ? "隱藏" : "顯示"}</button></p>` : ""}`);
+}
+// 溫度曲線：實線是現在、虛線是目標；滑過去看當時的數字
+function chart(sec, pts) {
+  const box = $("[data-chart]", sec), W = Math.max(280, box.clientWidth), H = 180, L = 34, R = 8, T = 8, B = 22;
+  const last = pts[pts.length - 1];
+  put(sec, "legend", pts.length > 1 ? `<span class="key"><i style="background:var(--s1)"></i>噴頭 ${deg(last[1])}°C</span><span class="key"><i style="background:var(--s2)"></i>熱床 ${deg(last[2])}°C</span><span class="key muted">虛線是目標溫度</span>` : "");
+  if (pts.length < 2) { box._p = null; box.innerHTML = `<p class="muted small">連上印表機後開始記錄。</p>`; return; }
+  const t1 = last[0], t0 = Math.min(pts[0][0], t1 - 300), top = Math.ceil((Math.max(50, ...pts.flatMap((p) => p.slice(1).map((v) => v || 0))) + 5) / 50) * 50;
+  const x = (t) => L + (t - t0) / (t1 - t0) * (W - L - R), y = (v) => H - B - v / top * (H - T - B);
+  const line = (i, off) => { let d = "", pen = false; pts.forEach((p) => { const v = p[i]; if (v == null || (off && !(v > 0))) { pen = false; return; } d += (pen ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(v).toFixed(1); pen = true; }); return d; };
+  const ticks = [0, top / 2, top], mins = Math.round((t1 - t0) / 60);
+  box._p = {pts, x, W};
+  let svg = $("svg", box);
+  if (!svg) { box.innerHTML = `<svg role="img" aria-label="噴頭與熱床溫度曲線"></svg><div class="tip" hidden></div>`; svg = $("svg", box); }
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("")
+    + `<text x="${L}" y="${H - 5}">${mins} 分前</text><text x="${W - R}" y="${H - 5}" text-anchor="end">現在</text>`
+    + [[3, 1], [4, 2]].map(([i, c]) => `<path d="${line(i, true)}" fill="none" stroke="var(--s${c})" stroke-width="1.5" stroke-dasharray="4 4" opacity=".8"/>`).join("")
+    + [[1, 1], [2, 2]].map(([i, c]) => `<path d="${line(i)}" fill="none" stroke="var(--s${c})" stroke-width="2" stroke-linejoin="round"/>`).join("")
+    + `<line class="cross" y1="${T}" y2="${H - B}" stroke="var(--muted)" visibility="hidden"/>`;
+  if (box._at != null) hover(box, box._at);
+}
+function hover(box, px) {
+  const c = box._p; if (!c) return;
+  const n = c.pts.reduce((a, b) => Math.abs(c.x(b[0]) - px) < Math.abs(c.x(a[0]) - px) ? b : a), X = c.x(n[0]), l = $(".cross", box), tip = $(".tip", box);
+  l.setAttribute("x1", X); l.setAttribute("x2", X); l.setAttribute("visibility", "visible");
+  tip.hidden = false; tip.textContent = `${clock(n[0])}　噴頭 ${deg(n[1])}°C　熱床 ${deg(n[2])}°C`;
+  tip.style.left = Math.max(0, Math.min(c.W - tip.offsetWidth, X - tip.offsetWidth / 2)) + "px";
+}
+document.addEventListener("pointermove", (ev) => {
+  const box = ev.target.closest?.("[data-chart]");
+  $$("[data-chart]").forEach((b) => { if (b !== box && b._at != null) { b._at = null; const l = $(".cross", b), t = $(".tip", b); if (l) l.setAttribute("visibility", "hidden"); if (t) t.hidden = true; } });
+  if (box && box._p) { box._at = ev.clientX - box.getBoundingClientRect().left; hover(box, box._at); }
+});
+
+let failT = 0;
+function fail(m) { const e = $("#err"); e.textContent = m; e.hidden = false; clearTimeout(failT); failT = setTimeout(() => { e.hidden = true; }, 12000); }
+function render() {
+  const list = $("#list"), ids = D.printers.map((p) => p.id).join();
+  if (list.dataset.ids !== ids) {
+    list.dataset.ids = ids;
+    list.innerHTML = D.printers.map(skeleton).join("") || `<p class="card muted">還沒有設定印表機${D.owner ? "：在下面「設定」加一台。" : "，請站長設定。"}</p>`;
+    cfgView();
+  }
+  D.printers.forEach((p) => update($(`section[data-id="${CSS.escape(p.id)}"]`), p));
+}
+async function load() {
+  if (loading) return;
+  loading = true;
+  try { D = await api("/api/printer"); render(); $("#list").style.opacity = ""; }
+  catch (e) { $("#list").style.opacity = .5; fail("讀不到狀態：" + e.message); }
+  finally { loading = false; }
 }
 function cfgView() {
   if (!D.owner) { $("#cfg").innerHTML = ""; return; }
-  const rows = D.printers.map((p) => [p.id, p.name, p.ip, p.bridge]);
-  if (!rows.length) rows.push(["p200", "P200（328）", "", ""]);
-  $("#cfg").innerHTML = `<div class="card"><details${D.printers.length ? "" : " open"}><summary><b>設定（站長）</b></summary>
-    <p class="small muted">代連電腦：跟印表機在同一個網路（328）、一直開著量子工程平台桌面版、有登入的那台電腦。填它的電腦名稱（Windows「設定 → 系統 → 系統資訊」的裝置名稱）或 IP（例如 192.168.1.20）都可以；填 IP 要桌面版 0.3.10 以上。</p>
-    <table><thead><tr><th>代號</th><th>名稱</th><th>印表機 IP</th><th>代連電腦</th></tr></thead><tbody id="cfgrows">
-    ${rows.map((r) => `<tr>${r.map((v) => `<td><input type="text" value="${esc(v)}"></td>`).join("")}</tr>`).join("")}</tbody></table>
-    <div class="row"><button class="btn" id="cfgadd">＋ 一台</button><button class="btn pri" id="cfgsave">儲存</button><span id="cfgmsg" class="small"></span></div></details></div>`;
-  $("#cfgadd").onclick = () => { const tr = document.createElement("tr"); tr.innerHTML = "<td><input type=text></td>".repeat(4); $("#cfgrows").appendChild(tr); };
+  const rows = D.printers.map((p) => [p.id, p.name, p.ip, p.bridge, p.camera || ""]);
+  if (!rows.length) rows.push(["p200", "P200（328）", "", "", ""]);
+  const tr = (r) => `<tr>${r.map((v, i) => `<td><input type="text" value="${esc(v)}" aria-label="${["代號", "名稱", "印表機 IP", "代連電腦", "攝影機網址"][i]}" style="width:100%"></td>`).join("")}</tr>`;
+  $("#cfg").innerHTML = `<details class="card"${D.printers.length ? "" : " open"}><summary><b>設定（站長）</b></summary>
+    <p class="small muted">代連電腦：跟印表機在同一個網路（328）、一直開著量子工程平台桌面版並登入的那台。填電腦名稱或 IP 都可以。</p>
+    <p class="small muted">攝影機網址（選填）：代連電腦連得到的 JPEG 快照或 MJPEG 網址，例如舊手機裝 IP 攝影機 App 後的 http://192.168.1.30:8080/shot.jpg。登入平台的人都看得到畫面，鏡頭請只對著印表機；網址裡不要放重要的密碼。</p>
+    <div class="scroll"><table style="min-width:760px"><thead><tr><th>代號</th><th>名稱</th><th>印表機 IP</th><th>代連電腦</th><th>攝影機網址</th></tr></thead><tbody id="cfgrows">${rows.map(tr).join("")}</tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="cfgadd">加一台</button><button class="btn pri" id="cfgsave">儲存</button><span id="cfgmsg" class="small"></span></div></details>`;
+  $("#cfgadd").onclick = () => $("#cfgrows").insertAdjacentHTML("beforeend", tr(["", "", "", "", ""]));
   $("#cfgsave").onclick = async () => {
-    const printers = [...document.querySelectorAll("#cfgrows tr")].map((tr) => [...tr.querySelectorAll("input")].map((i) => i.value.trim()))
-      .filter((v) => v[2]).map(([id, name, ip, bridge]) => ({id, name, ip, bridge}));
-    try { await api("/api/printer/config", {method: "PUT", json: {printers}}); $("#cfgmsg").textContent = "已儲存"; load(true); }
+    const printers = $$("#cfgrows tr").map((r) => $$("input", r).map((i) => i.value.trim())).filter((v) => v[2]).map(([id, name, ip, bridge, camera]) => ({id, name, ip, bridge, camera}));
+    try { await api("/api/printer/config", {method: "PUT", json: {printers}}); $("#cfgmsg").textContent = "已儲存"; load(); }
     catch (e) { $("#cfgmsg").textContent = e.message; }
   };
 }
-async function load(force) {
-  if (busy || (document.hidden && !force)) return;
-  try {
-    D = await api("/api/printer");
-    const open = new Set([...document.querySelectorAll("details[open]")].map((d) => d.closest(".card")?.dataset.id + d.querySelector("summary").textContent.slice(0, 4)));
-    $("#list").innerHTML = D.printers.length ? D.printers.map(card).join("") :
-      `<p class="muted">還沒有設定印表機${D.owner ? "：在下面「設定」加一台。" : "，請站長設定。"}</p>`;
-    document.querySelectorAll("#list details").forEach((d) => { if (open.has(d.closest(".card")?.dataset.id + d.querySelector("summary").textContent.slice(0, 4))) d.open = true; });
-    if (force || !$("#cfgrows")) cfgView();
-  } catch (e) { $("#list").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+function send(pid, f, auto) {
+  const u = ui(pid);
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", `/api/printer/${pid}/upload?name=${encodeURIComponent(f.name)}&print=${auto ? 1 : 0}`);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) { u.msg = `上傳到平台 ${Math.round(e.loaded * 100 / e.total)}%`; render(); } };
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (_) { /* 不是 JSON */ } x.status < 300 && j.ok !== false ? ok(j) : no(new Error(j.error || "HTTP " + x.status)); };
+    x.onerror = () => no(new Error("上傳中斷，請重試"));
+    x.send(f);
+  });
+}
+function choose(pid, f) {
+  if (!f) return;
+  if (!/\.(gcode|gco|gc|g)$/i.test(f.name)) { fail("只能送 .gcode 檔（STL 要先用切片軟體轉成 G-code）"); return; }
+  const u = ui(pid); u.file = f; u.msg = ""; render();
+}
+const CLEAR = "請確認熱床上沒有東西、線材裝好了。";
+async function act(b, pid) {
+  const a = b.dataset.act, u = ui(pid), p = D.printers.find((x) => x.id === pid), sec = b.closest("section");
+  const cmd = (op, more = {}) => api(`/api/printer/${pid}/cmd`, {method: "POST", json: {op, ...more}});
+  const lease = (j) => api(`/api/printer/${pid}/lease`, {method: "POST", json: j});
+  if (a === "take") return lease({take: true});
+  if (a === "release") return lease({take: false});
+  if (a === "force") return confirm("收回使用權？") && lease({take: true, force: true});
+  if (a === "sys") { u.sys = !u.sys; return; }
+  if (a === "pick") { pickFor = pid; $("#picker").value = ""; $("#picker").click(); return; }
+  if (a === "upload") {
+    const f = u.file;
+    if (!f || (u.auto && !confirm(`送完「${f.name}」後直接開始列印？\n${CLEAR}`))) return;
+    u.sending = true; render();
+    try { await send(pid, f, u.auto); u.file = null; u.msg = "已上傳，代連電腦接著送進 SD 卡"; }
+    catch (e) { u.msg = ""; throw e; } finally { u.sending = false; }
+    return;
+  }
+  if (a === "settemp") {
+    const i = $(`[data-in="${b.dataset.h}"]`, sec), v = i.valueAsNumber, max = D.limits[b.dataset.h];
+    if (!(v >= 0 && v <= max)) throw new Error(`溫度要在 0 到 ${max}°C 之間`);
+    await cmd("temp", {[b.dataset.h]: v}); i.value = ""; return;
+  }
+  if (a === "offtemp") return cmd("temp", {[b.dataset.h]: 0});
+  if (a === "preset") return cmd("temp", {nozzle: +b.dataset.n, bed: +b.dataset.b});
+  if (a === "cool") return (!p.active || confirm("正在列印，降溫會讓這次列印失敗。確定？")) && cmd("temp", {nozzle: 0, bed: 0});
+  if (a === "jog") return cmd("jog", {[b.dataset.ax]: +b.dataset.dir * u.step});
+  if (a === "center") return cmd("jog", {x: 0, y: 0, abs: true});
+  if (a === "extrude") return cmd("extrude", {mm: +b.dataset.dir * u.len});
+  if (a === "motors_off") return confirm("放開馬達後噴頭可能會往下滑，之後要重新歸零。確定？") && cmd(a);
+  if (a === "print") return confirm(`列印「${b.dataset.name}」？\n${CLEAR}`) && cmd("print", {name: b.dataset.name});
+  if (a === "delete") return confirm(`刪除 SD 卡上的「${b.dataset.name}」？`) && cmd("delete", {name: b.dataset.name});
+  if (a === "stop") return confirm("停止列印？停止後不能接著印。") && cmd("stop");
+  if (a === "estop") return confirm("緊急停止會馬上停住印表機（之後要重新開機）。確定？") && cmd("estop");
+  return cmd(a);                               // pause、resume、home、refresh、cancel_upload
 }
 document.addEventListener("click", async (ev) => {
-  const b = ev.target.closest("button[data-op],button[data-act]");
-  if (!b) return;
-  const pid = b.dataset.p, op = b.dataset.op, act = b.dataset.act;
-  try {
-    busy = true;
-    if (act === "take") await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: true}});
-    else if (act === "release") await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: false}});
-    else if (act === "force") { if (!confirm("收回使用權？")) return; await api(`/api/printer/${pid}/lease`, {method: "POST", json: {take: true, force: true}}); }
-    else if (act === "pick") { pickFor = pid; $("#picker").value = ""; $("#picker").click(); return; }
-    else if (act === "sys") { SHOWSYS[pid] = !SHOWSYS[pid]; return; }
-    else if (act === "upload") {
-      const f = PICK[pid];
-      if (!f) { alert("先選一個 .gcode 檔"); return; }
-      UPMSG[pid] = "上傳到 Hub…"; b.disabled = true; b.nextElementSibling.textContent = UPMSG[pid];
-      await api(`/api/printer/${pid}/upload?name=${encodeURIComponent(f.name)}&print=${AUTO[pid] ? 1 : 0}`, {method: "PUT", body: f});
-      UPMSG[pid] = "已上傳，代連電腦接著送進 SD 卡"; delete PICK[pid];
-    } else {
-      if (op === "stop" && !confirm("停止列印？")) return;
-      if (op === "delete" && !confirm(`刪除 SD 卡上的「${b.dataset.name}」？`)) return;
-      if (op === "estop" && !confirm("緊急停止會馬上停住印表機（之後要重新開機）。確定？")) return;
-      await api(`/api/printer/${pid}/cmd`, {method: "POST", json: {op, name: b.dataset.name}});
-    }
-  } catch (e) { if (act === "upload") UPMSG[pid] = ""; alert(e.message); }
-  finally { busy = false; load(true); }
+  const seg = ev.target.closest("[data-seg] button"), b = ev.target.closest("button[data-act]");
+  const pid = ev.target.closest("section[data-id]")?.dataset.id;
+  if (seg) {
+    const k = seg.parentElement.dataset.seg, attr = k === "tab" ? "aria-selected" : "aria-pressed";
+    ui(pid)[k] = k === "tab" ? seg.dataset.v : +seg.dataset.v;
+    $$("button", seg.parentElement).forEach((x) => x.setAttribute(attr, x === seg)); render(); return;
+  }
+  if (!b || !pid) return;
+  try { await act(b, pid); render(); load(); } catch (e) { fail(e.message); }
 });
-$("#picker").addEventListener("change", (ev) => {
-  const f = ev.target.files[0];
-  if (!f || !pickFor) return;
-  if (!/\.(gcode|gco|gc|g)$/i.test(f.name)) { alert("只能送 .gcode 檔（STL 要先用切片軟體轉成 G-code）"); return; }
-  PICK[pickFor] = f; UPMSG[pickFor] = ""; load(true);
+document.addEventListener("input", (ev) => { if (ev.target.dataset.tune) ev.target.nextElementSibling.textContent = ev.target.value + "%"; });
+document.addEventListener("change", async (ev) => {
+  const t = ev.target, pid = t.closest("section[data-id]")?.dataset.id;
+  if (t.id === "picker") return choose(pickFor, t.files[0]);
+  if (!pid) return;
+  if (t.matches("[data-auto]")) ui(pid).auto = t.checked;
+  if (t.dataset.tune) { try { await api(`/api/printer/${pid}/cmd`, {method: "POST", json: {op: t.dataset.tune, value: +t.value}}); load(); } catch (e) { fail(e.message); } }
 });
-document.addEventListener("change", (ev) => {
-  const t = ev.target.closest("[data-autoprint]");
-  if (t) AUTO[t.dataset.autoprint] = t.checked;
+document.addEventListener("submit", async (ev) => {
+  const f = ev.target.closest("[data-gcode]"); if (!f) return;
+  ev.preventDefault();
+  try { await api(`/api/printer/${f.closest("section").dataset.id}/cmd`, {method: "POST", json: {op: "gcode", line: f.line.value}}); f.line.value = ""; load(); } catch (e) { fail(e.message); }
 });
-load(true);
-setInterval(load, 3000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(true); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.dataset.in) $(`[data-act="settemp"][data-h="${ev.target.dataset.in}"]`, ev.target.closest("section")).click(); });
+for (const t of ["dragover", "dragleave", "drop"]) document.addEventListener(t, (ev) => {
+  const z = ev.target.closest?.("[data-drop]"); if (t !== "dragleave") ev.preventDefault();      // 拖到旁邊也不要讓瀏覽器打開檔案
+  if (!z) return;
+  z.classList.toggle("over", t === "dragover");
+  const pid = z.closest("section").dataset.id;
+  if (t === "drop" && D.printers.find((p) => p.id === pid)?.mine) choose(pid, ev.dataTransfer.files[0]);
+});
+load();
+setInterval(() => { if (!document.hidden) load(); }, 2000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+addEventListener("resize", () => { if (D) render(); });
 </script>
 </body>
 </html>
