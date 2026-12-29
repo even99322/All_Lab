@@ -37,6 +37,7 @@ class FakeP200:
         self.temp = {"E1": [180, 210], "B": [60, 60]}
         self.silent = set()               # 這些指令不回（模擬很久才做完）
         self.hello = "ok X:0.0125 Y:0.0125 Z:0.0125 E:0.001434 T:Delta(1)/155/155/255/1 U:'UTF-8' '1'"
+        self.homing = []                  # 歸零後接下來幾次 M4000 怎麼回：None = 不回答，其他 = 回報這個 Z（真的位置之後才更新）
         self.lose = {}                    # 清單裡的這一行掉幾次（UDP 掉封包）
         self.folders = {}                 # 路徑 → {檔名: 大小}
         self.dir_cmd = None               # 這個韌體列資料夾的寫法，例如 "M20 '/%s'"；None = 不理會參數，一律回最上層
@@ -57,7 +58,11 @@ class FakeP200:
         self.sock.close()
 
     def _say(self, text, addr):
-        self.sock.sendto(text.encode("utf-8"), addr)
+        try:
+            self.sock.sendto(text.encode("utf-8"), addr)
+        except OSError:
+            if not self.stopped:                  # 測試結束、已經關掉的不算
+                raise
 
     def _run(self):
         while not self.stopped:
@@ -82,6 +87,10 @@ class FakeP200:
                 d = "D:500/1000/1 T:600" if self.printing else "D:0/0/0 T:0"
                 (e, et), (b, bt) = self.temp["E1"], self.temp["B"]
                 x, y, z = self.pos
+                if self.homing and "G28" in self.cmds:
+                    z = self.homing.pop(0)
+                    if z is None:
+                        continue
                 self._say(f"ok B:{b}/{bt} E1:{e}/{et} X:{x:g} Y:{y:g} Z:{z:g} F:100 {d}", addr)
             elif cmd in self.silent:
                 pass
@@ -415,6 +424,14 @@ def test_home_that_ends_somewhere_odd_does_not_unlock_moves(rig):
     ok, msg = rig("home")
     assert not ok and "不像在頂端" in msg and not rig("jog", z=-1)[0]
     assert rig.fake.cmds.count("G28") == 1                        # 歸零不重送
+
+
+def test_home_waits_while_the_printer_is_silent_or_reports_the_old_position(rig):
+    """韌體馬上回 ok、升到頂端的途中不回答或還回報舊位置：以前會當成失敗，移動按鈕一直不能按。"""
+    rig.c.timeout = 0.05
+    rig.fake.homing = [3.0] * 5 + [None] * 7 + [80.0] * 4
+    assert rig("home") == (True, "已歸零（Z 205 mm）") and rig.fake.homing == []
+    assert rig("jog", z=-50)[0]
 
 
 def test_pause_is_remembered(rig):

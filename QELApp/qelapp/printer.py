@@ -92,6 +92,11 @@ class Aborted(PrinterError):
     """等待中被緊急停止或取消打斷。"""
 
 
+def at_top(z: Any) -> bool:
+    """歸零後 delta 會停在頂端（P200 實機回報約 255 mm，比成型高度 200 mm 高）。"""
+    return isinstance(z, (int, float)) and Z_MAX * 0.75 <= z <= Z_MAX * 1.5
+
+
 def _num(rx: str, text: str) -> Optional[float]:
     m = re.search(rx, text)
     if not m:
@@ -532,7 +537,8 @@ class P200:
 
     # ---- 0.3.13 遠端操作 -------------------------------------------------------------------------
     def home(self, tick: Optional[Callable[[], bool]] = None, timeout: float = 60.0) -> Dict[str, Any]:
-        """G28，等到位置不再變。有的韌體馬上回 ok、有的做完才回，兩種都要等。回傳歸零後的狀態。"""
+        """G28，等到噴頭停在頂端。有的韌體馬上回 ok、有的做完才回，歸零中也可能不回答或還回報舊位置，都要等到底。
+        回傳最後的狀態（等到最後都不在頂端，也交給呼叫的人判斷）。"""
         t0 = time.monotonic()
         try:
             self.ask("G28", retries=0, timeout=timeout, tick=tick)
@@ -541,14 +547,23 @@ class P200:
         except PrinterError:
             pass                                    # 沒回 ok：下面看位置
         prev: Any = None
+        st: Dict[str, Any] = {}
         while time.monotonic() - t0 < timeout + 30:
-            st = self.status()
-            pos = (st.get("x"), st.get("y"), st.get("z"))
-            if pos == prev and time.monotonic() - t0 >= self.settle:
-                return st
-            prev = pos
             if tick and tick():
                 raise Aborted("被中斷")
+            try:
+                st = self.status()
+            except BusyError:
+                raise
+            except PrinterError:
+                prev = None                             # 歸零中不回答：繼續等
+                continue
+            pos = (st.get("x"), st.get("y"), st.get("z"))
+            if pos == prev and at_top(st.get("z")) and time.monotonic() - t0 >= self.settle:
+                return st
+            if pos == prev and time.monotonic() - t0 >= timeout:
+                return st                               # 停很久了，但不在頂端
+            prev = pos
             time.sleep(self.settle / 3)
         raise PrinterError("歸零太久沒完成，請到印表機旁邊看一下")
 
@@ -1045,7 +1060,7 @@ class PrinterBridge:
             self._idle(c, "歸零")
             mo.forget()
             z = c.home(tick=stopped).get("z")
-            if not isinstance(z, (int, float)) or not Z_MAX * 0.75 <= z <= Z_MAX * 1.5:
+            if not at_top(z):
                 raise PrinterError(f"歸零後印表機回報 Z = {z}，不像在頂端；為了安全先不開放移動")
             mo.homed, mo.top = True, float(z)
             return f"已歸零（Z {z:g} mm）"
