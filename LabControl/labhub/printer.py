@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import gcodeinfo
+from . import __version__, gcodeinfo
 from .server import Handler, HubHTTPError, route
 
 WANT_S = 90.0                 # 有人開著網頁：這段時間內代連電腦保持連線
@@ -595,7 +595,7 @@ class PrinterStore:
                               "queue": [{k: v for k, v in c.items() if k not in ("user", "fid")} for c in self.queue.get(pid, [])],
                               "results": [{k: v for k, v in c.items() if k not in ("user", "fid")}
                                           for c in reversed(self.results.get(pid, [])[-15:])]})
-        return {"printers": items, "limits": LIMITS, "now": now, "owner": bool(user.get("owner")), "me": user.get("username", "")}
+        return {"printers": items, "version": __version__, "limits": LIMITS, "now": now, "owner": bool(user.get("owner")), "me": user.get("username", "")}
 
 
 _TGT = re.compile(r"\b(B|E1):\s*(-?[\d.]+)\s*/\s*(-?[\d.]+)")
