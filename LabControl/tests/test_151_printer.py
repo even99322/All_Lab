@@ -10,6 +10,7 @@ import urllib.request
 
 import pytest
 
+import labhub
 from labhub import printer as pr
 
 
@@ -62,8 +63,10 @@ def test_lease_commands_bridge_and_upload(hub):
     assert _call(u + "/api/printer/p200/lease", "POST", {"take": True}, alice)[0] == 200
     code, r = _call(u + "/api/printer/p200/lease", "POST", {"take": True}, admin)
     assert code == 409 and "在使用" in r["error"]
-    v = _call(u + "/api/printer", cookie=alice)[1]["printers"][0]
+    r = _call(u + "/api/printer", cookie=alice)[1]
+    v = r["printers"][0]
     assert v["mine"] and v["lease"]["user"] == "alice" and not v["bridge_online"]
+    assert r["version"] == labhub.__version__                    # 頁面用這個發現 Hub 更新過、自己是舊的
     assert _call(u + "/api/printer/p200/cmd", "POST", {"op": "print", "name": "../x.gcode"}, alice)[0] == 400
     assert _call(u + "/api/printer/p200/cmd", "POST", {"op": "print", "name": "a'b.gcode"}, alice)[0] == 400
     code, r = _call(u + "/api/printer/p200/cmd", "POST", {"op": "print", "name": "part.gcode"}, alice)

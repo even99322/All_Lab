@@ -108,7 +108,7 @@ const OPN = {refresh: "重新讀取 SD 卡", print: "列印", pause: "暫停", r
 const RES = {done: "完成", stopped: "手動停止", ended: "中途結束", lost: "失去連線"};
 const PRESET = [["PLA", 200, 60], ["PETG", 235, 75], ["ABS", 240, 100]];
 const UI = {};                 // 每台印表機頁面上的選擇：畫面更新時不會被清掉
-let D = null, pickFor = "", loading = false;
+let D = null, pickFor = "", loading = false, ver = "";
 const ui = (id) => UI[id] ??= {step: 10, len: 10, tab: "files", file: null, auto: false, msg: "", sys: false, seen: null, dir: ""};
 
 async function api(url, opt = {}) {
@@ -162,7 +162,8 @@ function skeleton(p) {
           <div class="zpad">${jog("z", 1, "Z 上", "噴頭往上", "")}<span class="muted small">高度</span>${jog("z", -1, "Z 下", "噴頭往下", "")}</div>
           <div><div class="small muted" style="margin-bottom:4px">每次移動（mm）</div>
             <div class="seg" data-seg="step">${[0.1, 1, 10, 50].map((v) => `<button data-v="${v}" aria-pressed="${v === u.step}">${v}</button>`).join("")}</div>
-            <div class="row" style="margin-top:10px">${b("home", "歸零", "pri", 'data-need="home"')}${b("motors_off", "放開馬達", "", 'data-need="motors_off"')}</div></div></div></div>
+            <div class="row" style="margin-top:10px">${b("home", "歸零", "pri", 'data-need="home"')}${b("motors_off", "放開馬達", "", 'data-need="motors_off"')}</div></div></div>
+        <p class="small" data-k="movenote" style="margin:10px 0 0" role="status"></p></div>
       <div class="card"><h3>進料、退料</h3><div class="row"><div class="seg" data-seg="len">${[1, 5, 10, 50].map((v) => `<button data-v="${v}" aria-pressed="${v === u.len}">${v} mm</button>`).join("")}</div>
         ${b("extrude", "進料", "", 'data-dir="1" data-need="extrude"')}${b("extrude", "退料", "", 'data-dir="-1" data-need="extrude"')}</div>
         <p class="small muted" data-k="exnote" style="margin:8px 0 0"></p></div>
@@ -180,6 +181,8 @@ function skeleton(p) {
       <pre class="log" data-k="rawlog"></pre></div></div>
   <p class="small muted" data-k="foot"></p></section>`;
 }
+// delta 靠近頂端時水平移動會撞到滑軌頂端：離頂端 40 mm 以上才能離開中心（代連電腦也會再檢查一次）
+const lowZ = (s) => Math.floor(s.top - 40), tooHigh = (s) => s.homed && s.top != null && s.z != null && s.z > s.top - 40;
 const deg = (v) => v == null ? "—" : Math.round(v);
 function update(sec, p) {
   const u = ui(p.id), st = p.status || {}, s = st.state || {}, info = st.info || {}, job = p.job || {}, heat = job.heat || {};
@@ -218,10 +221,14 @@ function update(sec, p) {
   const why = !live ? "印表機沒有連線，先不能操作。" : !p.mine ? (p.lease ? `${esc(p.lease.name || p.lease.user)} 正在使用，現在只能看。` : "按上面的「我要使用」就可以操作。")
     : old ? "代連電腦的桌面版要更新到 0.3.13 以上，才能移動、控溫。" : active ? "列印中：移動和進退料先鎖住，溫度、風扇、速度可以調。" : !s.homed ? "移動之前請先按「歸零」。噴頭會升到頂端，請確認周圍沒有東西擋住。" : "";
   put(sec, "lock", why); $('[data-k="lock"]', sec).hidden = !why;
-  const can = live && p.mine;
+  const can = live && p.mine, homing = p.queue.some((c) => c.op === "home"), lastHome = p.results.find((c) => c.op === "home");
+  put(sec, "movenote", !live ? "印表機沒有連線，不能移動。" : !p.mine ? "要先按最上面的「我要使用」才能移動。" : old ? "代連電腦的桌面版要更新到 0.3.13 以上才能移動。"
+    : active ? "列印中不能移動。" : homing ? "歸零中，噴頭正在升到頂端，請等一下…"
+    : !s.homed ? (lastHome && !lastHome.ok ? `<span class="errt">上次歸零沒有成功：${esc(lastHome.msg)}</span><br>` : "") + "要先按「歸零」才能移動。剛連上、斷線過或放開馬達後，都要重新歸零。"
+    : tooHigh(s) ? `噴頭在頂端，要先降到 Z ${lowZ(s)} mm 以下才能往 X、Y 移動。` : "");
   $$("[data-need]", sec).forEach((e) => {
     const n = e.dataset.need;
-    e.disabled = !(can && caps.has(n) && !(active && ["jog", "home", "extrude", "motors_off"].includes(n)) && !(n === "jog" && !s.homed) && !(n === "extrude" && !hot));
+    e.disabled = !(can && caps.has(n) && !(active && ["jog", "home", "extrude", "motors_off"].includes(n)) && !(homing && ["jog", "home", "motors_off"].includes(n)) && !(n === "extrude" && !hot));
   });
   const set = (act, ok) => { const e = $(`[data-act="${act}"]`, sec); if (e) e.disabled = !ok; };
   const up = st.sending && st.sending.name, qUp = p.queue.some((c) => c.op === "upload");
@@ -318,7 +325,12 @@ function render() {
 async function load() {
   if (loading) return;
   loading = true;
-  try { D = await api("/api/printer"); render(); $("#list").style.opacity = ""; }
+  try {
+    D = await api("/api/printer");
+    // Hub 更新後，開著的這一頁還是舊的：沒有正在送檔或選好檔案就自己重新整理
+    if (ver && ver !== D.version && !Object.values(UI).some((u) => u.file || u.sending)) { location.reload(); return; }
+    ver ||= D.version; render(); $("#list").style.opacity = "";
+  }
   catch (e) { $("#list").style.opacity = .5; fail("讀不到狀態：" + e.message); }
   finally { loading = false; }
 }
@@ -391,6 +403,11 @@ async function act(b, pid) {
   if (a === "offtemp") return cmd("temp", {[b.dataset.h]: 0});
   if (a === "preset") return cmd("temp", {nozzle: +b.dataset.n, bed: +b.dataset.b});
   if (a === "cool") return (!p.active || confirm("正在列印，降溫會讓這次列印失敗。確定？")) && cmd("temp", {nozzle: 0, bed: 0});
+  if (a === "jog" || a === "center") {
+    const s = (p.status || {}).state || {};
+    if (!s.homed) return confirm("移動前要先歸零：噴頭會升到頂端。\n周圍沒有東西擋住的話，現在就歸零？") && cmd("home");
+    if (b.dataset.ax !== "z" && a === "jog" && tooHigh(s)) return confirm(`噴頭在頂端，要先降低才能往 X、Y 移動。\n下面沒有東西的話，現在降到 Z ${lowZ(s)} mm？`) && cmd("jog", {z: +(lowZ(s) - s.z).toFixed(2)});
+  }
   if (a === "jog") return cmd("jog", {[b.dataset.ax]: +b.dataset.dir * u.step});
   if (a === "center") return cmd("jog", {x: 0, y: 0, abs: true});
   if (a === "extrude") return cmd("extrude", {mm: +b.dataset.dir * u.len});
