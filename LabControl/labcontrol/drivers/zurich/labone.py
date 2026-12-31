@@ -11,9 +11,11 @@ import json
 import os
 import socket
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
 from ...core.errors import InstrumentError
 
@@ -171,3 +173,35 @@ def hint(host: str, seen: Optional[bool]) -> str:
     if not seen:
         return "LabOne 找不到這台儀器：確認儀器電源開著（剛開機要等約 20 秒）、網路線或 USB 有接、序號正確"
     return "LabOne 看得到儀器但連不上：可能別台電腦的 LabOne 正連著它（同一時間只能一台電腦連），先在那邊中斷連線"
+
+
+# ---- 掃頻進度 -------------------------------------------------------------------------------------
+_watch = threading.local()                    # 這個執行緒正在跑的掃頻要回報給誰
+
+
+@contextmanager
+def sweep_progress(report: Callable[[int, int], None]) -> Iterator[None]:
+    """with sweep_progress(cb): sweeper.run()  → 掃頻中約每 0.5 秒呼叫 cb(量完幾次, 總共幾次)。
+
+    官方 Sweeper（zhinst.utils.shf_sweeper）自己會讀儀器的 result/acquired，但只印到終端機；這裡把印出來的那一步換成回報。
+    不另外開連線讀，所以不影響掃頻。套件沒有這個函式（版本不同）→ 沒有回報，畫面改用時間估計。"""
+    try:
+        from zhinst.utils import shf_sweeper as mod
+        real = mod._print_sweep_progress
+    except (ImportError, AttributeError):
+        yield
+        return
+    if not getattr(real, "labcontrol", False):
+        def note(current, total, *a, **kw) -> None:
+            to = getattr(_watch, "report", None)
+            if to is None:
+                real(current, total, *a, **kw)
+            else:
+                to(int(current), int(total))
+        note.labcontrol = True                # type: ignore[attr-defined]
+        mod._print_sweep_progress = note
+    _watch.report = report
+    try:
+        yield
+    finally:
+        _watch.report = None

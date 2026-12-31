@@ -17,7 +17,7 @@ from PyQt6.QtCore import Qt
 
 from ....core.units import parse_quantity, split_unit
 from ....scheme.catalog import MANUAL, REPEAT
-from ....scheme.compile import step_name
+from ....scheme.compile import follow_power, step_name
 from .. import theme
 from ..worker import run_bg
 from .dialogs import MANUAL_NAMES, MANUAL_UNITS, decimals, dspin, ispin
@@ -472,10 +472,15 @@ class RecordPanel(QtWidgets.QFrame):
                 return
             if sk:
                 b.settings = dict(b.settings or {})
+                old = b.settings.get(sk)
                 b.settings[sk] = f"{value:.9g} {unit}".strip() if isinstance(value, float) and unit else value
+                if sk == "power":
+                    follow_power(b, old)
             else:
                 setattr(b, f, value)
         self.doc.mutate(fn, origin=self)
+        if sk == "power":
+            self._load_values()                        # SHFQC：輸入範圍可能跟著改了
 
     # ---- 儀器目前的值（只顯示）-----------------------------------------------------------------
     def refresh_soon(self) -> None:

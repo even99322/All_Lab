@@ -212,6 +212,10 @@ class LocalBackend:
                 inst.options["auto_create_trace"] = old
         return np.asarray(x.values, float), z, x.unit
 
+    def reading(self, name: str) -> Any:
+        """這台儀器正在讀（或剛讀完）的那一條量到哪裡（core.progress.ReadProgress）；不碰儀器。沒有回報 → None。"""
+        return getattr(self.station.instruments.get(name), "read_progress", None)
+
     def vna_traces(self, name: str, traces: List[str], create: bool = False
                    ) -> Tuple[np.ndarray, Dict[str, np.ndarray], str]:
         """1.0.10：一次掃描讀好幾個 S 參數（即時數據有多條 trace 時）。"""

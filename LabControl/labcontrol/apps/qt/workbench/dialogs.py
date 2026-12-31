@@ -11,12 +11,13 @@ import numpy as np
 from PyQt6 import QtWidgets
 from PyQt6.QtCore import Qt
 
+from ....core import qa_range
 from ....core.units import parse_quantity, split_unit
 from ....scheme import Block
 from ....scheme.catalog import MANUAL, REPEAT
-from ....scheme.compile import default_axis_name
+from ....scheme.compile import default_axis_name, low_input
 from ....settings import setting
-from .. import theme
+from .. import input_range, theme
 from .doc import WorkbenchDoc
 
 
@@ -737,6 +738,39 @@ class MeasureDialog(QtWidgets.QDialog):
             wave = self._fields["waveform"][1]
             wave.refresh()
             self._fields["pulse_length"][1].valueChanged.connect(lambda _v: wave.refresh())
+        if {"power", "input_range"} <= set(self._fields):
+            self._link_input(self._fields["power"][1], self._fields["input_range"][1])
+
+    def _link_input(self, power: QtWidgets.QDoubleSpinBox, rng: QtWidgets.QDoubleSpinBox) -> None:
+        """SHFQC：輸入範圍跟輸出功率一樣時，改功率就跟著改；自己設成不一樣的就不動。"""
+        same = [qa_range.paired(power.value(), rng.value())]
+
+        def follow(v: float) -> None:
+            if same[0]:
+                rng.setValue(qa_range.match(v))
+
+        def note(v: float) -> None:
+            same[0] = qa_range.paired(power.value(), v)
+        power.valueChanged.connect(follow)
+        rng.valueChanged.connect(note)
+
+    def accept(self) -> None:
+        low = self._low_input()
+        if low is not None:
+            what = input_range.ask(self, [low])
+            if not what:
+                return
+            if what == input_range.MATCH:
+                self._fields["input_range"][1].setValue(qa_range.match(low.power))
+        super().accept()
+
+    def _low_input(self):
+        """按確定時：輸入範圍比輸出功率低（功率有掃描就看最大值）。"""
+        if "input_range" not in self._fields:
+            return None
+        b = copy.deepcopy(self.b)
+        b.traces, b.settings = self.checked_traces(), self._collect()
+        return low_input(self.doc.catalog.measurer(b.instrument), b, self.doc.result.loops)
 
     def _pulse_seconds(self) -> float:
         f, w = self._fields.get("pulse_length", (None, None))

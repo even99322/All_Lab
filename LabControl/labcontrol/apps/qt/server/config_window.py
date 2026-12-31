@@ -22,7 +22,7 @@ from ....core.instrument import Instrument, Parameter
 from ....core.station import Station
 from ....core.units import parse_quantity, split_unit
 from ....settings import setting
-from .. import theme
+from .. import input_range, theme
 from ..bridge import QtEventBridge
 from ..worker import run_bg
 
@@ -495,12 +495,27 @@ class InstrumentConfigWindow(QtWidgets.QWidget):
             d["out"].setText("● 輸出開啟" if on else "○ 輸出關閉")
             d["out"].setStyleSheet(f"color:{theme.c('ok' if on else 'muted')}; font-weight:600;")
 
+    def _input_range(self, vals: List[tuple]) -> Optional[Dict[ParamRow, float]]:
+        """SHFQC：要寫的輸入範圍比輸出功率低先問 → {輸入範圍那一列: 改成的值}（不用改 = 空的）；取消 → None。"""
+        row = {k: next((r for r in self.rows if r.ref == f"{self.name}.{k}"), None) for k in ("power", "input_range")}
+        new = dict(vals)
+        if None in row.values() or not set(row.values()) & set(new):
+            return {}
+        power, rng = (new[r] if r in new else r.p.get() for r in row.values())
+        use = input_range.check(self, self.name, power, rng)
+        return None if use is None else {} if use == rng else {row["input_range"]: use}
+
     def _write_rows(self, rows: List[ParamRow]) -> None:
         try:
             vals = [(r, r.value()) for r in rows]
         except Exception as e:  # noqa: BLE001
             self._err(f"數值格式錯誤：{e}")
             return
+        extra = self._input_range(vals)
+        if extra is None:
+            self.msg.setText("沒有寫入：輸入範圍比輸出功率低")
+            return
+        vals = [(r, extra.pop(r, v)) for r, v in vals] + list(extra.items())
 
         def fn():
             res = []

@@ -27,7 +27,7 @@ from ....core.station import Station
 from ....paths import lab_home, lab_path, open_folder
 from ....scheme import TEMPLATES, Scheme, build_catalog
 from ....scheme import live as compare
-from ....scheme.compile import format_duration
+from ....scheme.compile import format_duration, raise_input
 from ....scheme.domain import DOMAINS, FREQ, adapt_template, base_template, domain_of
 from ....scheme.templates import default_template, load_template
 from .channels import ChannelPanel
@@ -35,7 +35,7 @@ from .doc import WorkbenchDoc
 from .dialogs import choose
 from .domain_switch import DomainSwitch
 from .files_panel import FilePanel
-from .. import theme
+from .. import input_range, theme
 from .graph_view import FlowPanel
 from .monitor_panel import MonitorPanel
 from .remote_mixin import RemoteMixin
@@ -998,10 +998,21 @@ class LabControlWindow(RemoteMixin, QtWidgets.QMainWindow):
             self.show_issues()
             QtWidgets.QMessageBox.warning(self, "無法開始", "方案有錯誤，請看左下「檢查與估時」。")
             return
+        if not self._check_input_range():
+            return
         if self.remote_target is not None:
             self._start_remote()
             return
         self._check_outputs(self._start_local)
+
+    def _check_input_range(self) -> bool:
+        """SHFQC：輸入範圍比輸出功率低就先問（主量測與背景都看）；取消 → False。"""
+        r = self.doc.result
+        low = [x for stage in [r, *r.post] for x in stage.low_inputs]
+        what = input_range.ask(self, low)
+        if what == input_range.MATCH:
+            self.doc.mutate(lambda s: raise_input(s, low))
+        return bool(what)
 
     def _check_outputs(self, start) -> None:
         """輸出關著就先問：不然整個晚上量到的都是雜訊，或電流根本沒有出來。"""

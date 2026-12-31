@@ -21,11 +21,13 @@ import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtCore import Qt, pyqtSignal
 
+from ....core import qa_range
+from ....core.progress import SHOW_S, ReadProgress
 from ....core.units import parse_quantity, split_unit
 from ....core.waveform import FS
 from ....paths import lab_path
 from ....settings import setting
-from .. import theme
+from .. import input_range, theme
 from ..segmented import Segmented
 from ..worker import run_bg
 from .wave_editor import WaveField, seconds
@@ -203,6 +205,8 @@ class VNAPanel(QtWidgets.QWidget):
         self.dirty: set = set()
         self.busy = False
         self._reading = False
+        self._read_since = 0.0                           # 這一次讀取什麼時候開始
+        self._same_range = False                         # SHFQC：輸入範圍跟輸出功率一樣 → 改功率時跟著改
         self._gen = 0
         self._cont_gen = 0
         self._cols = 0
@@ -381,7 +385,8 @@ class VNAPanel(QtWidgets.QWidget):
         self.over_label.setObjectName("overloadWarning")
         self.over_label.hide()
         row.addWidget(self.over_label)
-        row.addWidget(self.rate, 1)
+        row.addWidget(self.rate, 100)
+        row.addStretch(1)                                # SHFQC：讀取時間換到下面的進度條，這裡只剩空白
         self.b_tools = QtWidgets.QPushButton("圖表工具")
         self.b_tools.setObjectName("vnaPlotTools")
         self.b_tools.setCheckable(True)
@@ -401,6 +406,18 @@ class VNAPanel(QtWidgets.QWidget):
                              "循環時量一筆擬合一筆")
         self.b_ep.clicked.connect(self.open_ep)
         row.addWidget(self.b_ep)
+        self.read_bar = QtWidgets.QProgressBar()         # SHFQC：這一條量到哪裡、花了多久
+        self.read_bar.setObjectName("readProgress")
+        self.read_bar.setRange(0, 1000)
+        self.read_bar.setValue(0)
+        self.read_bar.setFormat("")
+        self.read_bar.setMaximumHeight(18)
+        self.read_bar.setToolTip("掃頻、頻譜：儀器回報量完幾點。時域：儀器平均完要多久（重複週期 × 波形平均）\n"
+                                 "「讀取」是從開始到畫出來的時間，「儀器量」是其中真正在量的時間")
+        self.read_bar.hide()
+        self._read_timer = QtCore.QTimer(self)
+        self._read_timer.setInterval(200)
+        self._read_timer.timeout.connect(self._show_reading)
         self.b_fit_slot = row.count()                    # SHFQC：這裡放「參考」「脈衝判讀」「τ 衰減擬合」「找梳齒」（下面建圖之後才有）
         fit_row = row
         self.mode_switch = Segmented(MODES, self.mode, "liveModeSwitch")     # SHFQC：S21 | 時域 | 頻譜
@@ -410,6 +427,7 @@ class VNAPanel(QtWidgets.QWidget):
         #: LivePanel 設定：回傳 [(電源群組名稱, 目前值 A)]，EP 視窗記錄每一筆的電流
         self.current_provider = None
         bl.addLayout(row)
+        bl.addWidget(self.read_bar)
         # 1.0.10：trace 像 VNA 面板——每條 trace = S 參數 ＋ 格式，好幾條可以疊在同一張圖或分開
         sp0 = saved.get("sparam") or "S21"
         tg = saved.get("tgroups")
@@ -711,6 +729,9 @@ class VNAPanel(QtWidgets.QWidget):
         for w in (self.b_ports, self.ports_label, self.b_ep, self.sbox):      # port、EP 擬合只有 VNA 有
             w.setVisible(vna)
         self.mode_switch.setVisible(not vna)
+        self.rate.setVisible(vna)
+        self.read_bar.setVisible(not vna)
+        self._say("")
         self.mode_switch.set_current(self.mode)
         self.b_center.setVisible(vna or self.mode == S21)
         self.rf.setText("RF 輸出" if vna else KINDS[kind][1])
@@ -1194,6 +1215,33 @@ class VNAPanel(QtWidgets.QWidget):
     def _mark(self, k: str) -> None:
         self.dirty.add(k)
         self.edits[k].setStyleSheet(f"border:1px solid {theme.c('warn')}; border-radius:6px;")
+        if k == "input_range":
+            self._same_range = False                     # 自己設的：之後改功率不動它（套用後再看是不是一樣）
+        elif k == "power" and self._same_range and self._setting("power") is not None:
+            self._set_input_range(qa_range.match(self._setting("power")))
+
+    def _set_input_range(self, dbm: float) -> None:
+        e = self.edits.get("input_range")
+        if isinstance(e, QtWidgets.QLineEdit) and self._setting("input_range") != dbm:
+            same = self._same_range
+            e.setText(_fmt(dbm, self.params["input_range"]))
+            self._mark("input_range")
+            self._same_range = same
+
+    def _input_range_ok(self) -> bool:
+        """要套用的輸入範圍比輸出功率低 → 先問；取消 → False（表單留著，沒有寫進儀器）。"""
+        if self.kind != "shfqc" or not self.dirty & {"power", "input_range"}:
+            return True
+        power, rng = self._setting("power"), self._setting("input_range")      # 頻譜沒有功率：不用問
+        if power is None or rng is None:
+            return True
+        self._wheel_apply.stop()                         # 問的時候不要又自動套用一次
+        use = input_range.check(self, self.name or "", power, rng)
+        if use is None:
+            self.message.emit("沒有套用：輸入範圍比輸出功率低")
+            return False
+        self._set_input_range(use)
+        return True
 
     def read_params(self) -> None:
         be, gen = self.backend, self._gen
@@ -1208,6 +1256,8 @@ class VNAPanel(QtWidgets.QWidget):
             if gen != self._gen:
                 return
             self.now = {k: vals[p["ref"]][0] for k, p in self.params.items() if p["ref"] in vals and not vals[p["ref"]][1]}
+            if None not in (self.now.get("power"), self.now.get("input_range")) and not self.dirty & {"power", "input_range"}:
+                self._same_range = qa_range.paired(self.now["power"], self.now["input_range"])
             for k, p in self.params.items():
                 v, err = vals.get(p["ref"], (None, ""))
                 e = self.edits.get(k)
@@ -1259,7 +1309,7 @@ class VNAPanel(QtWidgets.QWidget):
 
     def apply(self) -> None:
         be = self.backend
-        if be is None or not self.dirty or self.busy:
+        if be is None or not self.dirty or self.busy or not self._input_range_ok():
             return
         try:
             todo = self.pending()
@@ -1504,7 +1554,7 @@ class VNAPanel(QtWidgets.QWidget):
         if on:
             self.read_trace(cont=self._cont_gen)
         else:
-            self.rate.setText(self.rate.text().split("　")[0])
+            self._say(self.rate.text().split("　")[0])
 
     def read_trace(self, cont: Optional[int] = None) -> None:
         be, name, gen = self.backend, self.name, self._gen
@@ -1521,10 +1571,13 @@ class VNAPanel(QtWidgets.QWidget):
         srcs = srcs + [n for n in self.four.extra if n not in srcs]
         self._reading = True
         self.b_read.setEnabled(False)
-        t0 = time.monotonic()
+        t0 = self._read_since = time.monotonic()
+        if self.kind == "shfqc":
+            self._read_timer.start()
 
         def done():
             self._reading = False
+            self._read_timer.stop()
             self.b_read.setEnabled(not self.busy)
             if getattr(self, "_pending_read", False):
                 self._pending_read = False
@@ -1536,6 +1589,8 @@ class VNAPanel(QtWidgets.QWidget):
             if gen != self._gen or self.busy:            # 讀到一半開始量測：之後畫的是量測讀到的曲線
                 return
             dt = time.monotonic() - t0
+            prog = self._progress()
+            took = f"（儀器量 {prog.elapsed:.2f} s）" if prog is not None and len(srcs) == 1 else ""
             (x, data, unit), rf_on, over, now = res
             self._now = now
             self._show_overload(over)
@@ -1547,14 +1602,14 @@ class VNAPanel(QtWidgets.QWidget):
 
             def schedule(extra: str = "") -> None:
                 total = time.monotonic() - t0
-                txt = f"讀取 {dt:.2f} s{extra}"
+                txt = f"讀取 {dt:.2f} s{took}{extra}"
                 if cont is not None and cont == self._cont_gen and self.cont.isChecked():
                     every = float(self.interval.value()) or (AUTO_MIN_S if self._auto else 0.0)
                     wait = max(0.0, every - total)
                     period = total + wait
                     txt += f"　每 {period:.2f} s（{1 / period if period > 0 else 0:.1f} 次/s）"
                     QtCore.QTimer.singleShot(int(wait * 1000), lambda c=cont: self._next(c))
-                self.rate.setText(txt)
+                self._say(txt)
 
             # 1.0.39：EP n 擬合視窗開著 → 送過去；「量一筆擬合一筆」時擬合完才排下一次量測
             ep = None
@@ -1580,7 +1635,7 @@ class VNAPanel(QtWidgets.QWidget):
             yielded = "正在量測中使用" in m or "讓出儀器" in m
             if self._auto and cont is not None:         # 主視窗的即時圖：等一下再試，同一個錯誤只說一次
                 self._retry.start(AUTO_RETRY_MS)
-                self.rate.setText("量測中，暫停讀取" if yielded else f"讀取失敗，{AUTO_RETRY_MS // 1000} 秒後再試")
+                self._say("量測中，暫停讀取" if yielded else f"讀取失敗，{AUTO_RETRY_MS // 1000} 秒後再試")
                 if yielded or m == self._auto_error:
                     return
                 self._auto_error = m
@@ -1607,6 +1662,28 @@ class VNAPanel(QtWidgets.QWidget):
             return (res, (None if on is None else bool(on)), str(vals.get(over["ref"]) or "") if over else "",
                     {k: vals.get(r) for k, r in sig.items()})
         run_bg(work, ok, fail)
+
+    def _progress(self) -> Optional[ReadProgress]:
+        """儀器回報的這一條（或剛讀完那一條）的進度；VNA、別台電腦的儀器沒有 → None。"""
+        get = getattr(self.backend, "reading", None)
+        return get(self.name) if get is not None and self.kind == "shfqc" else None
+
+    def _say(self, text: str, fraction: float = 0.0) -> None:
+        """讀取時間（VNA：圖上面那一列；SHFQC：進度條上）。"""
+        self.rate.setText(text)
+        self.read_bar.setFormat(text)
+        self.read_bar.setValue(int(fraction * 1000))
+
+    def _show_reading(self) -> None:
+        """讀的時候每 0.2 秒：量到第幾點、過了多久、還要多久。"""
+        if not self._reading:
+            return
+        prog, t = self._progress(), time.monotonic() - self._read_since
+        if prog is not None and prog.active:
+            if prog.visible:
+                self._say(prog.text(), prog.fraction)
+        elif t >= SHOW_S:                                # 還在等穩定、或儀器在別台電腦：只知道過了多久
+            self._say(f"讀取中 {t:.1f} s")
 
     def _redraw(self) -> None:
         """畫目前的資料：S 參數先扣漏訊、時域波形先減參考，再更新零點擬合、衰減擬合、脈衝判讀、找梳齒。"""
@@ -1651,7 +1728,7 @@ class VNAPanel(QtWidgets.QWidget):
                 or not all(np.shape(data.get(n)) == np.shape(x) for n in need):
             return
         self.last = (", ".join(need), x, data, unit)
-        self.rate.setText("量測中的曲線")
+        self._say("量測中的曲線")
         self._redraw()
 
     def _setting(self, k: str) -> Optional[float]:
