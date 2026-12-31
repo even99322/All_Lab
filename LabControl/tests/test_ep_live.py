@@ -164,7 +164,8 @@ def test_live_plot_follows_the_measurement(win, bench):  # noqa: F811
     class Chan:
         name, vector, x_unit, x_values, source = "S21", True, "Hz", f, "VNA1"
     win.monitor.drawn.emit({"S21": s}, [Chan])
-    assert pump(lambda: vna.zero.count > n) and vna.zero.result.gap == pytest.approx(2e6, rel=0.02)
+    # 量測開始前最後一條即時曲線可能還在擬合，它的結果先到；要等到的是量測這一條
+    assert pump(lambda: vna.zero.count > n and vna.zero.result.gap == pytest.approx(2e6, rel=0.02))
     assert "量測中" in vna.rate.text()
     Chan.source = "VNA2"
     win.monitor.drawn.emit({"S21": 0 * s}, [Chan])                       # 別台的不畫
