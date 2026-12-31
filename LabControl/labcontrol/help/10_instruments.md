@@ -31,14 +31,22 @@
 | 設定（instruments.yaml 的 SHFQC1） | 意思 | 預設 |
 |---|---|---|
 | `device` | 背板上的序號（devXXXXX） | 一定要填 |
-| `host` | LabOne Data Server 在哪台（裝 LabOne 的電腦） | localhost |
+| `host` | 裝 LabOne 的那台電腦。**不是儀器自己的 IP**；LabOne 就裝在這台時不用改 | localhost |
 | `interface` | `1GbE` 或 `USB` | 1GbE |
 | `sg_channels` | 最多用幾個 SG 通道（實際以儀器為準） | 6 |
 | `normalize` | S21 = 收到的電壓 / 送出的電壓；`false` = Sweeper 原始值（V rms） | true |
 
 - 量測方塊的功率：程式自動選輸出範圍（5 dB 一級，−30 ~ +10 dBm），再用振幅補到你填的值；低於 −30 dBm 也可以。
 - 輸入範圍要大於收到的功率（面板 Input「Over」燈亮紅 = 太小）。
-- 這台電腦的 zhinst 版本要跟 LabOne 一樣（目前 25.04）。版本不一致時連線會直接說。
+- **不用先打開 LabOne**：連線時 Data Server（LabOne 的背景程式）沒在跑就自己啟動，剛啟動要等約 20 秒才找得到儀器。LabOne 要裝著，但畫面不用開。
+- **LabOne 要裝 26.10**（1.0.47 起；1.0.43–1.0.46 配 25.04），儀器韌體也要同一版。不一樣時連線會說要更新哪一個。
+- 同一時間只有一台電腦的 LabOne 能連這台儀器。
+
+### 更新 LabOne 與儀器韌體
+
+1. 關掉 Lab Control，移除舊的 LabOne，再裝新的（Zurich 建議先移除，直接蓋過去裝失敗會很難修）。
+2. 打開 LabOne，在儀器的圖示上按「**Upgrade FW**」，約 2 分鐘。**中途不要拔線或關儀器電源**。
+3. 回 Lab Control 按「連線」。之後不用再打開 LabOne。
 
 ## instruments.yaml 重點
 

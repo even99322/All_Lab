@@ -87,7 +87,7 @@ instruments:
     label: SHFQC
     labber_name: SHFQC
     # device: devXXXXX         # ★ 背板上的序號（填在各電腦的這個檔，不要寫進 repo）
-    # host: localhost          # LabOne Data Server 在哪台電腦（裝 LabOne 的那台；預設這台）
+    # host: localhost          # 裝 LabOne 的那台電腦（不是儀器的 IP；預設這台）
     # interface: 1GbE          # 1GbE 或 USB
     sim:
       coupling:

@@ -181,7 +181,7 @@ class AddInstrumentDialog(QtWidgets.QDialog):
         for w in (self.address, self.b_scan, self.b_probe, self.timeout):
             w.setEnabled(not info["virtual"] and (w is self.address or not zi))
         self.address.lineEdit().setPlaceholderText(
-            "序號，例如 dev12345（Data Server 在別台：dev12345@那台的 IP）" if zi
+            "序號，例如 dev12345（LabOne 裝在別台電腦：dev12345@那台電腦的 IP，不是儀器的 IP）" if zi
             else "例如 USB0::0x0B21::0x0039::90ZC38697::0::INSTR、TCPIP0::192.168.1.11::INSTR")
         if not self.name.text().strip() or self.name.property("auto"):
             base = {"yokogawa": "DC", "rs": "VNA", "zi": "SHFQC", "virtual": "magnet_"}.get(d.split(".")[0], "INST")

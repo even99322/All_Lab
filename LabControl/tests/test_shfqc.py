@@ -22,6 +22,8 @@ def world(monkeypatch):
     pkg.toolkit = mod
     monkeypatch.setitem(sys.modules, "zhinst", pkg)
     monkeypatch.setitem(sys.modules, "zhinst.toolkit", mod)
+    monkeypatch.setitem(sys.modules, "zhinst.core", w.core())
+    monkeypatch.setattr(z.labone, "listening", lambda *a, **k: True)      # Data Server 已經在跑
     monkeypatch.setattr(z.time, "sleep", lambda s: w.sleeps.append(s))
     return w
 
@@ -63,7 +65,7 @@ def test_connect_is_read_only(world):
 def test_connect_errors(world, monkeypatch):
     with pytest.raises(ConfigError, match="device"):
         z.SHFQC("SHFQC1").connect()
-    with pytest.raises(InstrumentError, match="連不到"):
+    with pytest.raises(InstrumentError, match="連不到.*找不到這台儀器"):
         z.SHFQC("SHFQC1", device="dev9999").connect()
     world.devices["dev0001"].compatible = False
     with pytest.raises(InstrumentError, match="版本不一致"):
@@ -71,6 +73,101 @@ def test_connect_errors(world, monkeypatch):
     monkeypatch.setitem(sys.modules, "zhinst.toolkit", None)
     with pytest.raises(ConfigError, match="zhinst"):
         _dev().connect()
+
+
+def test_connect_says_which_side_to_update(world):
+    """1.0.47：LabOne、Lab Control、韌體哪一個要更新，直接說；沒連上就不留下半套連線。"""
+    dev = world.devices["dev0001"]
+
+    def fails(match: str) -> None:
+        d = _dev()
+        with pytest.raises(InstrumentError, match=match):
+            d.connect()
+        assert not d.connected and d._session is None and d._dev is None
+
+    world.labone = "25.04.0.628"
+    fails(r"LabOne 是 25\.04，這一版 Lab Control 要配 26\.10。請安裝 LabOne 26\.10")
+    world.labone = "27.01.0.100"
+    fails(r"LabOne 是 27\.01，比這一版 Lab Control 配的 26\.10 新。請更新 Lab Control")
+    world.labone = "26.10.1.1000"                         # 同一版的修補版：可以用
+    for bit in (4, 5):
+        dev.flags = 1 << bit
+        fails(r"韌體比電腦上的 LabOne 26\.10 舊.*dev0001 按「Upgrade FW」")
+    for bit in (6, 7):
+        dev.flags = 1 << bit
+        fails("韌體比電腦上的 LabOne 26.10 新.*Downgrade FW")
+    dev.flags = 1 << 8
+    fails("正在更新韌體")
+    dev.flags = 0
+    world.taken = True
+    fails("別台電腦的 LabOne 正連著它")
+    world.taken = False
+    d = _dev()
+    d.connect()
+    assert d.connected and dev.writes == []
+
+
+def test_data_server_starts_by_itself(world, monkeypatch, tmp_path):
+    """Data Server 沒在跑：自己啟動、等它開始聽、再等它找到儀器；不用打開 LabOne。"""
+    up = {"n": -1}                                        # 啟動後第 3 次才連得上
+
+    def listening(host, port, timeout=1.5):
+        up["n"] -= up["n"] > 0
+        return up["n"] == 0
+
+    launched = []
+    exe = tmp_path / "ziDataServer"
+    exe.write_text("")
+    monkeypatch.setattr(z.labone, "listening", listening)
+    monkeypatch.setattr(z.labone, "_running", lambda: False)
+    monkeypatch.setattr(z.labone, "find_server", lambda: exe)
+    monkeypatch.setattr(z.labone, "_launch", lambda p: (launched.append(p), up.update(n=3)))
+    world.hidden = 20                                     # 剛啟動，前 10 秒還看不到儀器
+    d = z.SHFQC("SHFQC1", device="dev0001")
+    d.connect()
+    assert d.connected and launched == [exe] and world.sessions[0].port == 8004
+
+    d.close()                                             # 已經在跑：不再啟動一個
+    up["n"] = 0
+    d.connect()
+    assert launched == [exe]
+
+    up["n"] = -1                                          # 程式在跑但還沒開始聽（剛開機）：只等、不啟動第二個
+    monkeypatch.setattr(z.labone, "_running", lambda: True)
+    with pytest.raises(InstrumentError, match="還沒準備好"):
+        z.SHFQC("SHFQC1", device="dev0001").connect()
+    assert launched == [exe]
+
+    monkeypatch.setattr(z.labone, "_running", lambda: False)
+    monkeypatch.setattr(z.labone, "find_server", lambda: None)
+    with pytest.raises(InstrumentError, match="請先安裝 LabOne"):
+        z.SHFQC("SHFQC1", device="dev0001").connect()
+
+
+def test_host_is_the_pc_not_the_instrument(world, monkeypatch):
+    """別台電腦的 Data Server：不碰這台的 LabOne；連不上時提醒 host 不是儀器的 IP。"""
+    monkeypatch.setattr(z.labone, "listening", lambda *a, **k: pytest.fail("不該檢查別台電腦"))
+
+    def refuse(*a, **k):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(sys.modules["zhinst.toolkit"], "Session", refuse)
+    with pytest.raises(InstrumentError, match="不是儀器自己的 IP"):
+        _dev().connect()
+
+
+def test_find_server_on_windows(monkeypatch, tmp_path):
+    from labcontrol.drivers.zurich import labone
+
+    exe = tmp_path / "Zurich Instruments" / "LabOne" / "DataServer" / labone.EXE
+    monkeypatch.setattr(labone.os, "name", "nt")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.delenv("ProgramW6432", raising=False)
+    monkeypatch.setattr(labone, "Path", type(tmp_path))    # 在 Linux 上測 Windows 的路徑規則
+    assert labone.find_server() is None
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert labone.find_server() == exe
 
 
 def test_s21_like_a_vna(world):
