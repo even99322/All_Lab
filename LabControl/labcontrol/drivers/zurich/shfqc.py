@@ -30,13 +30,14 @@ instruments.yaml：
     SHFQC1:
       driver: zi.shfqc
       device: devXXXXX          # 背板序號（不要寫進 repo）
-      host: localhost           # LabOne Data Server（裝 LabOne 的電腦；預設這台）
+      host: localhost           # LabOne Data Server（裝 LabOne 的電腦，不是儀器的 IP；預設這台）
       interface: 1GbE           # 或 USB
       # port: 8004              # Data Server 埠（預設 8004）
       # sg_channels: 6          # 最多用幾個 SG 通道（實際以儀器為準）
       # normalize: true         # S21 = 收到的電壓 / 送出的電壓（loopback ≈ 0 dB）；false = Sweeper 原始值（V rms）
 
-zhinst 套件要跟 LabOne Data Server 同版本（LabOne 25.04 → zhinst 25.4.*，見 requirements.txt）。
+zhinst 套件、LabOne Data Server、儀器韌體要同一版（1.0.47 起：LabOne 26.10 → zhinst 26.10.0，見 requirements.txt）。
+連線不用打開 LabOne 的畫面：Data Server 沒在跑就自己啟動，見 labone.py。
 """
 from __future__ import annotations
 
@@ -53,6 +54,7 @@ from ...core.driverkit import ParamSpec
 from ...core.errors import ConfigError, InstrumentBusy, InstrumentError
 from ...core.instrument import Channel, Instrument, is_live_reading
 from ...core.registry import register_driver
+from . import labone
 
 GRID = 200e6                 # 合成器中心頻率的步進（RF path；手冊 1.9.1、5.2.1。給別的值 LabOne 會自己改成最近的倍數）
 BAND = 500e6                 # 一次頻寬 ±500 MHz（RF path，手冊 6.2 Table 6.4）
@@ -128,7 +130,7 @@ def wave_program(shots: int, period: int, lead: Optional[int] = None, external: 
 
     lead：SG 通道的觸發（Sequencer Trigger Output 2）比 QA 的（Output 1）早幾點，0 = 同時；None = 沒有用到 SG。
     external：每一發等 QA 的 Trig In A；最後多一個 playZero 會擋到這一發結束，才開始等下一個觸發（太早來的觸發略過）。
-    順序照官方 Sweeper 的序列程式（zhinst.utils.shf_sweeper）；已用 zhinst-core 25.4.0 的編譯器編過。"""
+    順序照官方 Sweeper 的序列程式（zhinst.utils.shf_sweeper）；已用 zhinst-core 26.10.0 的編譯器編過。"""
     lead_n = int(lead or 0)
     body = ["waitDigTrigger(1);"] if external else []
     body += [f"playZero({SETTLE_SAMPLES});", "resetOscPhase();"]
@@ -143,7 +145,7 @@ def wave_program(shots: int, period: int, lead: Optional[int] = None, external: 
 def sg_program(n: int, gap: int) -> str:
     """SG 通道的序列程式：每次收到 QA 的觸發，隔 gap 點後播一次波形（I、Q 兩個分量，n 點）。
 
-    振盪器相位跟著觸發歸零 → 每一發跟 QA 的相位關係都一樣。已用 zhinst-core 25.4.0 的編譯器編過。"""
+    振盪器相位跟著觸發歸零 → 每一發跟 QA 的相位關係都一樣。已用 zhinst-core 26.10.0 的編譯器編過。"""
     return (f"wave wI = placeholder({int(n)});\n"
             f"wave wQ = placeholder({int(n)});\n"
             f"assignWaveIndex(1, 2, wI, 1, 2, wQ, 0);\n"
@@ -440,23 +442,31 @@ class SHFQC(Instrument, TraceAcquirer):
             from zhinst.toolkit import Session
         except ImportError as e:
             raise ConfigError(f"[{self.name}] 這台電腦沒有 zhinst 套件（{e}）。Lab Control 1.0.43 起會自動安裝；"
-                              "請更新 Lab Control，或在它的 Python 環境執行 pip install \"zhinst==25.4.*\"") from e
-        host = str(self.options.get("host") or "localhost")
+                              "請更新 Lab Control，或在它的 Python 環境執行 pip install -r requirements.txt") from e
+        host = str(self.options.get("host") or "localhost").strip()
+        port = int(self.options.get("port") or labone.PORT)
+        seen: Optional[bool] = None                        # Data Server 有沒有看到這台儀器（None = 還沒連上 Data Server）
         try:
-            port = self.options.get("port")
-            self._session = Session(host, int(port)) if port else Session(host)
+            started = labone.ensure_server(host, port)
+            # 版本不同也先連上 Data Server，才說得出是哪一邊要更新（下面 check_server）
+            self._session = Session(host, port, allow_version_mismatch=True)
+            labone.check_server(self._session)
+            seen = labone.wait_visible(self._session, serial, labone.FIND_WAIT_S if started else labone.SEEN_WAIT_S)
+            labone.check_firmware(self._session, serial)
             kw = {"interface": str(self.options["interface"])} if self.options.get("interface") else {}
             self._dev = self._session.connect_device(serial, **kw)
+        except InstrumentError as e:
+            self._session = self._dev = None
+            raise InstrumentError(f"[{self.name}] 連不到 SHFQC {serial}：{e}") from e
         except Exception as e:  # noqa: BLE001
             self._session = self._dev = None
-            raise InstrumentError(f"[{self.name}] 連不到 SHFQC {serial}（Data Server {host}）：{e}。"
-                                  "確認 LabOne 開著、序號對、網路線或 USB 有接") from e
+            raise InstrumentError(f"[{self.name}] 連不到 SHFQC {serial}（Data Server {host}）：{e}。{labone.hint(host, seen)}") from e
         try:
             self._dev.check_compatibility()
         except Exception as e:  # noqa: BLE001
             self._session = self._dev = None
             raise InstrumentError(f"[{self.name}] zhinst 套件、LabOne Data Server、儀器韌體版本不一致：{e}。"
-                                  "三者要同一版（例如 LabOne 25.04 配 zhinst 25.4.*），先在 LabOne 更新韌體") from e
+                                  "三者要同一版：LabOne 裝跟 Lab Control 搭配的版本，再用它更新儀器韌體") from e
         self.connected = True
         try:
             self._idn = self.idn()

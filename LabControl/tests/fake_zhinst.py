@@ -8,6 +8,7 @@ zhinst-toolkit 的 shfqa_sweeper（rf / sweep / average）。寫入都記在 Dev
 """
 from __future__ import annotations
 
+import json
 import re
 import types
 from typing import Any, Dict, List
@@ -208,6 +209,7 @@ class Device:
         self.serial = serial
         self.writes: List = []
         self.compatible = compatible
+        self.flags = 0                                # /zi/devices 的 STATUSFLAGS（韌體新舊、正在更新）
         w = self.writes
         self.qachannels = [N(centerfreq=Center(w, "qa/centerfreq", 5e9), input=_io(w, "qa/input"), output=_io(w, "qa/output"),
                              mode=V(w, "qa/mode", 0))]
@@ -295,15 +297,31 @@ class World:
         self.ext_trigger = False                      # Trig In A 有訊號
         self.floor_dbm_hz = -150.0
         self.tones: List[Any] = []                    # 外面進來的單頻訊號 [(Hz, dBm)]
+        self.labone = "26.10.0.988"                   # Data Server 的版本
+        self.package = "26.10.0.988"                  # zhinst 套件的版本
+        self.hidden = 0                               # 前幾次問都還看不到儀器（剛啟動 Data Server）
+        self.taken = False                            # 別台電腦的 Data Server 正連著它
 
     def module(self) -> types.ModuleType:
         world = self
 
         class Session:
-            def __init__(self, host: str, port: Any = None) -> None:
+            def __init__(self, host: str, port: Any = None, *, allow_version_mismatch: bool = False) -> None:
+                if world.labone.split(".")[:2] != world.package.split(".")[:2] and not allow_version_mismatch:
+                    raise RuntimeError("ZIAPIVersionException: data server is on a different version")
                 self.host, self.port = host, port
+                self.about = N(fullversion=lambda: world.labone)
+                self.daq_server = N(getString=self._string)
                 self.modules = N(shfqa_sweeper=world.sweeper)
                 world.sessions.append(self)
+
+            def _string(self, path: str) -> str:
+                if path == "/zi/devices/visible":
+                    world.hidden -= 1
+                    return "" if world.hidden >= 0 else ",".join(k.upper() for k in world.devices)
+                if path == "/zi/devices":
+                    return json.dumps({k.upper(): {"STATUSFLAGS": d.flags} for k, d in world.devices.items()})
+                return ""
 
             def sync(self) -> None:
                 world.syncs += 1
@@ -312,10 +330,17 @@ class World:
                 d = world.devices.get(serial.lower())
                 if d is None:
                     raise RuntimeError(f"device {serial} not found")
+                if world.taken:
+                    raise RuntimeError("device is in use")
                 d.interface = interface
                 return d
 
         mod = types.ModuleType("zhinst.toolkit")
         mod.Session = Session
         mod.Waveforms = Waveforms
+        return mod
+
+    def core(self) -> types.ModuleType:
+        mod = types.ModuleType("zhinst.core")
+        mod.__version__ = self.package
         return mod

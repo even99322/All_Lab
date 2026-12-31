@@ -102,7 +102,7 @@ def tour_steps(win: Any, which: str) -> List[Step]:
         Step("SHFQC+ 時域量測", "目標：送一個脈衝進樣品，看收到的波形，量出共振腔的壽命，再存成檔案。大約 4 分鐘。<br><br>"
              "接線：<b>QA 通道 Output → 樣品 → QA 通道 Input</b>。第一次先直接對接（中間加衰減器），平坦段應該接近 0 dB。"
              "<br><br>導覽只切換畫面，不會改儀器設定。" + _where(win), before=_mode(S21)),
-        Step("1　連線", "按「<b>全部連線</b>」。SHFQC+ 要先在電腦上開著 LabOne 的 Data Server，"
+        Step("1　連線", "按「<b>全部連線</b>」。電腦要裝好 LabOne 26.10（不用打開），"
              "<code>instruments.yaml</code> 的 <code>device:</code> 填背板序號。", [connect]),
         Step("2　先用 S21 找共振", "圖的右上角停在「<b>S21</b>」：跟 VNA 一樣掃頻。先找到共振的谷，下一步要用它的頻率。"
              "<br>沒看到谷就把右下的「頻寬(span)」加大，按「套用設定」。", [plot], before=_mode(S21)),
