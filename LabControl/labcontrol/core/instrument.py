@@ -20,6 +20,7 @@ from .errors import ConfigError, InstrumentBusy
 from .transport import Transport, VisaTransport
 
 if TYPE_CHECKING:  # pragma: no cover
+    from .progress import ReadProgress
     from .station import Station
 
 log = logging.getLogger(__name__)
@@ -221,6 +222,8 @@ class Instrument(Node):
     ERROR_QUERY: Optional[str] = ":SYST:ERR?"
     #: simulate 模式下改用哪個 driver（例如 "sim.current_source"）
     sim_driver: Optional[str] = None
+    #: 正在讀的曲線量到哪裡（core.progress.ReadProgress）；driver 沒有回報 = None
+    read_progress: Optional["ReadProgress"] = None
     #: 預設 VISA 設定
     default_timeout_ms: int = 5000
     write_termination: Optional[str] = "\n"

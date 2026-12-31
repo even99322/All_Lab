@@ -19,10 +19,10 @@ from ....scheme.catalog import MANUAL, REPEAT
 from ....scheme.compile import target_param_ref
 from ....settings import setting
 from .doc import WorkbenchDoc
-from .. import theme
+from .. import input_range, theme
 from .graph_view import MIME, kind_color
 from ....remote.backend import LocalBackend
-from ..worker import start_thread
+from ..worker import run_bg, start_thread
 
 ROLE = Qt.ItemDataRole.UserRole + 1
 
@@ -378,10 +378,31 @@ class ChannelPanel(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "設定值", f"無法解析：{e}")
             return
 
+        pair = [f"{ref.split('.')[0]}.{k}" for k in ("power", "input_range")]
+        if ref in pair and pair[1] in self.items:       # SHFQC：輸入範圍比輸出功率低先問
+            run_bg(lambda: self.backend.get(pair), lambda got: self._write_checked(pair, ref, v, got),
+                   lambda m: self.msg.setText(f"❌ {m}"))
+        else:
+            self._write([(ref, v)])
+
+    def _write_checked(self, pair: List[str], ref: str, v: float, got: Dict[str, Any]) -> None:
+        power, rng = (v if r == ref else got.get(r, (None, ""))[0] for r in pair)
+        use = rng if None in (power, rng) else input_range.check(self, ref.split(".")[0], power, rng)
+        if use is None and rng is not None:
+            self.msg.setText(f"沒有設定 {ref}")
+            return
+        todo = {ref: v}
+        if use != rng:
+            todo[pair[1]] = use
+        self._write(list(todo.items()))
+
+    def _write(self, todo: List[tuple]) -> None:
         def fn():
-            self.sig.value.emit(ref, self.backend.set(ref, v), "")
-        self.msg.setText(f"設定 {ref} …（電源超過單次跳動上限時會以斜坡前進）")
-        self._bg(fn, f"✔ 已設定 {ref}")
+            for r, x in todo:
+                self.sig.value.emit(r, self.backend.set(r, x), "")
+        names = "、".join(r for r, _x in todo)
+        self.msg.setText(f"設定 {names} …（電源超過單次跳動上限時會以斜坡前進）")
+        self._bg(fn, f"✔ 已設定 {names}")
 
     def connect_all(self) -> None:
         def fn():

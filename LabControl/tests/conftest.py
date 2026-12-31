@@ -96,6 +96,10 @@ def _no_modal_choice(monkeypatch):
     mod = sys.modules.get("labcontrol.apps.qt.workbench.window")
     if mod is not None:
         monkeypatch.setattr(mod, "choose", lambda *a, **k: "go")
+    mod = sys.modules.get("labcontrol.apps.qt.input_range")      # SHFQC 輸入範圍比輸出低也會問：測試一律「照樣用」
+    if mod is not None:
+        monkeypatch.setattr(mod, "choose", lambda *a, **k: "keep")
+        monkeypatch.setattr(mod, "_kept", set())
     yield
 
 

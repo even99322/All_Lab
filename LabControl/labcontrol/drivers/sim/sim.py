@@ -20,6 +20,7 @@ from ...core.config import source_settings
 from ...core.driverkit import build_memory_parameters
 from ...core.errors import ConfigError
 from ...core.instrument import Channel, Instrument
+from ...core.progress import ReadProgress
 from ...core.registry import DRIVERS, register_driver
 
 
@@ -308,7 +309,23 @@ class SimSHFQC(SimVNA):
             return self._wave()
         if name in self.POWER_TRACES:
             return self._spectrum()
+        n, avg = int(self._s["points"]), max(1, int(self._s.get("averages") or 1))
+        self._pretend(ReadProgress("掃頻", n * avg * float(self._s["integration_time"]), n, avg))
         return super().acquire(SHFQC.TRACE_ALIASES.get(str(name), name))
+
+    #: 模擬時一條最多等這麼久（秒）
+    MAX_WAIT_S = 5.0
+
+    def _pretend(self, prog: ReadProgress) -> None:
+        """像真的儀器一樣花時間量，並回報進度。"""
+        t = min(prog.expect, self.MAX_WAIT_S) * float(getattr(self.station, "sim_time_scale", 1.0) or 0.0)
+        prog.expect, total = t, prog.points * prog.averages
+        self.read_progress = prog
+        with prog:
+            while prog.elapsed < t:
+                time.sleep(min(0.05, max(0.0, t - prog.elapsed)))
+                if total:
+                    prog.update(min(total, int(total * prog.elapsed / t)), total)
 
     def _wave(self) -> np.ndarray:
         """脈衝（方波或自己編的波形）通過同一個共振腔：穩態 = 那個頻率的 S21，腔的振幅以 exp(−πκt) 變化。"""
@@ -317,7 +334,7 @@ class SimSHFQC(SimVNA):
         from ..zurich.shfqc import FS, plan_wave
 
         w = plan_wave(self._s)
-        time.sleep(min(w["duration"], 1.0) * float(getattr(self.station, "sim_time_scale", 1.0) or 0.0))
+        self._pretend(ReadProgress("時域", w["duration"]))
         power = float(self._s.get("power") if self._s.get("power") is not None else self.ref_power)
         kappa = self.kappa * (1 + 0.5 * 10 ** (power / 10))
         delta = float(self._s["center_freq"]) - self._resonance(self._current())
@@ -368,7 +385,7 @@ class SimSHFQC(SimVNA):
     def _spectrum(self) -> np.ndarray:
         """雜訊底 ＋ 每一路 SG 連續波的譜線；總功率夠大時在最強的那條兩邊長出梳齒（間隔跟著功率變大）。"""
         f, p = self._spec_axis()
-        time.sleep(min(p["duration"], 1.0) * float(getattr(self.station, "sim_time_scale", 1.0) or 0.0))
+        self._pretend(ReadProgress("頻譜", p["duration"], p["points"], p["averages"]))
         rbw = p["rbw"]
         lines = [(ch["freq"], ch["power"] - 20.0) for ch in self._sg_on("cw")]
         if lines:

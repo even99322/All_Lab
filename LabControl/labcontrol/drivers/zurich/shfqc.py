@@ -53,6 +53,9 @@ from ...core.capabilities import TraceAcquirer, XAxis
 from ...core.driverkit import ParamSpec
 from ...core.errors import ConfigError, InstrumentBusy, InstrumentError
 from ...core.instrument import Channel, Instrument, is_live_reading
+from ...core.progress import ReadProgress
+from ...core.qa_range import IN_RANGE
+from ...core.qa_range import db_step as _db_step
 from ...core.registry import register_driver
 from . import labone
 
@@ -61,15 +64,9 @@ BAND = 500e6                 # 一次頻寬 ±500 MHz（RF path，手冊 6.2 Tab
 QA_SYNTH = (1e9, 8e9)        # QA 合成器範圍
 SG_SYNTH = (0.6e9, 8e9)      # SG 合成器範圍
 OUT_RANGE = (-30.0, 10.0)    # 輸出功率範圍（RF path），5 dB 一級
-IN_RANGE = (-50.0, 10.0)     # 輸入功率範圍（RF path），5 dB 一級
 QA = 0                       # SHFQC+ 只有一個 QA 通道
 MAX_SG = 6
-
-
-def _db_step(v: float, lo: float, hi: float, up: bool = True) -> float:
-    """取 5 dB 一級（up：不小於 v 的最小一級）並限制在範圍內。"""
-    s = math.ceil(v / 5 - 1e-9) * 5 if up else round(v / 5) * 5
-    return float(min(hi, max(lo, s)))
+SWEEP_GAP_S = 0.4e-6         # Sweeper 每一點積分以外的時間（積分延遲 224 ns ＋ 換頻率 80 ns ＋ 取整，只用來估剩餘時間）
 
 
 FS = 2e9                     # QA 取樣率（示波器與脈衝波形都是 2 GSa/s 的複數）
@@ -340,9 +337,10 @@ class SHFQC(Instrument, TraceAcquirer):
         ParamSpec("power", label="功率", unit="dBm", display_unit="dBm", default="-30 dBm", limits=(-100, 10),
                   measure_setting=True, sweepable=True, traces=["S21", "WAVE"],
                   doc="輸出範圍（5 dB 一級）＋ 振盪器振幅；功率 = 範圍 + 20·log10(振幅)"),
-        ParamSpec("input_range", label="輸入範圍", unit="dBm", display_unit="dBm", default="-20 dBm",
+        ParamSpec("input_range", label="輸入範圍", unit="dBm", display_unit="dBm", default="-30 dBm",
                   limits=IN_RANGE, measure_setting=True,
-                  doc="QA 輸入能收的最大功率（5 dB 一級）；收到的訊號要小於它，太大會飽和（面板 Over 燈亮紅）"),
+                  doc="QA 輸入能收的最大功率（5 dB 一級）；收到的訊號要小於它，太大會飽和（面板 Over 燈亮紅）。\n"
+                      "預設跟輸出功率一樣，改功率時跟著改；設得比輸出低會先問"),
         ParamSpec("averages", label="平均次數", kind="int", limits=(1, 1 << 20), default=1, measure_setting=True,
                   traces=["S21"]),
         ParamSpec("integration_time", label="積分時間", unit="s", display_unit="us", default="10 us",
@@ -402,7 +400,7 @@ class SHFQC(Instrument, TraceAcquirer):
 
     def __init__(self, name: str, **kw: Any) -> None:
         self._s: Dict[str, Any] = {"center_freq": 5.0248e9, "span": 10e6, "points": 501, "power": -30.0,
-                                   "input_range": -20.0, "averages": 1, "integration_time": 10e-6,
+                                   "input_range": -30.0, "averages": 1, "integration_time": 10e-6,
                                    "average_mode": "sequential", "output": False,
                                    "waveform": wf.DEFAULT, "pulse_length": 1e-6, "record_length": 2e-6, "record_start": 0.0,
                                    "time_step": 1e-9, "shots": 10000, "period": 5e-6, "trigger": "internal",
@@ -758,8 +756,11 @@ class SHFQC(Instrument, TraceAcquirer):
         sw.average.integration_time(p["integration_time"])
         sw.average.num_averages(p["averages"])
         sw.average.mode(p["average_mode"])
+        n = p["points"] * p["averages"]
+        self.read_progress = prog = ReadProgress(what, n * (p["integration_time"] + SWEEP_GAP_S), p["points"], p["averages"])
         try:
-            res = sw.run()
+            with prog, labone.sweep_progress(prog.update):
+                res = sw.run()
         except Exception as e:  # noqa: BLE001
             raise InstrumentError(f"[{self.name}] SHFQC {what}失敗：{e}") from e
         return np.asarray(res["vector"] if isinstance(res, dict) else res, dtype=complex).ravel()
@@ -794,7 +795,7 @@ class SHFQC(Instrument, TraceAcquirer):
              "start": c - p["span"] / 2 - p["center"], "stop": c + p["span"] / 2 - p["center"], "points": p["points"],
              "gain": 0.0, "integration_time": p["integration_time"], "averages": p["averages"], "average_mode": "sequential"}
         self._front_end(dev, q, send=False)
-        psd = self._sweep(dev, q, True, "頻譜量測").real
+        psd = self._sweep(dev, q, True, "頻譜").real
         return np.sqrt(np.maximum(psd, 0.0) * p["rbw"] / 50.0 * 1e3).astype(complex)
 
     def _front_end(self, dev: Any, p: Dict[str, Any], send: bool = True) -> None:
@@ -859,10 +860,13 @@ class SHFQC(Instrument, TraceAcquirer):
             for ch in sgs:
                 self._sg_load(ch, dev.sgchannels[ch.index], envs[ch.key], lead)
             self._write_wave(qa, scope, w, f_osc, gain)
-            scope.run(single=True)                       # 示波器先等觸發，再讓序列器開始送
-            qa.generator.enable_sequencer(single=True)
-            self._wait_scope(qa, scope, w["duration"], w["external"])
-            data, _range, _time = scope.read(timeout=10)
+            # 示波器不回報平均到第幾次：用「每一發的長度 × 平均次數」對時間
+            self.read_progress = ReadProgress("時域", w["duration"], waiting="等外部觸發" if w["external"] else "")
+            with self.read_progress:
+                scope.run(single=True)                   # 示波器先等觸發，再讓序列器開始送
+                qa.generator.enable_sequencer(single=True)
+                self._wait_scope(qa, scope, w["duration"], w["external"])
+                data, _range, _time = scope.read(timeout=10)
         except (InstrumentBusy, InstrumentError):
             raise
         except Exception as e:  # noqa: BLE001

@@ -27,12 +27,12 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from ..core import waveform
+from ..core import qa_range, waveform
 from ..core.errors import LabControlError
 from ..core.units import parse_quantity, split_unit
 from ..measure.sweep import Axis
 from ..settings import setting
-from .catalog import Catalog, Target
+from .catalog import Catalog, Measurer, Target
 from .model import Block, Scheme
 
 
@@ -76,6 +76,7 @@ class CompileResult:
     n_files_main: int = 0
     est_seconds: Optional[float] = None
     est_breakdown: Dict[str, float] = field(default_factory=dict)
+    low_inputs: List["LowInput"] = field(default_factory=list)    # SHFQC：輸入範圍比輸出功率低的量測方塊（開始量測前先問）
 
     @property
     def ok(self) -> bool:
@@ -356,8 +357,9 @@ def compile_scheme(scheme: Scheme, cat: Catalog) -> CompileResult:
         bg = Scheme(name=f"{scheme.name}（背景）", blocks=list(blocks), run=dict(scheme.run), output=out,
                     manual=scheme.manual)
         pr = _compile_stage(bg, cat)
+        said = {it.message for it in res.issues} if auto else set()      # 「背景＋去背」照抄主量測的設定：同一句不說兩次
         for it in pr.issues:
-            if it.level in ("error", "warning"):
+            if it.level in ("error", "warning") and it.message not in said:
                 res.issues.append(it)
         if sv is None:
             res.issues.append(Issue("warning", "背景量測後面沒有 Data：背景不會存檔（去背仍可使用）",
@@ -672,6 +674,11 @@ def _compile_stage(scheme: Scheme, cat: Catalog) -> CompileResult:
                  f"在這個掃描節點勾選「來回掃」可省下這段時間", lp.block)
 
     _check_waveforms(measures, cat, res.loops, setup, err, warn)
+    for m in measures:
+        low = low_input(cat.measurer(m.instrument), m, res.loops, setup)
+        if low is not None:
+            res.low_inputs.append(low)
+            warn(f"{low.label} 的{low}：線路的衰減不夠會過載", m)
     _check_triggers(scheme, measures, err, warn)
 
     if not res.ok:
@@ -771,6 +778,64 @@ def _check_steps(res: CompileResult, steps: List[Dict[str, Any]], traces: set) -
             res.issues.append(Issue("warning", f"{s['name']}要人調，卻不在最外圈：外圈每走一步都要從頭調一次，"
                                                f"共 {count} 次。放到最外圈只要調 {ns[k]} 次", s["id"]))
     res.issues.append(Issue("info", f"量測中會停下來 {total} 次等人調整；預估時間不含這些等待"))
+
+
+@dataclass
+class LowInput:
+    """SHFQC 的輸入範圍比輸出功率低。"""
+    instrument: str
+    label: str
+    power: float                              # 方案裡最大的輸出功率（dBm）
+    input_range: float                        # 最小的輸入範圍（dBm）
+    fixable: bool = True                      # 輸入範圍寫在量測方塊裡（不是設定 / 掃描方塊），可以直接改
+
+    def __str__(self) -> str:
+        return f"輸入範圍 {self.input_range:g} dBm 比輸出功率 {self.power:g} dBm 低"
+
+
+def low_input(m: Optional[Measurer], b: Block, loops=(), setup: Optional[Dict[str, Any]] = None) -> Optional[LowInput]:
+    """這個量測方塊會不會用比輸出功率低的輸入範圍（有掃描、固定方塊就看它們的值）；不會、或用不到 → None。"""
+    if m is None or any(m.field(k) is None or not m.uses(k, b.traces) for k in ("power", "input_range")):
+        return None
+    s, setup = {**m.defaults, **(b.settings or {})}, setup or {}
+    refs = {k: f"{b.instrument}.{k}" for k in ("power", "input_range")}
+    swept = {lp.target.ref: lp.values for lp in loops}
+
+    def level(key: str, pick) -> float:
+        ref = refs[key]
+        return float(pick(swept[ref])) if ref in swept else parse_quantity(setup.get(ref, s[key]), "dBm")
+
+    try:
+        power, rng = level("power", max), level("input_range", min)
+    except (KeyError, TypeError, ValueError, LabControlError):
+        return None                                     # 看不懂的值：別的檢查會說
+    if not qa_range.too_low(power, rng):
+        return None
+    return LowInput(b.instrument, m.label, power, rng,
+                    refs["input_range"] not in swept and refs["input_range"] not in setup)
+
+
+def raise_input(scheme: Scheme, low: List[LowInput]) -> None:
+    """量測方塊的輸入範圍改成跟輸出功率一樣（直接改 scheme）。同一台儀器在每個量測方塊的設定要相同，所以一起改。"""
+    want: Dict[str, float] = {}
+    for x in low:
+        if x.fixable:
+            want[x.instrument] = max(x.power, want.get(x.instrument, x.power))
+    for b in (scheme.graph.nodes.values() if scheme.graph is not None else scheme.flat()):
+        if b.kind == "measure" and b.instrument in want:
+            b.settings = {**(b.settings or {}), "input_range": f"{qa_range.match(want[b.instrument]):g} dBm"}
+
+
+def follow_power(b: Block, old: Any) -> None:
+    """量測方塊的功率剛從 old 改成現在的值：輸入範圍本來跟輸出一樣就跟著改。"""
+    s = b.settings or {}
+    try:
+        rng = qa_range.follow(parse_quantity(old, "dBm"), parse_quantity(s["input_range"], "dBm"),
+                              parse_quantity(s["power"], "dBm"))
+    except (KeyError, TypeError, ValueError, LabControlError):
+        return
+    if rng is not None:
+        b.settings = {**s, "input_range": f"{rng:g} dBm"}
 
 
 def _check_waveforms(measures, cat, loops, setup, err, warn) -> None:

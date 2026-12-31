@@ -17,6 +17,7 @@
 
 ## 進行中
 
+- [Lab Control] SHFQC+：輸入範圍預設跟輸出功率一樣、比輸出低時先問；掃頻進度與時域讀取時間 — @even99322 — claude/project-thread-j98kam
 - [Hub 1.0.85 / QELApp 0.3.15] 3D 列印：移動按鈕說明原因、直接歸零，歸零途中不誤判失敗；待 P200 上機驗證 — @even99322 — claude/project-thread-kntb3y
 
 ## 最近完成

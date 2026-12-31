@@ -88,6 +88,9 @@ class MonitorPanel(QtWidgets.QWidget):
         self._shot_timer = QtCore.QTimer(self)
         self._shot_timer.setSingleShot(True)
         self._shot_timer.timeout.connect(self._flush_shots)
+        self._read_timer = QtCore.QTimer(self)
+        self._read_timer.setInterval(300)
+        self._read_timer.timeout.connect(self._show_reading)
         self.bridge = QtEventBridge(bus or station.bus, parent=self)
         self.bridge.on("log", lambda p: self._log(p["message"]))
         self.bridge.on("run.state", self._on_state)
@@ -258,6 +261,11 @@ class MonitorPanel(QtWidgets.QWidget):
         prow.addWidget(self.progress, 1)
         prow.addWidget(self.eta)
         lay.addLayout(prow)
+        self.reading = QtWidgets.QLabel("")            # SHFQC：這一點的掃頻量到哪裡、時域還要多久（量超過 1 秒才顯示）
+        self.reading.setObjectName("monitorReading")
+        self.reading.setProperty("role", "muted")
+        self.reading.hide()
+        lay.addWidget(self.reading)
 
         # ---- 通道表 + 圖 ----
         split = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
@@ -681,7 +689,16 @@ class MonitorPanel(QtWidgets.QWidget):
             self._hide_step()
         self._set_state(p["state"])
 
+    def _show_reading(self) -> None:
+        """每 0.3 秒：正在量的這一條量到哪裡（只看 driver 記著的進度，不碰儀器）。"""
+        lines = [f"{n}　{p.text()}" for n, i in self.station.instruments.items()
+                 for p in [getattr(i, "read_progress", None)] if p is not None and p.active and p.visible]
+        if lines:
+            self.reading.show()                        # 出現過就留著位置，兩點之間不會跳動
+        self.reading.setText("　".join(lines))
+
     def _on_started(self, p: Dict[str, Any]) -> None:
+        self._read_timer.start()
         self._shot_timer.stop()
         self._shot_queue = []                  # 上一次量測還沒畫的不帶過來
         self._shot_wait = 100
@@ -982,6 +999,8 @@ class MonitorPanel(QtWidgets.QWidget):
                 self.heat_plot.show_heat(self.heat)
 
     def _on_finished(self, p: Dict[str, Any]) -> None:
+        self._read_timer.stop()
+        self.reading.hide()
         self._shot_timer.stop()
         self._flush_shots()                    # 最後幾筆照樣畫出來
         if self._manual_by_trigger:            # 1.0.36：條件觸發幫忙勾的「手動步進」不帶到下一次量測
